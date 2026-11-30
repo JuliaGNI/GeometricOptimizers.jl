@@ -22,6 +22,16 @@ breaking release).
   groups on Ubuntu with Julia 1 only. The required checks become the four `Julia … - default`
   jobs, the Doctests job and the two Metal jobs, 7 in place of 19.
 
+### Added
+
+- **An example page, *Row-Sparse Subspaces on the Grassmann Manifold*.** It minimizes a PCA loss
+  plus the row-sparsity penalty of Otto, Macchio and Rowley (2023), a function on `Gr(n, N)`, on a
+  `GrassmannManifold` in two ways: `Adam` on a subgradient followed by a threshold, and the manifold
+  proximal gradient method (ManPG) of Chen, Ma, So and Zhang (2020), adapted to the horizontal space
+  of the Grassmann manifold and retracted by `span(U + V)`. Only ManPG gives exact zero rows; for a
+  small penalty weight the support that the first method returns is set by its threshold. The page
+  holds both until one is chosen (#208). No code changes.
+
 ### Fixed
 
 - **The header of `.github/workflows/Metal.yml` names the command that installs `CI.yml`.** It
