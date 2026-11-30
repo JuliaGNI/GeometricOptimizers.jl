@@ -30,7 +30,8 @@ breaking release).
   proximal gradient method (ManPG) of Chen, Ma, So and Zhang (2020), adapted to the horizontal space
   of the Grassmann manifold and retracted by `span(U + V)`. Only ManPG gives exact zero rows; for a
   small penalty weight the support that the first method returns is set by its threshold. The page
-  holds both until one is chosen (#208). No code changes.
+  keeps both, the first as the recipe for a training loop and ManPG as the reference solver (#208).
+  No code changes.
 
 ### Fixed
 
