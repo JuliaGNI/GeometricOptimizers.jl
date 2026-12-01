@@ -16,7 +16,7 @@ R(\mathcal{V}) = \sum_{i=1}^N \lVert u_i \rVert_2 - n.
 
 It does not depend on the basis: a second orthonormal basis of ``\mathcal{V}`` is ``UQ`` with ``Q\in{}O(n)``, and ``\lVert Q^Tu_i\rVert_2 = \lVert u_i\rVert_2``. So ``R`` is a function on ``Gr(n, N)``. In [otto2023learning](@cite) the authors show that its minimum ``0`` is attained exactly when ``U`` has ``n`` nonzero rows. They also show that for a loss ``J_0 + \gamma{}R``, where ``J_0`` is non-negative and continuously differentiable and has a compact sublevel set that contains a point with ``R = 0``, there is a ``\Gamma\geq0`` such that for ``\gamma > \Gamma`` every minimizer has ``R = 0``; beyond ``\Gamma`` a larger ``\gamma`` changes the minimizers no further. An ``\ell^1`` penalty on the weight matrix would instead shrink the matrix towards zero, and in their autoencoders, whose decoder weight ``\Phi`` and encoder weight ``\Psi`` satisfy ``\Psi^T\Phi = \mathbb{I}``, push the decoder weight towards infinity [otto2023learning](@cite). Because ``R`` depends on the subspace only, a rescaling of the weight does not change it.
 
-``R`` is not differentiable where a row of ``U`` vanishes, and these are exactly the points it is meant to reach. Near such a point it grows like ``\lVert u_i\rVert_2``, as ``|x|`` grows near ``0``.
+``R`` is not differentiable where a row of ``U`` vanishes, and these are exactly the points it is meant to reach: the term ``\lVert u_i\rVert_2`` of such a row behaves like ``|x|`` near ``0``, and near its minimizers ``R`` increases sharply, "in much the same way as ``x\mapsto|x|``" [otto2023learning](@cite).
 
 ## A planted sparse subspace
 
@@ -85,21 +85,27 @@ function orthonormal_basis(Y)
     Q / cholesky(Symmetric(Q' * Q)).U
 end
 
-function adam_then_threshold(U₀, γ; steps = 3000, η = 1e-2, τ = 1e-2)
+function train(U₀, γ; steps = 3000, η = 1e-2)
     Y = GrassmannManifold(copy(U₀))
     opt = TrainingOptimizer(Y; algorithm = Adam(), linesearch = η)
     for _ in 1:steps
         optimization_step!(Y, opt, ∇f(Y.A) + γ * ∂R(Y.A))
     end
-    U_trained = Matrix(Y.A)
-    U = copy(U_trained)
-    U[rownorms(U) .< τ, :] .= 0
-    count(>(0), rownorms(U)) ≥ size(U, 2) ||
-        error("the threshold τ = $τ leaves fewer than $(size(U, 2)) nonzero rows")
-    U_trained, orthonormal_basis(U)
+    Matrix(Y.A)
 end
 
-U_trained, U_a = adam_then_threshold(U_pca, 0.3)
+function threshold(U_trained, τ)
+    U = copy(U_trained)
+    U[rownorms(U) .< τ, :] .= 0
+    # CholeskyQR2 needs a well-conditioned basis; a τ that removes too much leaves none
+    κ = cond(U)
+    κ < 1e6 || error("after the threshold τ = $τ the remaining rows do not span an " *
+                     "$(size(U, 2))-dimensional subspace well (condition number $κ)")
+    orthonormal_basis(U)
+end
+
+U_trained = train(U_pca, 0.3)
+U_a = threshold(U_trained, 1e-2)
 (support(U_a), maximum(rownorms(U_trained)[6:N]), distance(U_a))
 ```
 
@@ -109,10 +115,10 @@ U_trained, U_a = adam_then_threshold(U_pca, 0.3)
 
 The orthonormalization is ``YR^{-1}`` for an upper triangular ``R``, computed by two triangular solves from the right (CholeskyQR2, as the package's internal `_cholesky_qr2` does), so each row of the result is computed from the same row of ``Y`` alone, and a zero row stays exactly zero. A Householder QR, `qr(Y)`, returns the same basis up to signs in exact arithmetic, but not in floating point: a zero row among the first ``n`` rows of ``Y`` can come back at the level of round-off, about ``10^{-17}``, and is then no longer zero.
 
-The rows that should vanish do not: after ``3000`` steps their norms are a few times ``10^{-3}``, and they keep oscillating at the scale of the step size ``\eta = 10^{-2}``. The threshold makes them zero. It has to lie between the amplitude of this oscillation and the smallest row that should stay. The amplitude is not far below ``\tau = 10^{-2}``, so which rows survive can depend on the step at which the training stops. The support that the threshold returns depends on ``\tau``:
+The rows that should vanish do not: after ``3000`` steps their norms are a few times ``10^{-3}``, and they keep oscillating at the scale of the step size ``\eta = 10^{-2}``. The threshold makes them zero. It has to lie between the amplitude of this oscillation and the smallest row that should stay. The amplitude is not far below ``\tau = 10^{-2}``, so which rows survive can depend on the step at which the training stops. On the same trained iterate, the support that the threshold returns depends on ``\tau``:
 
 ```@example sparse
-[τ => support(adam_then_threshold(U_pca, 0.3; τ = τ)[2]) for τ in (1e-3, 1e-2, 1e-1)]
+[τ => support(threshold(U_trained, τ)) for τ in (1e-3, 1e-2, 1e-1)]
 ```
 
 With ``\tau = 10^{-3}`` some of the oscillating rows survive. ``\tau = 10^{-2}`` and ``\tau = 10^{-1}`` return the planted support here; a ``\tau`` above the smallest row of the planted support would remove that row as well.
@@ -155,7 +161,7 @@ CairoMakie.save("sparse_grassmann_rownorms_dark.png", plot_rownorms(; theme = :d
 ```@example sparse
 γs = [0.01, 0.03, 0.1, 0.3, 1.0, 3.0, 10.0, 30.0]
 results = map(γs) do γ
-    U = adam_then_threshold(U_pca, γ)[2]
+    U = threshold(train(U_pca, γ), 1e-2)
     (γ = γ, rows = length(support(U)), F = round(F(U, γ); digits = 4),
      distance = round(distance(U); digits = 3))
 end
@@ -167,10 +173,10 @@ foreach(println, results)
 @assert all(r.rows == n for r in results if r.γ ≥ 10)
 ```
 
-For ``\gamma = 0.3`` and ``\gamma = 1`` the threshold returns the planted support, the first five rows. For ``\gamma\geq10`` it returns ``n = 2`` rows, the minimum of ``R``, and the loss does not change between ``\gamma = 10`` and ``\gamma = 30``, as the result of [otto2023learning](@cite) says for ``\gamma`` above ``\Gamma``. The two rows span a coordinate plane, far from the planted plane: ``\gamma`` is then large enough that the penalty outweighs the variance lost by dropping three of the five coordinates. For small ``\gamma`` the support can come from ``\tau`` rather than from the loss: the threshold removes every row below ``\tau``, whatever ``\gamma``.
+For ``\gamma = 0.3`` and ``\gamma = 1`` the threshold returns the planted support, the first five rows. For ``\gamma\geq10`` it returns ``n = 2`` rows, the minimum of ``R``, and the loss is the same at ``\gamma = 10`` and ``\gamma = 30``, because both runs end on the same two rows, where ``R = 0``. This is consistent with the result of [otto2023learning](@cite) for ``\gamma`` above ``\Gamma``, but does not show it: the result is about the minimizers of ``F_\gamma``, and these are thresholded iterates of `Adam`. The two rows span a coordinate plane, far from the planted plane: ``\gamma`` is then large enough that the penalty outweighs the variance lost by dropping three of the five coordinates. For small ``\gamma`` the support can come from ``\tau`` rather than from the loss: the threshold removes every row below ``\tau``, whatever ``\gamma``.
 
 !!! tip "Remark"
-    No point that `Adam` reaches has an exact zero row, so the threshold is part of the method, and it is a third parameter besides ``\eta`` and the number of steps. A proximal gradient method, such as the manifold proximal gradient method of [chen2020proximal](@cite) for the Stiefel manifold, treats the nonsmooth term in a proximal step instead and reaches exact zero rows. `GeometricOptimizers` has no such method.
+    No point that `Adam` reaches has an exact zero row, so the threshold is part of the method, and it is a third parameter besides ``\eta`` and the number of steps. A proximal gradient method, such as the manifold proximal gradient method of [chen2020proximal](@cite) for the Stiefel manifold, treats the nonsmooth term in a proximal step instead, which sets rows exactly to zero. `GeometricOptimizers` has no such method.
 
 ```@raw latex
 \begin{comment}
