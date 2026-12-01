@@ -25,13 +25,11 @@ breaking release).
 ### Added
 
 - **An example page, *Row-Sparse Subspaces on the Grassmann Manifold*.** It minimizes a PCA loss
-  plus the row-sparsity penalty of Otto, Macchio and Rowley (2023), a function on `Gr(n, N)`, on a
-  `GrassmannManifold` in two ways: `Adam` on a subgradient followed by a threshold, and the manifold
-  proximal gradient method (ManPG) of Chen, Ma, So and Zhang (2020), adapted to the horizontal space
-  of the Grassmann manifold and retracted by `span(U + V)`. Only ManPG gives exact zero rows; for a
-  small penalty weight the support that the first method returns is set by its threshold. The page
-  keeps both, the first as the recipe for a training loop and ManPG as the reference solver (#208).
-  No code changes.
+  plus the row-sparsity penalty of Otto, Macchio and Rowley (2023) with `Adam` on a
+  `GrassmannManifold`, using a subgradient of the penalty and a threshold on the row norms
+  afterwards. The penalty is a function on `Gr(n, N)`. On a plane in `ℝ²⁰` supported on five
+  coordinates the threshold returns those five rows for a moderate penalty weight and `n` rows for a
+  large one, and the page shows how the support depends on the threshold (#208). No code changes.
 
 ### Fixed
 
