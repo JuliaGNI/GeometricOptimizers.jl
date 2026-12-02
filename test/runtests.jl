@@ -33,6 +33,7 @@ const TESTS = [
         "Symplectic retractions       " => "retractions/symplectic_retractions.jl",
         "Exponential Accuracy         " => "retractions/exponential_accuracy.jl",
         "In-place 𝔄                   " => "retractions/modified_exponential.jl",
+        "Exponential kernels          " => "retractions/exponential_kernels.jl",
         "Retraction workspace         " => "retractions/retraction_workspace.jl",
         "Ω functions                  " => "global_sections/omega_functions.jl",
         "Global global_sections       " => "global_sections/global_sections.jl",

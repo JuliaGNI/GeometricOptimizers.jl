@@ -102,21 +102,6 @@ true
 𝔄(X::AbstractMatrix, ::TaylorSeries) = 𝔄(X)
 
 @doc raw"""
-    _scaled_kernel!(scratch, X, algorithm)
-
-Evaluate ``\mathfrak{A}(X)`` for ``\|X\|_1 \leq θ`` into `scratch.𝔄X`, i.e. the small-argument
-kernel that [`ScaledSquaring`](@ref) and [`NativePade`](@ref) differ in.
-
-[`ScaledSquaring`](@ref) sums the Taylor series, [`NativePade`](@ref) evaluates the ``[6/6]`` Padé
-approximant. Everything else the two algorithms do — choosing the number of halvings, and undoing
-them — is the shared framework in `𝔄!(::Any, ::AbstractMatrix, ::ScaledAlgorithm)` below. `scratch`
-is as there.
-"""
-function _scaled_kernel!(scratch, X::AbstractMatrix, ::ScaledSquaring)
-    _taylor_𝔄!(scratch.𝔄X, X, scratch.𝕀_small2, scratch.s₂, scratch.s₃)
-end
-
-@doc raw"""
     ScaledAlgorithm
 
 The [`AbstractExponentialAlgorithm`](@ref)s built as a small-argument kernel inside scaling and
@@ -126,22 +111,10 @@ and the `𝔄!` method below, and differ only in their [`_scaled_kernel!`](@ref)
 const ScaledAlgorithm = Union{ScaledSquaring, NativePade}
 
 # The arrays `𝔄!` writes into, for a call that has no `RetractionWorkspace`: the fields of that type
-# that `algorithm` reads, fresh. `ScaledSquaring` reads the temporaries `s₁` to `s₃`, and `NativePade`
-# `s₁` to `s₈`. `similar` with an element type and a size, so a structured `X` gets a dense array of
-# its backend.
-function _𝔄_scratch(X::AbstractMatrix{T}, ::ScaledSquaring) where {T}
-    m = size(X, 1)
-    fresh() = similar(X, T, (m, m))
-    (𝔄X = fresh(), 𝕀_small2 = unit_matrix(X), colsum = similar(X, T, (1, m)),
-        s₁ = fresh(), s₂ = fresh(), s₃ = fresh())
-end
-
-function _𝔄_scratch(X::AbstractMatrix{T}, ::NativePade) where {T}
-    m = size(X, 1)
-    fresh() = similar(X, T, (m, m))
-    (𝔄X = fresh(), 𝕀_small2 = unit_matrix(X), colsum = similar(X, T, (1, m)),
-        s₁ = fresh(), s₂ = fresh(), s₃ = fresh(), s₄ = fresh(), s₅ = fresh(), s₆ = fresh(),
-        s₇ = fresh(), s₈ = fresh())
+# that `algorithm` reads, fresh. Which they are is the kernel's business, so this is
+# `_kernel_scratch` of `exponential_kernels.jl` at the algorithm's kernel.
+function _𝔄_scratch(X::AbstractMatrix, algorithm::ScaledAlgorithm)
+    _kernel_scratch(X, _kernel(algorithm))
 end
 
 function 𝔄(X::AbstractMatrix, algorithm::ScaledAlgorithm)
@@ -222,47 +195,11 @@ function _unbalance!(W::AbstractMatrix, t::Real)
     W
 end
 
+# The shared scaling-and-recovery framework, at this algorithm's kernel and threshold, with the
+# balancing every shipped algorithm uses. `_scaled_𝔄!` of `exponential_kernels.jl` is the one
+# implementation; it returns the halving count beside the result, which only the benchmarks read.
 function 𝔄!(scratch, X::AbstractMatrix, algorithm::ScaledAlgorithm)
-    # `X` is first balanced to `X′`, then halved `s` times so that the kernel sees an argument of norm
-    # ≤ θ, where it is accurate. Initially `exp(B̂B̄ᵗ/2^s) = I + B̂(𝔄(X/2^s)/2^s)B̄ᵗ`. Squaring this
-    # represented exponential stays low-rank:
-    #
-    #     (I + B̂WB̄ᵗ)² = I + B̂(2W + WXW)B̄ᵗ,
-    #
-    # so each recovery step is `W ↦ 2W + WXW` at 2n × 2n, with the unscaled argument. After `s` steps
-    # `W = 𝔄(X′)`, and undoing the balancing gives `𝔄(X)`. Nothing is ever squared at N × N.
-    #
-    # `s₁` holds `X′`. The kernel is handed it divided by `2^s`, so the recovery loop, which needs
-    # `X′` itself, rebuilds it from the unchanged `X` with the `t` already chosen. Scaling back by
-    # `X′ .*= scale` would not do: division by `2^s` is exact, but an entry below `2^s` times the
-    # smallest subnormal flushes to zero, and multiplication returns a zero rather than the entry.
-    # The recovery would then run on a different matrix, which is issue #207. Rebuilding costs one
-    # `copyto!` and two block broadcasts, allocates nothing, and takes no second pair of block norms.
-    # `𝔄X` is `W`; the
-    # kernel uses `s₂` and `s₃` (`ScaledSquaring`) or `s₂` to `s₈` (`NativePade`), and the recovery
-    # step `s₂` and `s₃` again. `WXW` is `(WX)W`, the order `W * X * W` takes for three square
-    # matrices of one size.
-    X′ = scratch.s₁
-    t = _balance!(X′, scratch.colsum, X)
-    nrm = _opnorm₁!(scratch.colsum, X′)
-    s = nrm > algorithm.θ ? ceil(Int, log2(nrm / algorithm.θ)) : 0
-
-    # `s = 0` needs neither scaling nor rebuilding, and division by one is exact, so this is the
-    # branch below with every no-op dropped.
-    iszero(s) && return _unbalance!(_scaled_kernel!(scratch, X′, algorithm), t)
-
-    scale = eltype(X)(2)^s
-    X′ ./= scale
-    W = _scaled_kernel!(scratch, X′, algorithm)
-    _apply_balance!(X′, X, t)
-    W ./= scale
-    for _ in 1:s
-        LinearAlgebra.mul!(scratch.s₂, W, X′)
-        LinearAlgebra.mul!(scratch.s₃, scratch.s₂, W)
-        W .= 2 .* W .+ scratch.s₃
-    end
-
-    _unbalance!(W, t)
+    first(_scaled_𝔄!(scratch, X, _kernel(algorithm), algorithm.θ))
 end
 
 @doc raw"""
@@ -322,32 +259,6 @@ function _native_pade_polynomials!(
     q .= 𝕀 .- T(6 // 13) .* X .+ product .+ q
 
     p, q
-end
-
-function _scaled_kernel!(scratch, X::AbstractMatrix, ::NativePade)
-    𝕀 = scratch.𝕀_small2
-    p, q = _native_pade_polynomials!(
-        scratch.s₆, scratch.s₇, X, 𝕀, scratch.s₂, scratch.s₃, scratch.s₄, scratch.s₅)
-
-    # `q₆` differs from the identity by at most `Σ|qₖ|θᵏ = 0.2563… < 0.257` in one-norm, which is
-    # what the constructor's bound `θ ≤ 1/2` buys, so the dense solve `q⁻¹p` can be a Newton--Schulz
-    # iteration instead: `q⁻¹ ↦ q⁻¹(2𝕀 - q·q⁻¹)` squares the residual `𝕀 - q·q⁻¹` at every step. From
-    # `q⁻¹ = 𝕀` the first step is just `2𝕀 - q`, and four more take the residual to `(𝕀 - q)³²` —
-    # `1.3e-19`, below `Float64` round-off. Matrix products only, so this is the part that stays
-    # portable where a dense solve would not.
-    #
-    # `s₄` and `s₅` were the polynomials' scratch and are free again: `s₄` holds `2𝕀 - q·q⁻¹`, and
-    # `q⁻¹` alternates between `s₈` and `s₅`.
-    q⁻¹, next, residual = scratch.s₈, scratch.s₅, scratch.s₄
-    q⁻¹ .= 2 .* 𝕀 .- q
-    for _ in 1:4
-        LinearAlgebra.mul!(residual, q, q⁻¹)
-        residual .= 2 .* 𝕀 .- residual
-        LinearAlgebra.mul!(next, q⁻¹, residual)
-        q⁻¹, next = next, q⁻¹
-    end
-
-    LinearAlgebra.mul!(scratch.𝔄X, q⁻¹, p)
 end
 
 function 𝔄(X::AbstractMatrix, ::AugmentedPade)
