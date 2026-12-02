@@ -178,8 +178,7 @@ end
 # lift. `t` is rounded to a power of two, so that forming `X′` and undoing it are exact. An argument of
 # odd size, with a zero off-diagonal block, or whose `t` is beyond the largest power of two of its
 # element type, is left as it is.
-function _balance!(X′::AbstractMatrix, colsum::AbstractMatrix, X::AbstractMatrix)
-    copyto!(X′, X)
+function _balance_factor(colsum::AbstractMatrix, X::AbstractMatrix)
     T = real(eltype(X))
     m = size(X, 1)
     # the check `sum!` makes on the whole of `colsum`, made before the views of it below
@@ -192,9 +191,25 @@ function _balance!(X′::AbstractMatrix, colsum::AbstractMatrix, X::AbstractMatr
     (iszero(a) || iszero(b)) && return one(T)
     # the difference of the logarithms, since `b / a` overflows or underflows where they are far apart
     t = exp2(round((log2(b) - log2(a)) / 2))
-    isfinite(t) || return one(T)
-    @views X′[1:n, (n + 1):m] .*= t
-    @views X′[(n + 1):m, 1:n] ./= t
+    isfinite(t) ? t : one(T)
+end
+
+# `X′ = D⁻¹XD` for the `t` that `_balance_factor` chose, written into `X′`. Separate from the choice
+# of `t` so that `𝔄!` can rebuild `X′` from the unchanged `X` after the kernel has scaled it, without
+# taking the two block norms a second time. `t = 1` is the untouched copy, which is the odd-sized,
+# zero-block and non-finite-`t` case of `_balance_factor`.
+function _apply_balance!(X′::AbstractMatrix, X::AbstractMatrix, t::Real)
+    copyto!(X′, X)
+    isone(t) && return X′
+    n = size(X, 1) ÷ 2
+    @views X′[1:n, (n + 1):end] .*= t
+    @views X′[(n + 1):end, 1:n] ./= t
+    X′
+end
+
+function _balance!(X′::AbstractMatrix, colsum::AbstractMatrix, X::AbstractMatrix)
+    t = _balance_factor(colsum, X)
+    _apply_balance!(X′, X, t)
     t
 end
 
@@ -217,9 +232,13 @@ function 𝔄!(scratch, X::AbstractMatrix, algorithm::ScaledAlgorithm)
     # so each recovery step is `W ↦ 2W + WXW` at 2n × 2n, with the unscaled argument. After `s` steps
     # `W = 𝔄(X′)`, and undoing the balancing gives `𝔄(X)`. Nothing is ever squared at N × N.
     #
-    # `s₁` holds `X′`, scaled for the kernel and unscaled again for the recovery: both are
-    # multiplications by a power of two, so the recovery sees `X′` to the bit unless an entry
-    # underflowed in between. `𝔄X` is `W`; the
+    # `s₁` holds `X′`. The kernel is handed it divided by `2^s`, so the recovery loop, which needs
+    # `X′` itself, rebuilds it from the unchanged `X` with the `t` already chosen. Scaling back by
+    # `X′ .*= scale` would not do: division by `2^s` is exact, but an entry below `2^s` times the
+    # smallest subnormal flushes to zero, and multiplication returns a zero rather than the entry.
+    # The recovery would then run on a different matrix, which is issue #207. Rebuilding costs one
+    # `copyto!` and two block broadcasts, allocates nothing, and takes no second pair of block norms.
+    # `𝔄X` is `W`; the
     # kernel uses `s₂` and `s₃` (`ScaledSquaring`) or `s₂` to `s₈` (`NativePade`), and the recovery
     # step `s₂` and `s₃` again. `WXW` is `(WX)W`, the order `W * X * W` takes for three square
     # matrices of one size.
@@ -227,11 +246,15 @@ function 𝔄!(scratch, X::AbstractMatrix, algorithm::ScaledAlgorithm)
     t = _balance!(X′, scratch.colsum, X)
     nrm = _opnorm₁!(scratch.colsum, X′)
     s = nrm > algorithm.θ ? ceil(Int, log2(nrm / algorithm.θ)) : 0
-    scale = eltype(X)(2)^s
 
+    # `s = 0` needs neither scaling nor rebuilding, and division by one is exact, so this is the
+    # branch below with every no-op dropped.
+    iszero(s) && return _unbalance!(_scaled_kernel!(scratch, X′, algorithm), t)
+
+    scale = eltype(X)(2)^s
     X′ ./= scale
     W = _scaled_kernel!(scratch, X′, algorithm)
-    X′ .*= scale
+    _apply_balance!(X′, X, t)
     W ./= scale
     for _ in 1:s
         LinearAlgebra.mul!(scratch.s₂, W, X′)
