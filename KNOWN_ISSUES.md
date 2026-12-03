@@ -824,7 +824,7 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID. IDs a
   400 random ``6\times6`` arguments per ``\theta``. Both are forward statements about this family of
   arguments. Neither is a backward-error criterion, and the ``\theta_m`` tables that would supply one
   [higham2005scaling, almohy2010new](@cite) are derived for ``\exp`` rather than ``\varphi_1`` and are
-  stated in ``\|X\|`` — which is precisely the norm that is uninformative here, since ``X``'s
+  stated in ``\|X\|``, which is precisely the norm that is uninformative here, since ``X``'s
   lower-left block gives ``\|X\| \approx \|\bar{B}\|^2/4`` against a spectral radius of only
   ``\approx\|\bar{B}\|``, and the reason `𝔄!` balances ``X`` before it takes the norm. Importing
   such a table without adapting it is the thing [#52] asked not to do, so it was not done; the honest
@@ -906,21 +906,28 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID. IDs a
 
 ### K64 · `AugmentedPade`, the reference of the accuracy tests, has a relative error of `𝔄(X)` two orders of magnitude above the native algorithms' on the small steps an optimizer takes
 
-- location: `test/retractions/exponential_accuracy.jl:102`
+- location: `test/retractions/exponential_accuracy.jl:103`
 - kind: missing test
 - found: 2026-11-18
 - evidence: `julia --project=. scripts/exponential_kernels.jl`, the table "recorded arguments: worst
   relative error against the 256-bit series", on the arguments recorded from the linear-wave training
-  run in `scripts/data/` (`‖X‖₁ = 1`, `‖C‖₁ ≤ 5.5e-4`): every scaled variant, `ScaledSquaring` and
+  run in `scripts/data/` (`‖X‖₁ ≈ 1`, `‖C‖₁ ≤ 5.5e-4`): every scaled variant, `ScaledSquaring` and
   `NativePade` among them, is within `3.2e-16` of the series at `2n = 4, 10, 20, 30`, and
   `AugmentedPade` is at `2.8e-14` (`2n = 4`) and `5.7e-14` (the others), each the relative error of
-  `𝔄(X)`. An error `E` in `𝔄(X)` reaches the retracted point as `B′E(B″)ᵀ`, where only its
-  lower-left block enters without a factor of the lift, so this does not measure the retraction.
-  The accuracy tests measure the native algorithms against `AugmentedPade` on lifts scaled by
-  `NORM_SCALES`, the smallest of them `0.1` times a random lift, so no test covers the regime of an
-  optimizer's steps, and one that did against `AugmentedPade` would be measuring the reference. A
-  test there needs an independent reference of higher precision, such as the series in `BigFloat`
-  that the script sums.
+  `𝔄(X)`. An error `ℰ` in `𝔄(X)` contributes `B′ℰ(B″)ᵀ` to the full exponential and
+  `B′ℰ(B″)ᵀE` to its action on the canonical frame `E`, with the lift factors fixed. Only the
+  lower-left block of `ℰ` enters without a factor of the lift, so this does not measure the retraction.
+
+  `ScaledSquaring` and `NativePade` are
+  measured in that regime against an independent reference: the testset "the rebuilt argument on a
+  reduced argument" in `test/retractions/modified_exponential.jl` takes the reduced argument of a
+  lift at scale `1e-3`, where the balanced norm is below `θ` and no halving is taken, and measures
+  both against `series_𝔄`, the defining series summed at 256 bits, at `512eps(T)`. The new benchmark
+  integration test also bounds both kernels' error on the recorded `2n = 4` sample. What remains
+  open is a small-step bound for `AugmentedPade` itself: the accuracy sweep still measures against
+  `AugmentedPade` or `exp` of the lift at scales starting at `0.1`, and the benchmark integration
+  test only checks that the reference's measured error is positive.
+  A test for it needs the same higher-precision reference the script sums.
 
 ## D. Upstream
 

@@ -39,6 +39,7 @@ const TESTS = [
         "Global global_sections       " => "global_sections/global_sections.jl",
         "Optimizer phase observer     " => "integration/optimizer_observer.jl",
         "Retraction records script    " => "integration/retraction_records.jl",
+        "Exponential benchmarks       " => "integration/exponential_benchmarks.jl",
         "Optimizer Problems           " => "optimizers/optimizer_problems.jl",
         "Optimizer Status             " => "optimizers/optimizer_status_tests.jl",
         "Descent Direction            " => "optimizers/descent_direction_tests.jl",

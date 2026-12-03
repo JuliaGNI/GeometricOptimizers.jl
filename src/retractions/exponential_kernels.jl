@@ -1,33 +1,14 @@
 @doc raw"""
     ExponentialKernel
 
-What is evaluated at the *scaled* argument inside scaling and modified squaring: the small-argument
-approximation of ``\mathfrak{A}`` that [`ScaledSquaring`](@ref) and [`NativePade`](@ref) differ in.
+Internal interface for approximating ``\mathfrak{A}`` at the scaled argument of
+[`GeometricOptimizers._scaled_𝔄!`](@ref).
 
-An [`AbstractExponentialAlgorithm`](@ref) is a user-facing choice with a threshold and a docstring;
-a kernel is the one step inside it that a choice of algorithm *makes*. The two are separated because
-the framework around the kernel — the balancing, the halving count, the recovery recurrence and the
-unbalancing — is the same for every one of them, and because there are more kernels worth measuring
-than there are algorithms worth shipping. [`GeometricOptimizers._scaled_𝔄!`](@ref) is that framework,
-and `benchmarks/ExponentialBenchmarks.jl` runs it over all four kernels below.
-
-Four of them, differing only in how they approximate ``\mathfrak{A}`` and, for the three Padé
-kernels, in how the denominator is applied:
-
-| kernel | approximation | denominator | needs |
-|:--|:--|:--|:--|
-| [`TaylorKernel`](@ref) | the series, to vanishing terms | — | products and reductions |
-| [`PadeNewtonSchulz`](@ref) | ``[6/6]`` | five Newton--Schulz steps | products and reductions |
-| [`PadeLAPACKLU`](@ref) | ``[6/6]`` | one LAPACK LU | a host `Matrix` of a BLAS element type |
-| [`PadeSimpleLU`](@ref) | ``[6/6]`` | one `SimpleSolvers` LU | a host `Matrix` |
-
-The first two are what the shipped algorithms use, and they are the two that stay free of scalar
-indexing, so they are the two that run on a `KernelAbstractions` backend. The two LU kernels are
-CPU-only and exist for the comparison issue #67 asks for: whether a direct solve beats the iteration
-at the denominator, and at what cost.
-
-[`GeometricOptimizers._kernel`](@ref) maps an algorithm to its kernel, and
-[`GeometricOptimizers._kernel_scratch`](@ref) allocates what one needs.
+[`TaylorKernel`](@ref) and [`PadeNewtonSchulz`](@ref) are the kernels of [`ScaledSquaring`](@ref) and
+[`NativePade`](@ref). [`PadeLAPACKLU`](@ref) and [`PadeSimpleLU`](@ref) are CPU comparison kernels.
+[`GeometricOptimizers._kernel_scratch`](@ref) allocates their buffers;
+[`GeometricOptimizers._scaled_kernel!`](@ref) evaluates them. The benchmark module calls this same
+production interface; [The kernel, the denominator and the balancing](@ref) gives the measurements.
 """
 abstract type ExponentialKernel end
 
@@ -50,7 +31,9 @@ steps.
 
 [`NativePade`](@ref)'s kernel, and the reason that algorithm's `θ` is a ceiling rather than a
 preference: the step count is fixed, so the residual is below round-off only while
-``\|Y\|_1 \leq 1/2``. Matrix products and broadcasts only, as [`TaylorKernel`](@ref).
+``\|Y\|_1 \leq 1/2``. Matrix products and broadcasts only, as [`TaylorKernel`](@ref). See
+[Applying the denominator without a matrix solve](@ref) for the residual bound that fixes the count
+at five.
 """
 struct PadeNewtonSchulz <: ExponentialKernel end
 
@@ -61,14 +44,14 @@ The ``[6/6]`` Padé approximant with the denominator applied by one LAPACK LU fa
 `getrf!` followed by `getrs!`.
 
 !!! warning "CPU only"
-    `getrf!` and `getrs!` take a host `StridedMatrix` of a `LinearAlgebra.BlasFloat` element type —
-    `Float32`, `Float64`, `ComplexF32` or `ComplexF64`. A `KernelAbstractions` device array, a
-    `Float16` or a `BigFloat` argument has no method. [`TaylorKernel`](@ref) and
+    `getrf!` and `getrs!` take a host `StridedMatrix` of a `LinearAlgebra.BlasFloat` element type,
+    that is `Float32`, `Float64`, `ComplexF32` or `ComplexF64`. A `KernelAbstractions` device array,
+    a `Float16` or a `BigFloat` argument has no method. [`TaylorKernel`](@ref) and
     [`PadeNewtonSchulz`](@ref) are the portable two.
 
 One factorization serves all ``2n`` right-hand sides at once, `getrs!` overwriting the numerator in
 place. This is the direct solve [`PadeNewtonSchulz`](@ref) avoids, kept for the comparison of
-issue #67.
+issue #67; [The kernel, the denominator and the balancing](@ref) has the result.
 """
 struct PadeLAPACKLU <: ExponentialKernel end
 
@@ -85,12 +68,19 @@ The ``[6/6]`` Padé approximant with the denominator applied by
 
 The package already depends on `SimpleSolvers`, so this is the solve available without reaching for
 LAPACK directly. Issue #67 asks what it costs against [`PadeLAPACKLU`](@ref), which is the same
-factorization with all the columns in one call.
+factorization with all the columns in one call;
+[The kernel, the denominator and the balancing](@ref) has the result.
 """
 struct PadeSimpleLU <: ExponentialKernel end
 
-# The kernel each shipped algorithm evaluates. This is the whole of the difference between the two:
-# everything else about them is `_scaled_𝔄!`, and their `θ` fields.
+@doc raw"""
+    _kernel(algorithm)
+
+The [`ExponentialKernel`](@ref) that `algorithm` evaluates at the scaled argument.
+
+This is the whole of the difference between [`ScaledSquaring`](@ref) and [`NativePade`](@ref):
+everything else about them is [`GeometricOptimizers._scaled_𝔄!`](@ref), and their `θ` fields.
+"""
 _kernel(::ScaledSquaring) = TaylorKernel()
 _kernel(::NativePade) = PadeNewtonSchulz()
 
@@ -107,7 +97,7 @@ The arrays [`GeometricOptimizers._scaled_𝔄!`](@ref) and `kernel` write into, 
 
 `s₁` holds the balanced argument and is the framework's own; the rest are the kernel's, except that
 the recovery loop reuses `s₂` and `s₃` after the kernel has returned. Each kernel takes as many as it
-needs and no more — three for [`TaylorKernel`](@ref), eight for [`PadeNewtonSchulz`](@ref), seven
+needs and no more: three for [`TaylorKernel`](@ref), eight for [`PadeNewtonSchulz`](@ref), seven
 plus a factorization cache for the two LU kernels, which is the pivot vector for
 [`PadeLAPACKLU`](@ref) and the solver object for [`PadeSimpleLU`](@ref).
 
@@ -154,8 +144,9 @@ Evaluate ``\mathfrak{A}(X)`` for ``\|X\|_1 \leq θ`` into `scratch.𝔄X`, i.e. 
 kernel that [`ScaledSquaring`](@ref) and [`NativePade`](@ref) differ in.
 
 The `algorithm` form is the kernel form at [`GeometricOptimizers._kernel`](@ref)`(algorithm)`.
-Everything else the two algorithms do — balancing, choosing the number of halvings, and undoing both
-— is the shared framework [`GeometricOptimizers._scaled_𝔄!`](@ref). `scratch` is as there.
+Everything else the two algorithms do, that is the balancing, the choice of the number of halvings,
+and the undoing of both, is the shared framework
+[`GeometricOptimizers._scaled_𝔄!`](@ref). `scratch` is as there.
 """
 function _scaled_kernel!(scratch, X::AbstractMatrix, algorithm::ScaledAlgorithm)
     _scaled_kernel!(scratch, X, _kernel(algorithm))
@@ -179,9 +170,10 @@ function _scaled_kernel!(scratch, X::AbstractMatrix, ::PadeNewtonSchulz)
     # `q₆` differs from the identity by at most `Σ|qₖ|θᵏ = 0.2563… < 0.257` in one-norm, which is
     # what the constructor's bound `θ ≤ 1/2` buys, so the dense solve `q⁻¹p` can be a Newton--Schulz
     # iteration instead: `q⁻¹ ↦ q⁻¹(2𝕀 - q·q⁻¹)` squares the residual `𝕀 - q·q⁻¹` at every step. From
-    # `q⁻¹ = 𝕀` the first step is just `2𝕀 - q`, and four more take the residual to `(𝕀 - q)³²` —
-    # `1.3e-19`, below `Float64` round-off. Matrix products only, so this is the part that stays
-    # portable where a dense solve would not.
+    # `q⁻¹ = 𝕀` the first step is just `2𝕀 - q`, and four more take the residual to `(𝕀 - q)³²`, at
+    # most `1.3e-19` and so below `Float64` round-off. Five is the first count that reaches round-off
+    # from `0.257`, which is why it is compiled in rather than tested for; the manual derives it.
+    # Matrix products only, so this is the part that stays portable where a dense solve would not.
     #
     # `s₄` and `s₅` were the polynomials' scratch and are free again: `s₄` holds `2𝕀 - q·q⁻¹`, and
     # `q⁻¹` alternates between `s₈` and `s₅`.
@@ -224,39 +216,27 @@ end
 @doc raw"""
     _scaled_𝔄!(scratch, X, kernel, θ; balance = true)
 
-``\mathfrak{A}(X)`` by `kernel` inside scaling and modified squaring, written into `scratch.𝔄X`, with
-the number of halvings it took: `(W, s)`.
+Evaluate ``\mathfrak{A}(X)`` into `scratch.𝔄X` and return `(W, s)`, with `s` the halving count.
 
-This is the one implementation of the framework. [`GeometricOptimizers.𝔄!`](@ref) calls it with the
-kernel of its algorithm, and `benchmarks/ExponentialBenchmarks.jl` with each of the four and with
-`balance` on and off; there is no second copy to drift from it.
+Balance ``X' = D^{-1}XD``, evaluate the kernel at ``X'/2^s`` with induced one-norm at most `θ`,
+and recover using ``W_k = \mathfrak{A}(X'/2^k)/2^k`` and
+``W_{k-1} = 2W_k + W_kX'W_k``. Undo the similarity at the end. `balance = false` skips it.
+[2. Scaling and modified squaring](@ref) derives this recurrence for every square matrix.
 
-`X` is balanced to ``X' = D^{-1}XD`` with ``D = \operatorname{diag}(\mathbb{I}, t\mathbb{I})``, then
-halved `s` times so that the kernel sees an argument of norm ``\leq θ``, where it is accurate.
-Initially ``\exp(B'(B'')^T/2^s) = \mathbb{I} + B'(\mathfrak{A}(X'/2^s)/2^s)(B'')^T``, and squaring
-that represented exponential stays low-rank,
-
-```math
-(\mathbb{I} + B'W(B'')^T)^2 = \mathbb{I} + B'(2W + WX'W)(B'')^T,
-```
-
-so each recovery step is ``W \mapsto 2W + WX'W`` at ``2n\times{}2n`` with the unscaled argument.
-After `s` steps ``W = \mathfrak{A}(X')``, and undoing the balancing gives ``\mathfrak{A}(X)``.
-Nothing is ever squared at ``N\times{}N``.
-
-`balance = false` skips the similarity and counts the halvings on ``X`` itself, which is the baseline
-the balancing is measured against; it is not what any shipped algorithm does.
-
-`scratch` is a [`RetractionWorkspace`](@ref) or the named tuple of
-[`GeometricOptimizers._kernel_scratch`](@ref). Nothing here allocates.
+`scratch` is a [`RetractionWorkspace`](@ref) or the tuple from
+[`GeometricOptimizers._kernel_scratch`](@ref). The framework reuses its buffers; `PadeSimpleLU`
+can allocate column views. When `s > 0`, reconstruct the recovery argument from unchanged `X`
+using the selected balancing factor, preserving entries lost during scaling (#207).
 """
 function _scaled_𝔄!(scratch, X::AbstractMatrix, kernel::ExponentialKernel, θ;
         balance::Bool = true)
     # `s₁` holds `X′`. The kernel is handed it divided by `2^s`, so the recovery loop, which needs
     # `X′` itself, rebuilds it from the unchanged `X` with the `t` already chosen. Scaling back by
-    # `X′ .*= scale` would not do: division by `2^s` is exact, but an entry below `2^s` times the
-    # smallest subnormal flushes to zero, and multiplication returns a zero rather than the entry.
-    # The recovery would then run on a different matrix, which is issue #207. Rebuilding costs one
+    # `X′ .*= scale` would not do: division by `2^s` is exact while the result stays normal, but an
+    # entry the division pushes into the subnormal range can round, and a small enough one rounds to
+    # zero, which multiplying by `2^s` does not undo. The division therefore loses information for
+    # such an entry, and the recovery would run on a matrix that differs from `X′` there, which is
+    # issue #207. Rebuilding preserves the recovery argument instead. It costs one
     # `copyto!` and two block broadcasts, allocates nothing, and takes no second pair of block norms.
     # `𝔄X` is `W`; the kernel uses `s₂` and `s₃` (`TaylorKernel`) or `s₂` to `s₈` (the Padé kernels),
     # and the recovery step `s₂` and `s₃` again. `WXW` is `(WX)W`, the order `W * X * W` takes for

@@ -15,25 +15,32 @@ breaking release).
   identity block however small the lift, and quadratic in the lift for a large one, while the
   spectral radius is linear. Both now run on `X′ = D⁻¹XD`, `D = diag(𝕀, t𝕀)`, with `t` the power of
   two that comes closest to giving the two off-diagonal blocks the same one-norm, and return
-  `D𝔄(X′)D⁻¹`, which is `𝔄(X)`. `t` being a power of two makes the balancing exact, and it is block
-  reductions and broadcasts only, so both algorithms stay free of scalar indexing (checked on a
-  `JLArray`). The steps of a symplectic autoencoder trained on the linear wave equation took two
-  halvings each and now take none, and the `𝔄` call of `ScaledSquaring` is `17%`–`26%` faster on
-  them at `2n = 4` to `30`; on a large lift the halving count drops from about `2log₂‖B̄‖` to
-  `log₂‖B̄‖` (`24` to `13` at `‖B̄‖ ≈ 4300`). The accuracy is unchanged within round-off, against
-  `AugmentedPade` on the sweep and against a 256-bit series on the training steps. The results
+  `D𝔄(X′)D⁻¹`, which is `𝔄(X)`. Power-of-two multiplication and division are exact for finite
+  normal results. The block reductions and broadcasts preserve the scalar-indexing-free path
+  (checked on a `JLArray`). The stored small-step sample from a linear-wave symplectic-autoencoder
+  run takes no halvings after balancing, compared with two before. At large lifts, the count grows
+  approximately as `log₂‖B̄‖` instead of `2log₂‖B̄‖`. Accuracy is measured against `AugmentedPade`
+  on the sweep and against a 256-bit series on the training steps. The results
   differ from 0.10.1's at round-off wherever `t ≠ 1`. This closes open issue **A6**, that both took
   about twice the squarings they needed. (#52, #63, #67)
 
 ### Added
 
-- **`scripts/exponential_kernels.jl` compares the kernels, the denominators and the balancing of
-  `𝔄`**, on the lift sweep and on arguments recorded from that training run, which
+- **Four production kernels share one scaling and recovery framework:** Taylor, Padé with
+  Newton–Schulz, Padé with LAPACK LU, and Padé with `SimpleSolvers.LU`. The two LU variants are
+  internal CPU comparison kernels; the shipped algorithms retain their defaults. Tests cover
+  both precisions, independent accuracy references, denominator residuals, workspace reuse,
+  backend limits, and one factorization serving all right-hand sides.
+- **`benchmarks/ExponentialBenchmarks.jl` supplies reusable numerical collectors and text/Markdown
+  renderers.** The small `scripts/exponential_kernels.jl` entry point and the documentation use
+  these for comparisons of the kernels, denominators and balancing of `𝔄`, on the lift sweep and
+  arguments recorded from that training run, which
   `scripts/linear_wave_lifts.jl` records into `scripts/data/`. Its results are in the new section
   *The kernel, the denominator and the balancing* of the Exponential Algorithms page: the Taylor
-  kernel stays the default because it is the faster one on the steps an optimizer takes (#63), and
-  `NativePade` keeps its Newton–Schulz denominator, because an LU solve of it is at most `31%`
-  faster, CPU-only, and well conditioned either way, `cond₁(q₆) ≤ 1.51` (#67). It also finds that
+  kernel remains the default based on the recorded small-step timings (#63), and `NativePade`
+  retains its portable Newton–Schulz denominator (#67). Timings include the configuration that
+  produced them; collectors preserve the global random stream and restore BLAS thread settings.
+  The comparison also finds that
   `AugmentedPade`, the reference of the test suite, has a relative error of `𝔄(X)` two orders of
   magnitude above the native algorithms' on those steps.
 - **The test suite runs its files in parallel, with ParallelTestRunner.** `test/runtests.jl`
@@ -50,6 +57,12 @@ breaking release).
 
 ### Fixed
 
+- **Recovery rebuilds the balanced argument from the unchanged input (#207).** Scaling an entry
+  into the subnormal range can lose information that multiplication back cannot restore.
+  `ScaledSquaring` and `NativePade` reuse the selected balancing factor to reconstruct the
+  argument before recovery, with no added buffer or reconstruction on the zero-halving path.
+  Regression tests cover Float32/Float64, odd sizes, zero blocks and nontrivial balancing against
+  a 256-bit series; restoring the old scale-back operation fails those tests.
 - **The header of `.github/workflows/Metal.yml` names the command that installs `CI.yml`.** It
   pointed to an installer script that does not exist, and to the directories of a local checkout.
   The workflow itself is unchanged.

@@ -13,7 +13,7 @@ in place, so the loop allocates nothing.
 
 !!! warning "Only accurate for a small argument"
     The series converges for every `A`, but cancellation can make direct summation inaccurate for
-    ``\|A\| \gg 1`` — see [`TaylorSeries`](@ref) for what it does at a large argument. This method
+    ``\|A\| \gg 1``, see [`TaylorSeries`](@ref) for what it does at a large argument. This method
     is therefore intended as a small-argument kernel. It is used by [`ScaledSquaring`](@ref) only
     after the argument has been divided to a norm below `θ`. Reach for it directly only if
     you know the argument is small.
@@ -50,7 +50,7 @@ The induced 1-norm of `X`, i.e. its largest absolute column sum, as a reduction.
 `LinearAlgebra.opnorm(X, 1)` is the natural spelling and is *not* used, because
 `LinearAlgebra.opnorm1` is a double loop over `X[i, j]`. Scalar indexing is precisely what an array on
 a GPU backend cannot serve, and being free of it is why [`ScaledSquaring`](@ref) and
-[`NativePade`](@ref) have no dense-LAPACK dependency at all — so the one norm they take has to be
+[`NativePade`](@ref) have no dense-LAPACK dependency at all, so the one norm they take has to be
 expressible as `sum` and `maximum`. Accelerator execution still depends on the array backend's support
 for those reductions.
 
@@ -148,9 +148,16 @@ end
 # series, so `𝔄(X) = D𝔄(X′)D⁻¹`. A reduced argument is `[A/2 𝕀; C A/2]` with `‖C‖` quadratic in the
 # lift, so its one-norm is at least one however small the lift and quadratic in it for a large one;
 # `t ≈ √(‖C‖₁/‖𝕀‖₁)` gives the two off-diagonal blocks of `X′` the same norm, which is linear in the
-# lift. `t` is rounded to a power of two, so that forming `X′` and undoing it are exact. An argument of
-# odd size, with a zero off-diagonal block, or whose `t` is beyond the largest power of two of its
-# element type, is left as it is.
+# lift. `t` is rounded to a power of two, so that forming `X′` and undoing it round nothing while the
+# entries stay normal; an entry pushed into the subnormal range by the division can still round. An
+# argument of odd size, with a zero off-diagonal block, or with zero or nonfinite `t` is left as it
+# is. Exactly one zero block has no positive equalizing factor; two zero blocks admit any such factor.
+#
+# The norm is the one-norm and is not a parameter. `θ` is calibrated in it, by the Newton--Schulz
+# residual bound `‖𝕀 - q₆(Y)‖₁ ≤ 0.257` of `NativePade` and by the measured `θ` sweep of
+# `ScaledSquaring`. The one-norm can be computed by reductions without scalar indexing (see the
+# `opnorm₁` docstring). Choosing a different norm would change the sampled scaling counts and would
+# need new accuracy and cost measurements.
 function _balance_factor(colsum::AbstractMatrix, X::AbstractMatrix)
     T = real(eltype(X))
     m = size(X, 1)
@@ -263,7 +270,7 @@ end
 
 function 𝔄(X::AbstractMatrix, ::AugmentedPade)
     # exp([X I; 0 0]) == [exp(X) 𝔄(X); 0 I], so Julia's Padé-based, scaling-and-squaring matrix
-    # exponential — the most heavily exercised implementation available — returns `𝔄(X)` in the
+    # exponential, the most heavily exercised implementation available, returns `𝔄(X)` in the
     # upper-right block. Nothing delicate happens here, which is what makes this the reference.
     m = size(X, 1)
     T = eltype(X)

@@ -18,12 +18,13 @@ include("../helpers/manifold_tolerance.jl")
 # `@testset` starts from the state this call leaves, and so does each of its `T` passes.
 Random.seed!(1234)
 
-# The regression net for bugs.md A1: `geodesic` silently left the manifold for a lift of norm ≳ 50,
+# The regression net for the defect `KNOWN_ISSUES.md` carried as A1 until it was fixed: `geodesic`
+# silently left the manifold for a lift of norm ≳ 50,
 # and nothing in the suite would have noticed, because every retraction test took a step of
 # `Δ / 1000` and `check` existed for one of the two manifolds.
 
-# `‖B̄‖` throughout is the Frobenius norm of the full `N × N` lift, which is what `bugs.md` and the
-# CHANGELOG quote. With `N, n = 20, 3`, this seed and `T = Float64` the scales below give
+# `‖B̄‖` throughout is the Frobenius norm of the full `N × N` lift, which is what `KNOWN_ISSUES.md`
+# and the CHANGELOG quote. With `N, n = 20, 3`, this seed and `T = Float64` the scales below give
 #
 #     Stiefel     0.66  2.88  5.93  18.3  39.4  64.0  180  384
 #     Grassmann   0.53  3.22  5.37  15.9  35.5  69.3  197  336
@@ -261,8 +262,8 @@ end
     @test opnorm₁(X) ≈ opnorm(X, 1) rtol = 8 * eps(T)
 end
 
-# The property both portable algorithms rest on, and the one issue A19 doubted: no scalar indexing
-# anywhere on the path. A `JLArray` is the reference `KernelAbstractions` backend that forbids it, so
+# The property both portable algorithms rest on, and the one that issue A19 doubted before it was
+# closed: no scalar indexing anywhere on the path. A `JLArray` is the reference `KernelAbstractions` backend that forbids it, so
 # this is testable without a GPU.
 #
 # `allowscalar(false)` is not redundant. `GPUArraysCore`'s default is `ScalarDisallowed` only in a
@@ -299,8 +300,8 @@ end
         end
     end
 
-    # `Base.one(::AbstractMatrix)`, the scalar-indexed diagonal write A19 named, spelled out rather
-    # than left implicit in the two calls above: this is the substitution they depend on.
+    # `Base.one(::AbstractMatrix)`, the scalar-indexed diagonal write that A19 named, spelled
+    # out rather than left implicit in the two calls above: this is the substitution they depend on.
     @test unit_matrix(JLArray(skew)) isa JLArray
     @test Array(unit_matrix(JLArray(skew))) == one(skew)
 end

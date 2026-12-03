@@ -21,12 +21,13 @@ using GeometricOptimizers
 using GeometricOptimizers: 𝔄, 𝔄!, ScaledSquaring, NativePade, AugmentedPade,
                            ExponentialKernel, TaylorKernel, PadeNewtonSchulz, PadeLAPACKLU,
                            PadeSimpleLU, _kernel, _kernel_name, _kernel_scratch, _scaled_𝔄!,
-                           _scaled_kernel!, _pade_polynomials!, _balance_factor,
-                           _apply_balance!, _𝔄_scratch, opnorm₁, lift_factors,
+                           _scaled_kernel!, _pade_polynomials!,
+                           _𝔄_scratch, opnorm₁, lift_factors,
                            StiefelLieAlgHorMatrix
 using LinearAlgebra: LinearAlgebra, I, norm, opnorm
 using JLArrays: JLArray
 import JLArrays
+import SimpleSolvers
 using Test
 import Random
 
@@ -52,7 +53,30 @@ function series_𝔄(X::AbstractMatrix)
     end
 end
 
-series_relerr(W, reference) = Float64(norm(big.(W) - reference) / norm(reference))
+# The relative error of a computed matrix against a `BigFloat` reference, in the reference's
+# precision, so that only the computed side's rounding is measured.
+relerr(W, reference) = Float64(norm(big.(W) - reference) / norm(reference))
+
+# The `[6/6]` Padé coefficients of `φ(z) = (eᶻ - 1)/z`, solved for from its series rather than
+# copied out of `_native_pade_polynomials!`: with `cₖ = 1/(k+1)!` the coefficients of `φ`, the
+# denominator `q(z) = 1 + Σₖ₌₁⁶ qₖzᵏ` is what makes `qφ - p` vanish through `z¹²`, which is the six
+# equations `Σⱼ₌₀⁶ qⱼc_{n-j} = 0` for `n = 7, …, 12`, and then `pₙ = Σⱼ₌₀ⁿ qⱼc_{n-j}` for
+# `n = 0, …, 6`. Exact rationals, so a kernel is checked against the definition of the approximant
+# and not against a second transcription of the same numbers.
+const PADE_Q, PADE_P = let
+    c(k) = 1 // factorial(big(k + 1))
+    q = [1 // big(1); [c(6 + i - j) for i in 1:6, j in 1:6] \ [-c(6 + i) for i in 1:6]]
+    (q, [sum(j -> q[j + 1] * c(n - j), 0:n) for n in 0:6])
+end
+
+# `p₆(X)` and `q₆(X)` from those coefficients, in 256-bit arithmetic.
+function reference_pade_polynomials(X::AbstractMatrix)
+    setprecision(BigFloat, 256) do
+        powers = [big.(X)^n for n in 0:6]
+        (sum(BigFloat(PADE_P[n + 1]) * powers[n + 1] for n in 0:6),
+            sum(BigFloat(PADE_Q[n + 1]) * powers[n + 1] for n in 0:6))
+    end
+end
 
 # The reduced argument `X = (B″)ᵀB′` of a lift, which is what a retraction hands `𝔄`.
 function reduced(::Type{T}, scale, seed) where {T}
@@ -62,35 +86,61 @@ function reduced(::Type{T}, scale, seed) where {T}
 end
 
 # The argument a kernel is handed: `X` balanced and divided by `2ˢ`, which is what the framework does
-# before it calls one. Spelled out here so that the denominator tests below can take the polynomials
-# at exactly that argument.
+# before it calls one, so that the denominator tests below take the polynomials at exactly that
+# argument. The count is the `s` the framework returned and `scratch.s₁` is where it left the
+# balanced argument, so this is the framework's own choice of `s` rather than a second copy of the
+# halving rule that could agree with a broken one.
 function scaled_argument(X::AbstractMatrix{T}, θ) where {T}
-    colsum = similar(X, T, (1, size(X, 1)))
-    t = _balance_factor(colsum, X)
-    X′ = similar(X)
-    _apply_balance!(X′, X, t)
-    nrm = opnorm₁(X′)
-    s = nrm > θ ? ceil(Int, log2(nrm / θ)) : 0
-    X′ ./ T(2)^s, s
+    scratch = _kernel_scratch(X, TaylorKernel())
+    _, s = _scaled_𝔄!(scratch, X, TaylorKernel(), θ)
+    scratch.s₁ ./ T(2)^s, s
 end
 
-# `1e-3` leaves `s = 0`, `30` needs `s = 9`: the recovery loop runs for the second and not the first,
-# so the pair separates the kernel from the framework around it.
+# `1e-3` is a lift the balanced argument needs no halving for, `30` one that needs the recovery loop:
+# the pair separates the kernel from the framework around it. What the assertions below read off `s`
+# is that regime and not a particular count, because the count is the halving rule's to choose and
+# balancing is meant to change it.
 const SCALES = (1e-3, 30.0)
 
-# Measured worst relative error over the eight seeds and both scales, for all four kernels:
+# Every kernel at every balancing policy, which is the whole grid the framework admits. Measured
+# worst relative error over the eight seeds, both scales and both policies, for all four kernels:
 # `1.4eps(T)` in `Float32` and `12eps(T)` in `Float64`. `512eps(T)` leaves a factor of forty.
 @testset "every kernel computes 𝔄, $T" for T in REAL_ELTYPES
-    for kernel in KERNELS, (k, scale) in enumerate(SCALES), seed in 1:8
-        X = reduced(T, scale, 100k + seed)
-        reference = series_𝔄(X)
-        scratch = _kernel_scratch(X, kernel)
-        W, s = _scaled_𝔄!(scratch, X, kernel, 0.5)
+    @testset "$(_kernel_name(kernel)), balance = $balance" for kernel in KERNELS,
+        balance in (false, true)
 
-        @test W === scratch.𝔄X
-        @test eltype(W) == T
-        @test s == (scale < 1 ? 0 : 9)
-        @test series_relerr(W, reference) < 512 * eps(T)
+        for (k, scale) in enumerate(SCALES), seed in 1:8
+
+            X = reduced(T, scale, 100k + seed)
+            reference = series_𝔄(X)
+            scratch = _kernel_scratch(X, kernel)
+            W, s = _scaled_𝔄!(scratch, X, kernel, 0.5; balance = balance)
+
+            @test W === scratch.𝔄X
+            @test eltype(W) == T
+            # balanced, the small scale is the kernel on its own and the large one runs the
+            # recovery loop; unbalanced the small scale needs halvings too, which is the point of
+            # the comparison in the next testset
+            @test balance ? (iszero(s) == (scale < 1)) : (s > 0)
+            @test relerr(W, reference) < 512 * eps(T)
+        end
+    end
+end
+
+# Balancing is a similarity by `D = diag(𝕀, t𝕀)`, so it changes how many halvings the norm asks for
+# and not the function computed. Both of those are asserted: the count drops at a lift whose
+# off-diagonal blocks are far apart in norm, and both answers still meet the series.
+@testset "balancing saves halvings and keeps the value, $T" for T in REAL_ELTYPES
+    for kernel in KERNELS, scale in SCALES, seed in 1:8
+        X = reduced(T, scale, 800 + seed)
+        reference = series_𝔄(X)
+        plain, balanced = _kernel_scratch(X, kernel), _kernel_scratch(X, kernel)
+        W, s = _scaled_𝔄!(plain, X, kernel, 0.5; balance = false)
+        W′, s′ = _scaled_𝔄!(balanced, X, kernel, 0.5; balance = true)
+
+        @test s′ < s
+        @test relerr(W, reference) < 512 * eps(T)
+        @test relerr(W′, reference) < 512 * eps(T)
     end
 end
 
@@ -129,10 +179,41 @@ end
 
         @test eltype(W) == T
         @test opnorm(q * W - p, 1) / opnorm(p, 1) < 32 * eps(T)
-        # the polynomials are the shared calculation, not three transcriptions of it
-        @test (p, q) ==
-              map(copy, _pade_polynomials!(_kernel_scratch(Y, PadeNewtonSchulz()), Y))
+
+        # the shared calculation is the `[6/6]` Padé of `φ` and not some other pair of polynomials.
+        # Checked at the argument the kernel is handed and again at the unscaled `X`, whose
+        # one-norm is above `10³`: at `‖Y‖₁ ≤ 1/2` the `X⁶` term is `10⁻⁹` of the sum and a wrong
+        # coefficient there would hide, and at `X` it is the sum. Worst measured over the eight
+        # seeds and both arguments: `1.5eps(T)`.
+        for Z in (Y, X)
+            P, Q = reference_pade_polynomials(Z)
+            p_z, q_z = map(copy, _pade_polynomials!(_kernel_scratch(Z, kernel), Z))
+            @test relerr(p_z, P) < 16 * eps(T)
+            @test relerr(q_z, Q) < 16 * eps(T)
+        end
     end
+end
+
+# A solver of this file's own, wrapping the one `_kernel_scratch` builds and forwarding every call
+# to it, so that the kernel's answer is unchanged and the two calls it makes are counted. This is
+# what makes "one factorization for every right-hand side" a claim a test can refute: a
+# `factorize!` moved inside the column loop gives the same numbers and a different count.
+mutable struct CountingSolver{S}
+    inner::S
+    factorizations::Int
+    solves::Int
+end
+
+CountingSolver(inner) = CountingSolver(inner, 0, 0)
+
+function SimpleSolvers.factorize!(counter::CountingSolver, A)
+    counter.factorizations += 1
+    SimpleSolvers.factorize!(counter.inner, A)
+end
+
+function LinearAlgebra.ldiv!(y, counter::CountingSolver, b)
+    counter.solves += 1
+    LinearAlgebra.ldiv!(y, counter.inner, b)
 end
 
 # One factorization, `2n` right-hand sides. `PadeSimpleLU` reuses the factorization across the
@@ -162,6 +243,13 @@ end
         end
         # the same scratch a second time
         @test copy(_scaled_kernel!(simple, Y, PadeSimpleLU())) == by_column
+
+        # and the counts, on a scratch whose solver is this file's wrapper around the same object
+        counting = CountingSolver(_kernel_scratch(Y, PadeSimpleLU()).lu)
+        counted = merge(_kernel_scratch(Y, PadeSimpleLU()), (lu = counting,))
+        @test copy(_scaled_kernel!(counted, Y, PadeSimpleLU())) == by_column
+        @test counting.factorizations == 1
+        @test counting.solves == size(Y, 2)
     end
 end
 
@@ -209,11 +297,27 @@ end
         @test s > 0
         # JLArrays multiplies with a generic loop rather than BLAS, so the products can round
         # differently; the bound is the one `modified_exponential.jl` uses for the same comparison
-        @test series_relerr(Array(W), reference) < 512 * eps(T)
+        @test relerr(Array(W), reference) < 512 * eps(T)
     end
 
     for kernel in (PadeLAPACKLU(), PadeSimpleLU())
         device = JLArray(X)
         @test_throws Exception _scaled_𝔄!(_kernel_scratch(device, kernel), device, kernel, 0.5)
+    end
+end
+
+# The other half of `PadeLAPACKLU`'s documented limit: `getrf!` takes a `BlasFloat`, so a `Float16`
+# host matrix has no method either. `PadeSimpleLU`'s solver is Julia's own, and the warning on it
+# claims only the host array, so it runs here, which is what separates the two limits.
+@testset "PadeLAPACKLU needs a BLAS element type" begin
+    X = Float16.(reduced(Float32, 10.0, 710))
+
+    @test_throws MethodError _scaled_𝔄!(_kernel_scratch(X, PadeLAPACKLU()), X,
+        PadeLAPACKLU(), 0.5)
+
+    for kernel in (TaylorKernel(), PadeNewtonSchulz(), PadeSimpleLU())
+        W, s = _scaled_𝔄!(_kernel_scratch(X, kernel), X, kernel, 0.5)
+        @test W isa Matrix{Float16}
+        @test s > 0
     end
 end

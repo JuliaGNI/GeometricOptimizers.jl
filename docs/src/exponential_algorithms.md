@@ -11,8 +11,8 @@ same map. They differ in accuracy at a large step, in cost, and in which backend
 
 This page addresses that numerical problem: why the exponential needs an algorithm at all, the two
 independent choices any such algorithm makes, what each of the five does, what they measure, and
-which one to reach for. The retractions themselves — what they are, and how [`Cayley`](@ref) and
-[`Geodesic`](@ref) differ as maps — are on the [Retractions](@ref) page, and the optimizer that uses
+which one to reach for. The retractions themselves, what they are, and how [`Cayley`](@ref) and
+[`Geodesic`](@ref) differ as maps, are on the [Retractions](@ref) page, and the optimizer that uses
 them on [Optimization on Homogeneous Spaces](@ref).
 
 ## The exponential needs an algorithm
@@ -23,7 +23,10 @@ Everything below is stated in the notation of
 [Both retractions factor the lift](@ref) on the [Retractions](@ref) page, which is where it is
 derived. Briefly:
 
-- ``\bar{B} \in \mathbb{R}^{N\times{}N}`` is the **horizontal lift**, a skew-symmetric matrix of the same rank the dimension of the manifold (see [`StiefelLieAlgHorMatrix`](@ref) and [`GrassmannLieAlgHorMatrix`](@ref)). It is the direction an [`OptimizerMethod`](@ref) produces and the argument the
+- ``\bar{B} \in \mathbb{R}^{N\times{}N}`` is the **horizontal lift**, a skew-symmetric matrix of rank
+  at most ``2n`` (see [`StiefelLieAlgHorMatrix`](@ref) and [`GrassmannLieAlgHorMatrix`](@ref)). Its
+  free entries are the dimension of the manifold, which is a different count. It is the direction an
+  [`OptimizerMethod`](@ref) produces and the argument the
   retraction is applied to.
 - ``B'`` and ``B''`` are the two ``N\times{}2n`` **thin factors** of that lift, so that
   ``\bar{B} = B'(B'')^T``. [`lift_factors`](@ref) returns them; for the Stiefel manifold they are
@@ -36,6 +39,18 @@ derived. Briefly:
   and for a [`GrassmannLieAlgHorMatrix`](@ref) the same expression with ``A \equiv \mathbb{O}``.
 - ``X := (B'')^TB' \in \mathbb{R}^{2n\times{}2n}`` is the **reduced matrix**. It is small even when
   ``N`` is large, and it is the argument every matrix function on this page is evaluated on.
+- ``\|M\|_1`` is the **one-norm**, the matrix norm induced by the vector one-norm, which for a matrix
+  is its largest absolute column sum,
+  ```math
+  \|M\|_1 = \max_j \sum_i |M_{ij}|.
+  ```
+  It is submultiplicative, it is the norm every scaling decision on this page is taken in, and it is
+  computed without a factorization or a scalar index: see
+  [`GeometricOptimizers.opnorm₁`](@ref), which takes it as a `sum` and a `maximum`. ``\|M\|_2`` is
+  the spectral norm and ``\rho(M)`` the spectral radius, and neither is computed by any algorithm
+  here; they appear in the analysis only.
+- Unsubscripted matrix norms in numerical error and orthogonality measurements are the
+  *Frobenius norm*, ``\|M\|_F = (\sum_{i,j}|M_{ij}|^2)^{1/2}``, as returned by `norm(M)`.
 
 ### The reduction
 
@@ -63,8 +78,8 @@ than about ``\exp``.
 
 There are two separate algorithmic choices to make in evaluating it:
 
-1. how to approximate ``\mathfrak{A}`` at a **small** argument — the *kernel*; and
-2. whether to **scale** a large argument down and recover the original value afterwards — the
+1. how to approximate ``\mathfrak{A}`` at a **small** argument, the *kernel*; and
+2. whether to **scale** a large argument down and recover the original value afterwards, the
    *recovery*.
 
 Taylor and Padé are kernels. Scaling and modified squaring is a framework around a kernel, not a
@@ -88,10 +103,13 @@ Note that the two algorithms a reader is most likely to reach for, [`ScaledSquar
 recover it with the same modified-squaring recurrence; the names are historical and unfortunate in
 this respect, since `NativePade` scales and squares exactly as much as `ScaledSquaring` does.
 
-The Backend column says what the algorithm needs, not what it is known to run on: the first three
+The Backend column says what the algorithm needs, not what it is known to run on. The first three
 require only matrix products and reductions, so whether they run on a particular accelerator depends
-on that backend's support for those operations, while the last two call into dense LAPACK and are
-therefore CPU-only.
+on that backend's support for those operations. [`AugmentedPade`](@ref) calls `Base.exp` on a dense
+matrix, which needs dense LAPACK, so it is CPU-only. [`ProjectedSkew`](@ref) is not: it needs a `qr`
+and a `Hermitian` `eigen` *from the backend the lift lives on*, which LAPACK supplies on the host
+and cuSOLVER supplies through CUDA.jl, untested here, while Metal and JLArrays supply neither. The
+requirement is a factorization, not a host.
 
 [`Geodesic`](@ref) makes the choice visible:
 
@@ -103,8 +121,8 @@ Geodesic(ProjectedSkew())
 Geodesic(TaylorSeries())     # the pre-0.2.0 behaviour; not a usable retraction
 ```
 
-All five return the same exponential map, so the one-parameter subgroup property holds for every one
-of them. Two of the five are not ordinary choices, and both are documented here for a reason beyond
+All five approximate the same exponential map, whose exact values satisfy the one-parameter subgroup
+identity. Floating-point results satisfy it only approximately. Two of the five are not ordinary choices, and both are documented here for a reason beyond
 being constructible:
 
 - [`TaylorSeries`](@ref) is the **small-argument kernel that [`ScaledSquaring`](@ref) uses**. The
@@ -120,7 +138,7 @@ being constructible:
       the ``\varphi``-functions ``\varphi_{k+1}(z) = (\varphi_k(z) - 1/k!)/z`` with
       ``\varphi_0 = \exp`` [hochbruck2010exponential; §2.1](@cite), and its closed form is
       ``\varphi_1(X) = (\exp(X) - \mathbb{I})X^{-1}``. That form is only valid at an invertible ``X``,
-      while the series above is not, so this page uses ``\mathfrak{A}`` and the series — which is also
+      while the series above is not, so this page uses ``\mathfrak{A}`` and the series, which is also
       the notation of the implementation and of
       [Brantner:2023](@cite). The names of the recovery formulas in
       [skaflestad2009scaling](@cite) refer to the ``\varphi``-functions, and that is the only place the
@@ -131,10 +149,12 @@ using GeometricOptimizers
 using GeometricOptimizers: geodesic, cayley, check, ScaledSquaring, NativePade, AugmentedPade, ProjectedSkew, TaylorSeries
 using GeometricOptimizers: lift_factors, 𝔄, _native_pade_polynomials, unit_matrix, opnorm₁,
                            _balance!
-using LinearAlgebra: norm, eigvals, opnorm
+using LinearAlgebra: BLAS, norm, eigvals, opnorm
 using Markdown
 using Printf
 import Random
+include(joinpath(@__DIR__, "..", "..", "benchmarks", "ExponentialBenchmarks.jl"))
+const EB = ExponentialBenchmarks
 
 # A `Markdown.MD` rather than a string: Documenter renders it as a table instead of as the code
 # block a printed string would give.
@@ -149,17 +169,16 @@ function table(header, rows)
 end
 
 # `TaylorSeries` overflows at the top of the sweep, so both formatters have to survive a `NaN` and
-# an `Inf` — a bare `@sprintf` of one is fine, but the guard makes the intent explicit.
+# an `Inf`, a bare `@sprintf` of one is fine, but the guard makes the intent explicit.
 sci(x) = isfinite(x) ? (@sprintf "%.2e" x) : string(x)
 fixed(x) = isfinite(x) ? (@sprintf "%.2f" x) : string(x)
 
 """
-A sweep of horizontal lifts of increasing norm, all drawn from the same seed — the same eight
+A sweep of horizontal lifts of increasing norm, all drawn from the same seed, the same eight
 `scripts/retraction_accuracy.jl` sweeps, so that every table on this page agrees row for row.
 """
 function sweep(T)
-    Random.seed!(1234)
-    [T(s) * rand(StiefelLieAlgHorMatrix{T}, 20, 3) for s in (0.1, 1.0, 3.0, 6.0, 12.0, 30.0, 60.0, 120.0)]
+    EB.lift_sweep(T)
 end
 
 lifts = sweep(Float64)
@@ -191,8 +210,11 @@ Xw = (B'')^TB'(B'')^Tv = (B'')^T\bar{B}v = \lambda\,(B'')^Tv = \lambda{}w,
 and ``w\neq0`` because ``B'w = \bar{B}v = \lambda{}v \neq 0``. In the other, if ``Xw = \lambda{}w``
 with ``\lambda\neq0``, put ``v := B'w``; then
 ``\bar{B}v = B'(B'')^TB'w = B'Xw = \lambda{}v``, and ``v\neq0`` because
-``(B'')^Tv = Xw = \lambda{}w \neq 0``. The two constructions are mutually inverse, so the nonzero
-eigenvalues agree. Since ``X`` is ``2n\times{}2n`` and ``\bar{B}`` has rank at most ``2n``, that is
+``(B'')^Tv = Xw = \lambda{}w \neq 0``. Write ``G := (B'')^T`` and ``F := B'`` for the two maps the
+constructions use. They are not inverse to each other: ``FG = \bar{B}`` and ``GF = X``, so on the
+``\lambda`` eigenspaces each composition is multiplication by ``\lambda``. For ``\lambda\neq0`` that
+makes ``F/\lambda`` a two-sided inverse of ``G`` between those two eigenspaces, so the eigenspaces
+have the same dimension and the nonzero eigenvalues agree with their multiplicities. Since ``X`` is ``2n\times{}2n`` and ``\bar{B}`` has rank at most ``2n``, that is
 the entire spectrum of both, apart from the zeros ``\bar{B}`` carries on its null space.
 
 That pins the spectral radius exactly. ``\bar{B}`` is real skew-symmetric and therefore **normal**,
@@ -226,11 +248,11 @@ split between its two blocks, and the two pure cases bracket it:
 
 - with ``B = \mathbb{O}`` the block is ``\tfrac{1}{4}A^2`` and ``\|\bar{B}\|_2 = \|A\|_2``, so
   ``\|X\|_2 \to \tfrac{1}{4}\|\bar{B}\|_2^2``;
-- with ``A = \mathbb{O}`` — which is every [`GrassmannLieAlgHorMatrix`](@ref) — it is ``-B^TB`` and
+- with ``A = \mathbb{O}``, which is every [`GrassmannLieAlgHorMatrix`](@ref), it is ``-B^TB`` and
   ``\|\bar{B}\|_2 = \|B\|_2``, so ``\|X\|_2 \to \|\bar{B}\|_2^2``.
 
 A lift with a full ``B`` block sits at the top of that range, ``B`` being ``(N-n)\times{}n`` against
-``A``'s ``n\times{}n``. Both claims are cheap to check, so the sweep checks them — ``\rho(X)`` against
+``A``'s ``n\times{}n``. Both claims are cheap to check, so the sweep checks them, ``\rho(X)`` against
 ``\|\bar{B}\|_2`` column by column, the eigenvalues themselves against each other, and the quadratic
 ratio:
 
@@ -253,7 +275,7 @@ end
 table(["‖B̄‖₂", "ρ(X)", "‖λ(X) − λ(B̄)‖∞", "‖X‖₁", "‖X‖₂/‖B̄‖₂²"], rows)
 ```
 
-The first two columns are the same number to every digit printed — the equality above — and the third
+The first two columns are the same number to every digit printed, the equality above, and the third
 says the whole spectrum agrees and not just its largest modulus. The last column is the quadratic
 constant, and from the second row on it sits at the ``B``-dominant end of ``[\tfrac{1}{4}, 1]``, as it
 should for a lift whose ``B`` block is the larger one. The first row is the one place the asymptotic
@@ -300,15 +322,12 @@ cancellation are about
 \frac{\max_{1\leq m\leq M}\|S_m\|}{\|\mathfrak{A}(X)\|}.
 ```
 
-The maximum is over ``m``: it is the largest of the ``M`` partial sums the summation actually forms —
-a peak along a finite sequence, not a limit. The sequence ``S_m`` converges, and the ratio measures how
-far above its own limit it travels on the way. Where the norm and the spectral radius are comparable —
-a normal argument, or any small one — the terms decrease from the first, the largest partial sum is
-``S_M`` itself, and the ratio is one: nothing cancels and nothing is lost. The denominator is the
-*true* ``\mathfrak{A}(X)``, taken from [`AugmentedPade`](@ref), rather than the computed ``S_M``, which
-is the quantity under suspicion.
+The maximum is over the finite sequence of partial sums actually formed. The ratio compares its
+peak with the limit. A small norm controls the terms and limits cancellation; normality alone does
+not provide a small-argument bound. The denominator is approximated independently by
+[`AugmentedPade`](@ref), rather than by the computed ``S_M`` whose accuracy is being measured.
 
-Summing the series exactly as [`𝔄`](@ref) does — the same recurrence, the same termination test — and
+Summing the series exactly as [`𝔄`](@ref) does, the same recurrence, the same termination test, and
 recording the peak on the way:
 
 ```@example retractions
@@ -345,7 +364,7 @@ table(["‖B̄‖", "terms", "peak ‖Sₘ‖", "‖𝔄(X)‖", "digits lost", 
 
 The estimate and the measurement track each other: at the fourth lift about eight and a half digits
 are predicted lost and the computed series is wrong in the eighth, while by the fifth the predicted loss
-passes the sixteen digits `Float64` has and the relative error is above one — no correct digits at all,
+passes the sixteen digits `Float64` has and the relative error is above one, no correct digits at all,
 rather than a lost digit or two. The number of terms is the number of chances to accumulate that loss,
 and it grows with the lift. The termination test cannot see any of it: a *term* below `eps` bounds the
 **truncation** error, and what has gone wrong is the **rounding** error, which is of size
@@ -354,7 +373,7 @@ and it grows with the lift. The termination test cannot see any of it: a *term* 
 the kernel is usable there and nowhere else.
 
 That the direct series is not a method for the matrix exponential has been known since
-[moler1978nineteen](@cite) — restated with twenty-five more years of evidence in
+[moler1978nineteen](@cite), restated with twenty-five more years of evidence in
 [moler2003nineteen](@cite). What is specific here is the direction of the effect: the factorisation
 that made the problem cheap also made its argument *worse* than the matrix one started with, so this
 package meets the failure earlier than a dense implementation would.
@@ -374,7 +393,7 @@ at the top of the sweep the series has overflowed outright. The [`Cayley`](@ref)
 [Staying on the manifold](@ref) below and stay at round-off throughout.
 
 !!! danger "This is not a usable retraction"
-    `TaylorSeries` is retained as a regression baseline for the pre-0.2.0 implementation — the
+    `TaylorSeries` is retained as a regression baseline for the pre-0.2.0 implementation, the
     behaviour of every release up to 0.2.0, and of the algorithm as published in earlier versions of
     [Brantner:2023](@cite). It can silently lose orthogonality for large lifts. Do not
     select it for optimization. Its role in the current package is as the small-argument kernel of
@@ -383,7 +402,7 @@ at the top of the sweep the series has overflowed outright. The [`Cayley`](@ref)
 Two things about the failure are worth recording rather than merely deprecating. First, it is
 *silent*: an optimizer using it takes a step, gets a matrix back, and nothing anywhere reports that
 the matrix is no longer on the manifold. No optimizer in this package currently verifies that a
-retracted point is still on its manifold, which is a gap rather than a decision — see
+retracted point is still on its manifold, which is a gap rather than a decision, see
 [#76](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/76). Second, the obvious first fix does
 not work: making the termination test relative to the partial sum rather than absolute was measured to
 change *none* of the numbers above, at any lift norm, for the reason the displayed ratio gives. The
@@ -394,7 +413,7 @@ argument small is what helps, and that is the next section.
 
 The previous section blames the size of the argument, so the remedy is to evaluate the kernel
 somewhere else. Scaling and squaring computes a matrix function at ``X/2^s`` and then reconstructs its
-value at ``X`` — for ``\exp`` by repeated squaring, ``\exp(X) = (\exp(X/2^s))^{2^s}``. For
+value at ``X``, for ``\exp`` by repeated squaring, ``\exp(X) = (\exp(X/2^s))^{2^s}``. For
 ``\mathfrak{A}`` the recovery formula is not squaring but a *modified* squaring
 [skaflestad2009scaling](@cite), and it is worth deriving because it is the one step of these
 algorithms that has no counterpart in the classical dense routine.
@@ -419,7 +438,7 @@ that is
 
 The middle step divides by ``Y``, but the two ends do not: both sides are power series in ``Y``, so
 the identity holds as an identity of power series and therefore at every ``Y``, singular or not. It is
-an **exact algebraic identity, not an approximation** — the ``\mathfrak{A}`` case of the modified
+an **exact algebraic identity, not an approximation**, the ``\mathfrak{A}`` case of the modified
 squaring of [skaflestad2009scaling](@cite).
 
 Now put
@@ -451,10 +470,21 @@ applying it ``s`` times lands on ``W_0 = \mathfrak{A}(X)``, which is what was wa
 
 ### Balancing the argument
 
-The number of halvings has to be read off the argument without an eigendecomposition, so it is read off
-a norm, and [Why the reduced argument is the hard case](@ref) showed that the norm of ``X`` is a poor
-guide to its spectrum: at least one from the identity block, and quadratic in ``\|\bar{B}\|_2`` where
-the spectral radius is linear. Both come from the two off-diagonal blocks, and both disappear under a
+The number of halvings has to be read off the argument without an eigendecomposition, so it is read
+off a norm, and [Why the reduced argument is the hard case](@ref) showed that the one-norm of ``X``
+is a poor guide to its spectrum in two separate ways. Write the reduced matrix in the block form
+derived there,
+
+```math
+X = \begin{bmatrix} \tfrac{1}{2}A & \mathbb{I} \\ C & \tfrac{1}{2}A \end{bmatrix},
+\qquad
+C := \tfrac{1}{4}A^2 - B^TB .
+```
+
+The upper-right block is an identity, so ``\|X\|_1 \geq 1`` however small the lift is, while
+``\rho(X) = \|\bar{B}\|_2`` goes to zero with it. The lower-left block ``C`` is quadratic in the
+lift, so for a large lift ``\|X\|_1`` grows like ``\|\bar{B}\|_2^2`` where ``\rho(X)`` grows like
+``\|\bar{B}\|_2``. Both effects sit in the two off-diagonal blocks, and both disappear under a
 similarity that the series does not notice. For any invertible ``D``, every power satisfies
 ``(D^{-1}XD)^k = D^{-1}X^kD``, so
 
@@ -471,43 +501,73 @@ X' = D^{-1}XD = \begin{bmatrix}
   \end{bmatrix},
 ```
 
-and ``t = \|\tfrac{1}{4}A^2 - B^TB\|_1^{1/2}`` gives both off-diagonal blocks that one-norm, which is
-linear in ``\|\bar{B}\|_2``, and small for a small lift. ``X'`` has the spectrum of ``X``, so
+and ``t = \|C\|_1^{1/2}`` gives both off-diagonal blocks the one-norm ``\|C\|_1^{1/2}``, which is
+linear in ``\|\bar{B}\|_2`` rather than quadratic. The norm used for scaling is the
+one-norm of [The notation this page uses](@ref), the largest absolute column sum, which is what
+``\|\cdot\|_1`` means throughout. ``X'`` has the spectrum of ``X``, so
 ``\rho(X') = \|\bar{B}\|_2`` still; only the norm that the halving count reads has changed. Both
-scaled algorithms therefore run on ``X'`` and return ``D\mathfrak{A}(X')D^{-1}``. The implementation
-does not assume the block structure: it takes ``t`` as the power of two nearest
-``\sqrt{b/a}``, for ``a`` and ``b`` the one-norms of the upper-right and lower-left ``n\times{}n``
-blocks of whatever argument it is handed, from ``\log_2 b - \log_2 a`` so that a quotient of far-apart
-norms cannot overflow, and it leaves the argument as it is where that power of two is not finite in
-its element type. With a power of two, forming ``X'`` and undoing it are exact,
-so the balancing adds no rounding of its own, at the price of balancing the two blocks only to within
-a factor of two. It is two block reductions and four block broadcasts, so it costs nothing next to the
-products and keeps the algorithms free of scalar indexing.
+scaled algorithms therefore run on ``X'`` and return ``D\mathfrak{A}(X')D^{-1}``.
+
+The implementation does not assume the block structure. It takes ``a`` and ``b`` as the one-norms of
+the upper-right and the lower-left ``n\times{}n`` block of whatever argument it is handed, and ``t``
+as the power of two nearest ``\sqrt{b/a}``, computed from ``\log_2 b - \log_2 a`` so that a quotient
+of far-apart norms cannot overflow. Rounding to a power of two costs at most a factor ``\sqrt{2}`` in
+each block norm. Multiplication or division by ``t`` is exact when the result is finite and normal;
+subnormal results can round, including to zero. The implementation divides directly by ``t`` because
+its reciprocal need not be representable in the element type.
+
+The implementation uses ``t = 1`` in the following cases.
+
+- **A zero block.** With exactly one zero block, no positive ``t`` equalizes the blocks. If both
+  blocks vanish, every positive ``t`` does. The reduced form of a lift reaches this when ``C = 0``, where
+  ``\|X\|_1 = 1 + \|A\|_1/2`` exactly, so the identity-block floor stays and at ``\theta = 1/2`` at
+  least one halving is taken. This is correct and not optimal: driving ``t`` towards zero would
+  shrink the norm, but no value is singled out by the two blocks, so none is chosen.
+- **A nonfinite block norm or a rounded ``t`` that is zero or nonfinite in the element type.**
+  The argument is handed on unbalanced there too.
+
+The cost is two block reductions, one per off-diagonal block, to get ``a`` and ``b``, and four block
+broadcasts: one per block to form ``X'``, and one per block to undo it at the end. Each touches
+``n^2`` entries, where a single ``2n\times{}2n`` product does ``8n^3`` multiply-adds. When ``s > 0``,
+recovery also reconstructs ``X'`` from the original input, adding a full matrix copy and, if ``t\neq1``,
+two block broadcasts. This preserves entries lost during scaling (#207); it reuses the selected
+``t`` and adds no buffer. All block operations are reductions and broadcasts over
+block views, so none of them indexes an element, and the algorithms stay runnable on a backend that
+forbids scalar indexing.
 
 Over the sweep, the halving count ``s`` that each norm asks for at ``\theta = 1/2``:
 
 ```@example retractions
-halvings(nrm, θ = 0.5) = max(0, ceil(Int, log2(nrm / θ)))
-
-rows = map(lifts) do B
-    B′, B′′ = lift_factors(B)
-    X = B′′' * B′
-    X′ = similar(X)
-    _balance!(X′, similar(X, 1, size(X, 2)), X)
-    [fixed(norm(Matrix(B))), fixed(opnorm₁(X)), string(halvings(opnorm₁(X))),
-     fixed(opnorm₁(X′)), string(halvings(opnorm₁(X′)))]
-end
-
-table(["‖B̄‖", "‖X‖₁", "s from ‖X‖₁", "‖X′‖₁", "s from ‖X′‖₁"], rows)
+halvings(nrm, θ = 0.5) = nrm > θ ? ceil(Int, log2(nrm / θ)) : 0
+EB.markdown_table(EB.halving_columns(), EB.halving_rows())
 ```
 
 Balancing roughly halves the count at a large lift, because it turns ``2\log_2\|\bar{B}\|_2`` into
-``\log_2\|\bar{B}\|_2``, and each halving saved is two ``2n\times{}2n`` products. It does not
-measurably change the error: [The kernel, the denominator and the balancing](@ref) finds every
-variant as accurate balanced as unbalanced. At the much smaller steps an optimizer takes it removes the
-halvings altogether: the steps of the training run measured there have ``\|X\|_1 = 1`` to three digits and, in
-the sample kept of them, ``\|X'\|_1 \leq 0.017``, so every one of those took two halvings before
-balancing and takes none after.
+``\log_2\|\bar{B}\|_2``, and each halving saved is two ``2n\times{}2n`` products.
+
+The similarity preserves the spectrum and changes the norm used to select ``s``. The accuracy and
+timing tables in [The kernel, the denominator and the balancing](@ref) measure the effect on each
+kernel; equalizing the block norms alone proves neither equal accuracy nor improved conditioning.
+
+In some cases balancing removes the need for halving altogether. The unbalanced norm tends to one
+as the lift tends to zero. The first ``n`` columns of ``X'`` carry
+``\tfrac{1}{2}A`` and ``C/t`` and the last ``n`` carry ``t\,\mathbb{I}`` and ``\tfrac{1}{2}A``, and
+the rounding of ``t`` to a power of two leaves both ``t`` and ``\|C\|_1/t`` at most
+``\sqrt{2\|C\|_1}``. Hence, for ``C \neq \mathbb{O}``,
+
+```math
+\|X'\|_1 \leq \tfrac{1}{2}\|A\|_1 + \sqrt{2\|C\|_1},
+```
+
+and ``s = 0`` whenever the right-hand side is at most ``\theta``, provided the selected ``t`` is
+positive and representable and the block scalings remain finite and normal. That is the quantitative reading of
+"a small lift": it asks ``\|C\|_1``, which is quadratic in the lift, to be small compared with
+``\theta^2``, and ``\|A\|_1`` to be small compared with ``\theta``. The steps of the training run
+measured in [The kernel, the denominator and the balancing](@ref) are well inside it, with
+``\|C\|_1 \leq 5.5\cdot10^{-4}`` and ``\|X\|_1 \approx 1`` to three digits; the sampled norms are
+slightly greater than one, requiring two halvings at ``\theta = 1/2``. In the sample kept of them
+``\|X'\|_1 \leq 0.017``, so every one of those took two halvings before balancing and takes none
+after.
 
 ### The framework, and the two algorithms in it
 
@@ -519,7 +579,7 @@ how to get from ``W_s`` to ``W_0``. Filling in a kernel gives an algorithm, and 
 | [`ScaledSquaring`](@ref) | the Taylor series of [1. Direct Taylor series](@ref) | ``s = \max(0, \lceil\log_2(\|X'\|_1/\theta)\rceil)`` | ``W\leftarrow2W+WX'W``, ``s`` times, then ``DWD^{-1}`` | any positive value |
 | [`NativePade`](@ref) | the degree-6 Padé kernel of [3. Padé approximation](@ref) | ``s = \max(0, \lceil\log_2(\|X'\|_1/\theta)\rceil)`` | ``W\leftarrow2W+WX'W``, ``s`` times, then ``DWD^{-1}`` | ``0 < \theta \leq 1/2`` |
 
-They differ in one column — the kernel. In particular **[`NativePade`](@ref) scales and squares too**,
+They differ in one column, the kernel. In particular **[`NativePade`](@ref) scales and squares too**,
 with the same rule for ``s`` and the same recurrence; the algorithm names suggest a contrast that does
 not exist.
 
@@ -537,14 +597,15 @@ The names are a historical record rather than a taxonomy, and they are worth rea
 of what they do *not* offer. `ScaledSquaring` means scaling with a Taylor kernel and `NativePade` means
 scaling with a Padé kernel: the two axes are welded together, so there is no way to ask for the
 framework with a kernel of your choosing, and in particular `ScaledSquaring` has no Padé support of any
-kind. In the code the two axes are already apart — one `𝔄!` holds the framework and a
-`_scaled_kernel!` method per algorithm holds the kernel — and
+kind. In the code the two axes are already apart: [`_scaled_𝔄!`](@ref) holds the framework and
+[`_scaled_kernel!`](@ref) dispatches on the kernel type. The internal interface accepts all four
+[`ExponentialKernel`](@ref) types, and
 [The kernel, the denominator and the balancing](@ref) measures every combination of kernel and
 denominator inside it. Taylor remains the better kernel on the arguments an optimizer produces, so
 nothing there argues for exposing the kernel as a separate parameter.
 
 What scaling buys the Taylor kernel is exactly what [1. Direct Taylor series](@ref) measured, and the
-same `cancellation` function measures it — this time on ``X'/2^s``, which is the argument the kernel
+same `cancellation` function measures it, this time on ``X'/2^s``, which is the argument the kernel
 is actually handed:
 
 ```@example retractions
@@ -585,8 +646,8 @@ Given the reduced matrix ``X = (B'')^TB'`` and the threshold ``\theta``:
 4. **Recover.** Apply ``W \leftarrow 2W + WX'W`` exactly ``s`` times, with the unscaled ``X'``.
 5. **Return** ``DW_0D^{-1} = D\mathfrak{A}(X')D^{-1} = \mathfrak{A}(X)``.
 
-The balancing in steps 1 and 5 is exact, because ``t`` is a power of two; the division by ``2^s`` in
-step 3 is part of the definition of ``W_s`` and not an approximation, and neither is step 4. Every
+The formulas in steps 1 to 5 are exact identities. Their floating-point evaluation introduces
+rounding error; power-of-two scaling is exact only for finite normal results. Every
 operation is ``2n\times{}2n``; nothing ``N\times{}N`` is squared, inverted or exponentiated
 anywhere.[^2]
 
@@ -594,18 +655,19 @@ anywhere.[^2]
     Steps 3 and 4 make errors of two different kinds, and only one of them belongs to the recovery.
     The *approximation* (truncation) error is committed entirely in step 3, by the kernel; step 4
     introduces none, because the doubling identity is exact. What step 4 does contribute is
-    **rounding** error: each application of ``W \leftarrow 2W + WX'W`` roughly doubles whatever error
-    it is handed, so an error ``\epsilon`` in ``W_s`` reaches ``W_0`` at about ``2^s\epsilon``. That is
-    why the halving count matters beyond its cost, and it is the subject of the note at the end of this
-    section. The trade is nonetheless overwhelmingly favourable: the error being amplified is
-    round-off at a small argument, not the ``5\cdot10^{20}\varepsilon`` the unscaled sum commits.
+    **rounding** error. If the input to a recovery step is ``W_k + \Delta_k``, where ``W_k`` is the
+    exact value defined above, the exact-arithmetic output error is
+    ``2\Delta_k + \Delta_kX'W_k + W_kX'\Delta_k + \Delta_kX'\Delta_k``.
+    Its amplification therefore depends on ``X'`` and ``W_k``, in addition to the number of steps;
+    a uniform factor ``2^s`` is not an error bound. Floating-point products add further rounding
+    error. The tables below measure the resulting forward error.
 
 ### The threshold ``\theta``
 
 `θ` defaults to `0.5`. A smaller value performs more scaling steps; a larger value asks the kernel to
 handle a larger argument. That default is **not** taken from the literature: the ``\theta_m`` tables of
 [higham2005scaling, almohy2010new](@cite) are derived for ``\exp`` rather than for ``\mathfrak{A}``,
-and they bound a backward error in ``\|X\|`` — the least informative norm available here, for the
+and they bound a backward error in ``\|X\|``, the least informative norm available here, for the
 reason [Why the reduced argument is the hard case](@ref) gives. How `0.5` was in fact arrived at
 differs between the two algorithms:
 
@@ -622,6 +684,13 @@ differs between the two algorithms:
   `0.5`; it is a reasonable value rather than a tuned one, and it is one lift and one seed rather
   than a general error bound.
 
+The norm that ``\theta`` is read in is fixed at the one-norm and is not a parameter. Both
+calibrations above are calibrations *in that norm*: the Newton-Schulz bound is a bound on
+``\|I - q_6(Y)\|_1``, and the `ScaledSquaring` sweep varies ``\theta`` with the norm held fixed.
+Swapping the norm would change what ``\theta`` means and leave both without support, so it is part
+of the algorithm rather than a keyword. Its implementation uses reductions without a scalar index,
+which keeps the two native algorithms portable.
+
 **Advantages.** It is the cheapest of the algorithms on the ``\mathfrak{A}`` call itself, and it comes
 as close to `exp(Matrix(B))` as [`AugmentedPade`](@ref) does, which is as close as anything here gets;
 the two measurements are [What they cost](@ref) and [Agreeing with the exponential](@ref) below. It
@@ -629,7 +698,7 @@ needs only matrix products, norms and a kernel-written identity, so it has no de
 It is the default because it is the cheapest of the algorithms that have none.[^3]
 
 **Disadvantages.** Its orthogonality is the outcome of an arithmetic cancellation rather than a
-structural property, so `check` drifts upwards with the size of the lift — by two to three orders of
+structural property, so `check` drifts upwards with the size of the lift, by two to three orders of
 magnitude over [Staying on the manifold](@ref), and considerably further in [`Float32`](@ref). Only
 [`ProjectedSkew`](@ref) avoids that drift.
 
@@ -641,8 +710,8 @@ magnitude over [Staying on the manifold](@ref), and considerably further in [`Fl
     ``\|X'\|_1`` is linear in ``\|\bar{B}\|_2``. It still exceeds ``\rho(X')`` by a constant.
 
     That gap is the *overscaling* Al-Mohy and Higham identify for the dense exponential
-    [almohy2010new; §3](@cite), and their remedy — replacing the norm by estimates of
-    ``\|X'^k\|^{1/k}``, which approach ``\rho(X')`` — would apply to ``X'`` as well; it is not
+    [almohy2010new; §3](@cite), and their remedy, replacing the norm by estimates of
+    ``\|X'^k\|^{1/k}``, which approach ``\rho(X')``, would apply to ``X'`` as well; it is not
     measured here. An eigenvalue computation would not apply: it would forfeit exactly the freedom
     from dense LAPACK that makes this the default. [`NativePade`](@ref) takes ``s`` the same way.
 
@@ -661,9 +730,11 @@ magnitude over [Staying on the manifold](@ref), and considerably further in [`Fl
       `LinearAlgebra.opnorm(X, 1)`, whose `LinearAlgebra.opnorm1` is a double loop over `X[i, j]`, and
       identities come from [`GeometricOptimizers.unit_matrix`](@ref) rather than from `Base.one`, whose
       diagonal write is the same hazard one level down. One such call anywhere in the algorithm would
-      make it CPU-only, which is the whole distinction between the first three rows of the table above
-      and the last two. Whether a given accelerator then runs it still depends on that backend's
-      support for the matrix operations that remain.
+      make it CPU-only, which is the distinction between the first three rows of the table above and
+      [`AugmentedPade`](@ref). [`ProjectedSkew`](@ref) is outside that split: package code indexes no
+      element there either, and
+      what it asks of a backend is a `qr` and a `Hermitian` `eigen`. Whether a given accelerator runs
+      any of them still depends on that backend's support for the operations that remain.
 
 ## 3. Padé approximation
 
@@ -720,7 +791,7 @@ series, even low-degree ``P_m`` and ``Q_n`` generate infinitely many powers. For
 
 matches ``e^z`` through degree two, whereas a polynomial with numerator degree one can match only
 ``1+z``. More generally, a ``[m/n]`` Padé approximant matches through degree ``m+n`` whenever its
-matching condition is solvable — for ``e^z`` it always is, as the next section shows. This
+matching condition is solvable, for ``e^z`` it always is, as the next section shows. This
 is why a rational kernel can capture much more local information than a Taylor polynomial with a
 similar polynomial degree [higham2005scaling, higham2008functions](@cite). The scalar variable ``z``
 serves only to fix the coefficients; a matrix takes its place once they are known.
@@ -768,7 +839,7 @@ c_k=0
 
 Only the right-hand block is a system to be solved: ``n`` equations in the ``n`` unknowns
 ``b_1,\ldots,b_n``. The left-hand block constrains nothing, since each ``a_k`` occurs in one equation
-and nowhere else — with the denominator known it reads the numerator off. The construction is a
+and nowhere else, with the denominator known it reads the numerator off. The construction is a
 statement about the denominator alone. For ``m=7`` and ``n=6`` the ranges are the degrees
 ``0,\ldots,7`` and ``8,\ldots,13``.
 
@@ -783,7 +854,7 @@ b_k=(-1)^k\frac{(m+n-k)!}{(m+n)!}\binom{n}{k},
 and one binomial identity settles both blocks at once. Substituting this ``b_j`` into ``c_k``,
 clearing ``(m+n)!``, and writing ``d := m+n-k`` turns the convolution into
 ``(m+n)!\,c_k = d!\sum_{j}(-1)^j\binom{n}{j}\binom{m+n-j}{d}``, using
-``(m+n-j)!/(k-j)! = d!\binom{m+n-j}{d}`` — a product of ``d`` consecutive integers, since the exponent
+``(m+n-j)!/(k-j)! = d!\binom{m+n-j}{d}``, a product of ``d`` consecutive integers, since the exponent
 difference does not depend on ``j``. What remains is the claim
 
 ```math
@@ -795,7 +866,7 @@ which is the coefficient of ``x^d`` in
 a bookkeeping variable unrelated to the ``z`` of the approximant. The claim splits exactly where the
 matching condition splits:
 
-- if ``k\geq m+1``, then ``d-n=m-k<0``, and ``x^n(1+x)^m`` has no ``x^d`` term at all, so ``c_k=0`` —
+- if ``k\geq m+1``, then ``d-n=m-k<0``, and ``x^n(1+x)^m`` has no ``x^d`` term at all, so ``c_k=0``:
   all ``n`` denominator equations hold;
 - if ``k\leq m``, the coefficient is ``\binom{m}{m-k}=\binom{m}{k}``, and restoring the ``d!/(m+n)!``
   gives ``c_k = \frac{(m+n-k)!}{(m+n)!}\binom{m}{k}``, which is the claimed ``a_k``.
@@ -856,7 +927,7 @@ q_6(z)\mathfrak{A}(z)-p_6(z)=\frac{z^{13}}{149597947699200}+O(z^{14}),
 ```
 
 so at the scaled argument [`NativePade`](@ref) evaluates, ``|z|\leq1/2``, that term is about
-``8\cdot10^{-19}`` — the same order as the inverse-iteration residual derived below, and far under the
+``8\cdot10^{-19}``, the same order as the inverse-iteration residual derived below, and far under the
 `Float64` rounding of a result of size one. The polynomials the implementation uses are therefore
 
 ```math
@@ -911,13 +982,13 @@ A conventional evaluation of this rational matrix function would solve
 q_6(Y)W=p_6(Y).
 ```
 
-!!! info "Newton-Schulz here is *not* the standard practice — LU is"
+!!! info "Applying the denominator with LU"
     Pairing a Padé denominator with a Newton–Schulz inverse is a choice specific to this package, and
     it should not be read as the textbook recipe. The Padé coefficients and the Newton–Schulz
-    iteration are each entirely standard on their own — the coefficients from
+    iteration are each entirely standard on their own, the coefficients from
     [higham2005scaling](@cite) and [higham2008functions; §10.3](@cite), and the iteration from
     [schulz1933iterative](@cite), analysed as a matrix-inverse iteration in
-    [higham2008functions; §7.2](@cite) — but the *conventional* way to apply a Padé denominator, and
+    [higham2008functions; §7.2](@cite), but the *conventional* way to apply a Padé denominator, and
     what `Base.exp` and every dense library routine do, is a pivoted LU followed by triangular
     solves. One would not normally form an explicit inverse at all.
 
@@ -973,7 +1044,7 @@ E_{j+1}=E_j^2.
 
 Consequently ``E_j=E_0^{2^j}`` in exact arithmetic and
 ``\|E_j\|\leq\|E_0\|^{2^j}``: once ``\|E_0\|<1``, the iteration converges quadratically, squaring
-the residual at every step — the ordinary local behaviour of Newton's method
+the residual at every step, the ordinary local behaviour of Newton's method
 [higham2008functions; §7.2](@cite), with ``\|E_0\|<1`` identifying the basin rather than supplying a
 contraction constant. The code writes the first step explicitly as ``Z_1=2I-q_6(Y)`` and
 performs four more, giving
@@ -987,11 +1058,22 @@ performs four more, giving
 <0.257,
 ```
 
-so ``\|E_5\|_1 \leq 0.257^{32}<1.3\cdot10^{-19}``. This explains both the fixed five Newton-Schulz
-steps and the constructor restriction ``0<\theta\leq 1/2``: together they make the solve-free inverse
-accurate to approximately `Float64` precision using matrix multiplication alone. It is also the same
-order as the ``8\cdot10^{-19}`` kernel truncation error derived above, so neither half of the accuracy
-argument is the weaker one.
+so ``\|E_5\|_1 \leq 0.257^{32}<1.3\cdot10^{-19}``.
+
+**Why five, and whether it is fixed.** It is fixed, and it is a design choice of this package read
+off the bound above rather than a count recommended anywhere in the literature. The two numbers that
+fix it are the largest threshold the constructor admits, ``\theta = 1/2``, and the residual it
+yields, ``\|E_0\|_1 < 0.257``. By the residual-squaring identity above, five is the first count whose
+bound is below ``Float64`` round-off; the count is compiled in rather than tested at run time.
+The same two numbers explain the constructor
+restriction ``0 < \theta \leq 1/2``: at a larger ``\theta`` the initial residual is larger, five
+steps are no longer guaranteed by this bound to suffice, and nothing in the result reports it. Together they make the solve-free
+inverse accurate to approximately `Float64` precision using matrix multiplication alone, and
+``1.3\cdot10^{-19}`` is the same order as the ``8\cdot10^{-19}`` kernel truncation error derived
+above, so neither half of the accuracy argument is the weaker one.
+
+In `Float32` the bound is more than met at a lower count; the count is not specialized on the
+element type, and nothing here measures what a shorter `Float32` iteration would save.
 
 ### The complete `NativePade` algorithm
 
@@ -1001,15 +1083,12 @@ Given the reduced matrix ``X=(B'')^TB'``:
    ``s=\max(0,\lceil\log_2(\|X'\|_1/\theta)\rceil)`` and set ``\alpha=2^s``.
 2. Set ``Y=X'/\alpha``, so ``\|Y\|_1\leq\theta\leq1/2``, and evaluate ``p_6(Y)`` and ``q_6(Y)``.
 3. Compute ``Z_5\approx q_6(Y)^{-1}`` with the five Newton-Schulz steps above.
-4. Form ``W_s=Z_5p_6(Y)/\alpha``. The division by ``\alpha`` is required because
+4. Form ``W_s=Z_5p_6(Y)/\alpha``, using the definition of ``W_s`` in
+   [2. Scaling and modified squaring](@ref).
 
-   ```math
-   \exp\left(B'(B'')^T/\alpha\right)
-   =I+B'\left[\mathfrak{A}(X/\alpha)/\alpha\right](B'')^T.
-   ```
-
-5. Apply ``W\leftarrow2W+WX'W`` exactly ``s`` times — the low-rank modified-squaring steps of the
-   previous section, unchanged and for the same reason — and return ``DWD^{-1}\approx\mathfrak{A}(X)``.
+5. Apply ``W\leftarrow2W+WX'W`` exactly ``s`` times, the low-rank modified-squaring steps of the
+   previous section, unchanged and for the same reason, and return
+   ``DWD^{-1}\approx\mathfrak{A}(X)``.
 
 Padé is therefore the *small-argument kernel* in `NativePade`, not a replacement for scaling and
 squaring. Steps 1 and 5 are shared with [`ScaledSquaring`](@ref) verbatim; steps 2 to 4 are the only
@@ -1024,17 +1103,17 @@ same measurement for the Padé kernel, over the same eight lifts, makes the poin
 are in the same position: neither is usable on its own.
 
 Two unscaled variants are worth separating, because an unscaled Padé kernel fails in two independent
-ways. The first evaluates ``q_6(X)^{-1}p_6(X)`` with an exact dense solve, so its error is the
-*approximation* error of the ``[6/6]`` rational function alone — the best the kernel could possibly do
+ways. The first evaluates ``q_6(X)^{-1}p_6(X)`` with a dense LU solve, so its error includes both
+the rational approximation error and floating-point evaluation error. This is a comparison
 without scaling, and not something `NativePade` could run on a GPU backend anyway. The second is what
 `NativePade` would actually compute with ``s=0``: the same rational function with the five
 Newton–Schulz steps, which lose their residual bound the moment ``\|Y\|_1`` exceeds ``1/2``. Relative
 error against [`AugmentedPade`](@ref):
 
 ```@example retractions
-# The kernel of the previous subsections on its own, with an exact denominator solve — the best an
+# The kernel of the previous subsections on its own, with a dense LU denominator solve, the best an
 # unscaled `[6/6]` can do. `\` is a dense LAPACK solve and is used only for this comparison.
-function pade_exact_solve(X)
+function pade_lu_solve(X)
     p, q = _native_pade_polynomials(X, unit_matrix(X))
     q \ p
 end
@@ -1056,16 +1135,16 @@ rows = map(lifts) do B
     reference = 𝔄(X, AugmentedPade())
     relative(W) = norm(W - reference) / norm(reference)
     [fixed(norm(Matrix(B))), fixed(opnorm₁(X)),
-     sci(relative(pade_exact_solve(X))), sci(relative(pade_newton_schulz(X))),
+     sci(relative(pade_lu_solve(X))), sci(relative(pade_newton_schulz(X))),
      sci(relative(𝔄(X, NativePade())))]
 end
 
-table(["‖B̄‖", "‖X‖₁", "kernel, exact solve", "kernel, Newton–Schulz", "`NativePade`"], rows)
+table(["‖B̄‖", "‖X‖₁", "kernel, LU solve", "kernel, Newton–Schulz", "`NativePade`"], rows)
 ```
 
-The kernel column with the exact solve is accurate at the first lift, has lost half its digits by
-``\|X\|_1 \approx 16``, and is wrong by ``O(1)`` — a relative error above one, meaning no correct
-digits at all — from ``\|X\|_1 \approx 600`` upwards. It does not overflow the way the Taylor kernel
+The kernel column with the LU solve is accurate at the first lift, has lost half its digits by
+``\|X\|_1 \approx 16``, and is wrong by ``O(1)``, a relative error above one, meaning no correct
+digits at all, from ``\|X\|_1 \approx 600`` upwards. It does not overflow the way the Taylor kernel
 does, because a rational function stays bounded where a truncated series does not; it simply
 approximates a different function. The Newton–Schulz column is worse and worse for the separate
 reason of the previous subsection: past ``\|Y\|_1 = 1/2`` the residual no longer contracts, so five
@@ -1077,7 +1156,7 @@ ever asked for ``\|Y\|_1 \leq \theta``, where both failure modes are absent.
 
 ### [What a large ``\theta`` costs `NativePade`](@id native-pade-large-theta)
 
-``\theta`` is the same quantity in the two algorithms — the same ceiling on ``\|X/2^s\|_1``, reached
+``\theta`` is the same quantity in the two algorithms, the same ceiling on ``\|X/2^s\|_1``, reached
 through the same formula for ``s``, as [The framework, and the two algorithms in it](@ref) sets out.
 What differs is how much of it the kernel tolerates, and that is the reason `NativePade(θ)`
 **rejects** ``\theta > 1/2`` where `ScaledSquaring(θ)` accepts any positive value. `ScaledSquaring`
@@ -1088,7 +1167,7 @@ both were sized for ``\|Y\|_1 \leq 1/2``. Above that, the iteration count is sim
 quantity the algorithm computes says so.
 
 Worst relative error of the kernel against [`AugmentedPade`](@ref) over 400 random ``6\times6``
-arguments of one-norm exactly ``\theta`` — that is, the kernel asked for exactly what a threshold of
+arguments of one-norm exactly ``\theta``, that is, the kernel asked for exactly what a threshold of
 ``\theta`` would hand it:
 
 ```@example retractions
@@ -1107,7 +1186,7 @@ table(vcat("``\\theta``", string.(θs)), [vcat("worst relative error", sci.(wors
 
 Only the pattern is reproducible, not the digits: these are maxima over a random draw, and the two
 rightmost entries move by orders of magnitude between seeds. What does not move is where the
-transition happens — full accuracy up to ``\theta = 1``, several digits gone by ``3/2``, none left by
+transition happens, full accuracy up to ``\theta = 1``, several digits gone by ``3/2``, none left by
 ``2``. The default sits a factor of two below the first of those, which is the room the residual bound
 of [Applying the denominator without a matrix solve](@ref) quantifies.
 
@@ -1138,13 +1217,13 @@ where `𝔄` is called on its own. In `Float32` its rank among the three changes
 !!! note "What justifies `θ = 1/2`, and what does not"
     Not a backward-error table. The ``\theta_m`` of [higham2005scaling, almohy2010new](@cite) are
     derived for ``\exp`` rather than for ``\mathfrak{A}``, and they bound a backward error in
-    ``\|X\|`` — the least informative norm available here, since ``\|X\|`` is quadratic in
+    ``\|X\|``, the least informative norm available here, since ``\|X\|`` is quadratic in
     ``\|\bar{B}\|_2`` against a spectral radius of exactly ``\|\bar{B}\|_2``. What justifies the
     threshold is narrower, and is stated as such: the Newton-Schulz residual bound above, the
     ``8\cdot10^{-19}`` kernel truncation error, and the measured forward error over the norm sweep and
     over the 400 random arguments tabulated. A backward-error criterion for ``\mathfrak{A}`` on an
-    argument this far from normal — see [Why the reduced argument is the hard case](@ref) for how far
-    that is — is a genuine gap, and nothing on this page closes it.
+    argument this far from normal, see [Why the reduced argument is the hard case](@ref) for how far
+    that is, is a genuine gap, and nothing on this page closes it.
 
 ## 4. `AugmentedPade`
 
@@ -1159,7 +1238,7 @@ delegates both. For the ``4n\times{}4n`` augmented matrix,
 which is the standard device for recovering ``\mathfrak{A}`` from a routine that computes only ``\exp``
 [sidje1998expokit, higham2008functions](@cite). One call to `Base.exp` therefore returns
 ``\mathfrak{A}(X)`` in its upper-right block, and the numerics are Julia's own dense matrix
-exponential — a Padé approximant with its own scaling and squaring
+exponential, a Padé approximant with its own scaling and squaring
 [higham2005scaling, almohy2010new](@cite). This is the package algorithm that corresponds directly to
 the conventional Padé description of scaling and squaring, and the one place a reader can compare the
 two sections above against a textbook implementation.
@@ -1205,13 +1284,13 @@ for real skew ``M``, so ``M = -iV\Lambda{}V^*`` with ``V`` unitary and ``\Lambda
 \exp(M) = \Re\left(V e^{-i\Lambda} V^*\right),
 ```
 
-which is orthogonal **by construction** — a product of a unitary matrix, a diagonal of unit-modulus
-numbers, and a unitary matrix — rather than by the cancellation of a series. That is the property the
+which is orthogonal in exact arithmetic, a product of a unitary matrix, a diagonal of unit-modulus
+numbers, and a unitary matrix, rather than by the cancellation of a series. That is the property the
 whole algorithm exists for, and it is what the measurements below show: the orthogonality of the
 result does not depend on how accurately anything was summed.
 
 Unlike the other four, `ProjectedSkew` bypasses ``\mathfrak{A}`` and specialises [`geodesic`](@ref)
-directly. It therefore has no `𝔄(X, ProjectedSkew())` method — worth knowing if you call
+directly. It therefore has no `𝔄(X, ProjectedSkew())` method, worth knowing if you call
 ``\mathfrak{A}`` yourself.
 
 **Advantages.** It is the only algorithm whose `check` does not degrade with the size of the lift: its
@@ -1222,9 +1301,12 @@ manifold accumulates over thousands of steps and staying on the manifold matters
 with the exponential to the last bit.
 
 **Disadvantages.** It usually has the largest forward error against `exp(Matrix(B))`, in both formats
-and at all but the top of the sweep — see [Agreeing with the exponential](@ref). It needs a `qr` and
+and at all but the top of the sweep, see [Agreeing with the exponential](@ref). It needs a `qr` and
 an `eigen` instead of matrix products, which costs more than [`ScaledSquaring`](@ref) per retraction
-in [What they cost](@ref) and rules out a GPU backend.
+in [What they cost](@ref) and narrows the backends it runs on: it needs the backend's own `qr` and
+its `eigen` of a `Hermitian` matrix. LAPACK supplies both on the host, and CUDA.jl supplies both
+through cuSOLVER, which this package does not test; Metal and JLArrays supply neither, and there the
+call raises inside `qr`.
 
 The trade is a real exchange rather than a ranking: orthogonality is structural here and accuracy
 against the exponential is not, and the two tables below disagree with each other for exactly that
@@ -1286,7 +1368,7 @@ true
 ```
 
 and [`GeometricOptimizers.𝔄`](@ref) can be called on a bare matrix, which is the level at which four
-of the five algorithms are implemented — [`ProjectedSkew`](@ref) being the exception, as above:
+of the five algorithms are implemented, [`ProjectedSkew`](@ref) being the exception, as above:
 
 ```jldoctest retraction-usage
 using GeometricOptimizers: 𝔄
@@ -1303,7 +1385,7 @@ isapprox(𝔄(X, ScaledSquaring()), 𝔄(X, NativePade()); rtol = 1e-12) &&
 true
 ```
 
-If what you want is the exponential itself rather than ``\mathfrak{A}``, it is one line —
+If what you want is the exponential itself rather than ``\mathfrak{A}``, it is one line:
 ``\exp(B'(B'')^T) = \mathbb{I} + B'\mathfrak{A}(B', B'')(B'')^T``, at a cost still set by ``n``
 rather than by ``N``, since the only matrix function evaluated is ``\mathfrak{A}`` on the
 ``2n\times{}2n`` product. It is what [`geodesic`](@ref) computes before wrapping the result in a
@@ -1346,8 +1428,8 @@ check(Geodesic()(B)) < 1e-12, check(Geodesic(TaylorSeries())(B)) < 1e-12
 
 Everything in this section other than the timings is recomputed when this page is built, so the
 figures are those of the version of the package the documentation was built from rather than a quote
-that can go stale. `scripts/retraction_accuracy.jl` produces the same tables — including the
-timings — from the command line.
+that can go stale. `scripts/retraction_accuracy.jl` produces the same tables, including the
+timings, from the command line.
 
 The figures quoted in the algorithm sections above are read off one build of these tables. They are
 there to make each section's argument concrete, and the tables here are what to trust: round-off-level
@@ -1374,8 +1456,8 @@ table(["‖B̄‖", "`ScaledSquaring`", "`NativePade`", "`AugmentedPade`", "`Pro
 
 `TaylorSeries` fails by many orders of magnitude and is the column the `!!! danger` above quotes.
 Every other column stays at round-off across the whole `Float64` sweep, and only
-[`ProjectedSkew`](@ref)'s is *level*. The other four — [`Cayley`](@ref) included, and it is the one
-that drifts furthest — grow by two to three orders of magnitude from one end to the other, because
+[`ProjectedSkew`](@ref)'s is *level*. The other four, [`Cayley`](@ref) included, and it is the one
+that drifts furthest, grow by two to three orders of magnitude from one end to the other, because
 their orthogonality is an arithmetic outcome where [`ProjectedSkew`](@ref)'s is structural. Round-off
 at ``\|\bar{B}\| \approx 770`` is still round-off, so this separates the algorithms without
 condemning any of the four usable ones.
@@ -1383,8 +1465,8 @@ condemning any of the four usable ones.
 ### Agreeing with the exponential
 
 Relative distance to `exp(Matrix(B))`, i.e. to the exponential of the full ``N\times{}N`` lift. This
-is a different question from the one above — a retraction that re-orthonormalised its result would
-have a perfect `check` and be wrong here — and the test suite asserts both.
+is a different question from the one above, a retraction that re-orthonormalised its result would
+have a perfect `check` and be wrong here, and the test suite asserts both.
 
 ```@example retractions
 table(["‖B̄‖", "`ScaledSquaring`", "`NativePade`", "`AugmentedPade`", "`ProjectedSkew`"],
@@ -1441,9 +1523,9 @@ table(["‖B̄‖", "`ScaledSquaring`", "`NativePade`", "`AugmentedPade`", "`Pro
        end for B in sweep(Float32)])
 ```
 
-Here [`ProjectedSkew`](@ref) is the *worst* of the four at every norm — above the best of the others
+Here [`ProjectedSkew`](@ref) is the *worst* of the four at every norm, above the best of the others
 by `1.4×` to `4.9×` over most of the sweep and by `22×` at the smallest lift, where it is the only one
-not at `Float32` round-off — and the three ``\mathfrak{A}`` algorithms are within `2.7×` of each other
+not at `Float32` round-off, and the three ``\mathfrak{A}`` algorithms are within `2.7×` of each other
 throughout. Taken together the two
 tables say what the trade actually is in `Float32`: [`ProjectedSkew`](@ref) buys orthogonality at the
 price of agreement, and it is the only one of the four for which that is a structural exchange rather
@@ -1494,8 +1576,8 @@ algorithms that evaluate it. The first two rows call the allocating `𝔄`; the 
 
 The allocation rows are machine-dependent too, though less than the timings: the bytes `Base.exp`
 allocates differ between platforms, and on Windows by tens of bytes between calls.
-Both native algorithms work in a fixed set of ``2n\times{}2n`` buffers — five for
-`ScaledSquaring`, ten for `NativePade`: the allocating call allocates those buffers once, and the
+Both native algorithms work in a fixed set of ``2n\times{}2n`` buffers, five for
+`ScaledSquaring` and ten for `NativePade`: the allocating call allocates those buffers once, and the
 call in a workspace allocates nothing.
 [`AugmentedPade`](@ref) builds a ``4n\times{}4n`` matrix and discards three quarters of the result;
 in a workspace that matrix is the workspace's, and what remains is the allocation of `Base.exp`
@@ -1533,7 +1615,7 @@ at every size, including ``n = 50``, the one column where the ``2n\times{}2n`` a
 enough to show through the assembly: `2.64` against `2.66`, with [`AugmentedPade`](@ref)'s `5.70` as
 it pays for the ``4n\times{}4n`` embedding. `NativePade` allocates more, for its five extra
 ``2n\times{}2n`` buffers. [`ProjectedSkew`](@ref) stays within about `1.5×` of them from ``N = 200``
-on — a QR and an eigendecomposition of a ``2n\times{}2n`` matrix are not expensive things.
+on, a QR and an eigendecomposition of a ``2n\times{}2n`` matrix not being expensive things.
 [`Cayley`](@ref) is the cheapest of the six at every size in this table, and within `5%` of the
 exponential at ``N = 1000``. Every column allocates the ``N\times{}N`` result, which is the bulk of it from
 ``N = 100`` on; inside [`solve!`](@ref) that result is written into the workspace instead.
@@ -1565,48 +1647,125 @@ the orthogonality of the retracted point. The one outlier is the reference. Agai
 256-bit arithmetic, every combination is within ``3.2\cdot10^{-16}`` on the recorded arguments, and
 [`AugmentedPade`](@ref) is at ``5.7\cdot10^{-14}``, both as the relative error of
 ``\mathfrak{A}(X)``: on the arguments an optimizer produces, the reference the test suite measures
-against has a relative error two orders of magnitude above what it is measured against. How much of
-that reaches the retracted point depends on where it lies: an error ``E`` in ``\mathfrak{A}(X)``
-reaches it as ``B'E(B'')^T``, where only the lower-left block of ``E`` enters without a factor of the
-lift, and the lift is small here.
+against has a relative error two orders of magnitude above what it is measured against.
 
-The cost of one ``\mathfrak{A}``, in μs, minimum of 50, one BLAS thread, ``\theta = 1/2``, the
-sweep lifts at ``\|\bar{B}\| \approx 36`` and ``\approx 1066`` for ``\mathrm{St}(200, 10)`` and at
-``\|\bar{B}\| \approx 126`` and ``\approx 3759`` for ``\mathrm{St}(500, 50)``, and the mean over the
-32 recorded arguments otherwise; "bal." is balanced:
+How much of that reaches a retraction depends on where in ``\mathfrak{A}(X)`` it sits. Write
+``\mathcal{E}`` for the error in ``\mathfrak{A}(X)``, in ``n\times{}n`` blocks
+``\mathcal{E}_{ij}``, and keep ``E`` for the canonical projection
+[`StiefelProjection`](@ref) as the rest of these pages do. The assembled ``N\times{}N`` exponential
+carries it as ``\exp(\bar{B}) \mapsto \exp(\bar{B}) + B'\mathcal{E}(B'')^T``, and the retracted point
+is that matrix acting on the frame, so its error is ``B'\mathcal{E}(B'')^TE``. These formulas hold
+with the lift factors and frame fixed; they describe only error in ``\mathfrak{A}``. Multiplying out the
+two thin factors of [The notation this page uses](@ref) gives
 
-| argument | Taylor | Taylor, bal. | Padé+NS | Padé+NS, bal. | Padé+LAPACK, bal. | Padé+SimpleLU, bal. |
-|---|---|---|---|---|---|---|
-| linear wave, ``2n = 4`` | 0.56 | **0.45** | 1.05 | 0.86 | 0.59 | 0.57 |
-| linear wave, ``2n = 10`` | 1.98 | **1.62** | 2.87 | 2.41 | 2.12 | 2.13 |
-| linear wave, ``2n = 20`` | 7.54 | **6.28** | 9.12 | 7.61 | 6.63 | 10.3 |
-| linear wave, ``2n = 30`` | 18.8 | **13.9** | 26.6 | 21.8 | 16.8 | 30.1 |
-| ``\mathrm{St}(200, 10)``, ``\|\bar{B}\| \approx 36`` | 15.8 | 15.9 | 16.7 | 13.5 | **12.5** | 16.2 |
-| ``\mathrm{St}(200, 10)``, ``\|\bar{B}\| \approx 1066`` | 21.8 | 21.1 | 24.5 | 16.9 | **16.2** | 20.1 |
-| ``\mathrm{St}(500, 50)``, ``\|\bar{B}\| \approx 126`` | 1334 | 1155 | 1609 | 1143 | **914** | 1406 |
-| ``\mathrm{St}(500, 50)``, ``\|\bar{B}\| \approx 3759`` | 2041 | 1651 | 2326 | 1527 | **1280** | 1771 |
+```math
+B'\mathcal{E}(B'')^T = \begin{bmatrix}
+  \tfrac{1}{2}A\mathcal{E}_{11} + \mathcal{E}_{21}
+    + \left(\tfrac{1}{2}A\mathcal{E}_{12} + \mathcal{E}_{22}\right)\tfrac{1}{2}A
+  & -\left(\tfrac{1}{2}A\mathcal{E}_{12} + \mathcal{E}_{22}\right)B^T \\
+  B\mathcal{E}_{11} + B\mathcal{E}_{12}\tfrac{1}{2}A & -B\mathcal{E}_{12}B^T
+\end{bmatrix},
+```
 
-Three conclusions, one per question:
+in which ``\mathcal{E}_{21}``, the lower-left block, is the only term carrying no factor of ``A`` or
+``B``. Every other block of ``\mathcal{E}`` is damped by the lift, and the lift is small here. So the
+relative error of ``\mathfrak{A}(X)`` alone does not bound the relative retraction error. In absolute
+Frobenius norm, ``\|B'\mathcal{E}(B'')^TE\|_F \leq
+\|B'\|_2\|\mathcal{E}\|_F\|(B'')^TE\|_2``; the accuracy tables earlier on this page measure
+the retracted point directly.
 
-- **Balancing** pays on every row for the Padé kernels and on the recorded arguments for Taylor,
-  where it is `17%`–`26%` of the call. It saves less for Taylor at a large lift than the halved count
-  suggests, because the unbalanced scaled argument is nearly nilpotent and its series stops after a
-  few terms, where the balanced one has norm close to ``\theta`` and needs more. Both
-  [`ScaledSquaring`](@ref) and [`NativePade`](@ref) balance.
-- **The kernel**: Taylor is the faster one on the arguments an optimizer produces, at every
-  dimension recorded. The Padé kernel wins on the sweep, whose lifts are one to five orders of
-  magnitude larger than those steps. Under balancing
-  the Padé kernel does tolerate ``\theta = 1`` with an LU solve, which saves one halving, but it
-  loses digits beyond that — ``2.9\cdot10^{-11}`` at ``\theta = 2`` and ``2.2\cdot10^{-7}`` at
-  ``\theta = 4``, where Taylor stays at round-off. The default stays the Taylor kernel.
-- **The denominator**: at the scaled argument ``\operatorname{cond}_1(q_6) \leq 1.51`` on every lift
-  of the sweep, and Newton–Schulz, LAPACK and `SimpleSolvers.LU` all leave a residual
-  ``\|q_6W - p_6\|_1/\|p_6\|_1`` below ``8\cdot10^{-16}``. LAPACK's LU is `4%`–`31%` faster than
-  Newton–Schulz, and it is CPU-only. `SimpleSolvers.LU` takes vector right-hand sides and
-  factorizes with scalar indexing, so it is CPU-only too, and it is slower than Newton–Schulz and
-  allocates. Newton–Schulz therefore stays: the margin an LU buys is the size of the margin the
-  Taylor kernel already has over both, and it would cost [`NativePade`](@ref) the portability that is
-  its reason to exist.
+The tables below use `benchmarks/ExponentialBenchmarks.jl`, the same collectors and renderers as
+`scripts/exponential_kernels.jl`. Collectors return numerical named-tuple rows; `Column` selects and
+formats a field for text or Markdown output. They accept sizes, thresholds, seeds, input directories
+and variants as keyword settings. Importing the module runs no experiment. Accuracy collection is
+separate from timing collection, uses a local random stream, and leaves BLAS thread settings intact.
+
+The stored sample, with the ranges of its norms and its halving counts:
+
+```@example retractions
+using .ExponentialBenchmarks: Column
+columns = [Column("2n", r -> r.dimension, EB.plain),
+           Column("sampled", r -> r.sampled, EB.plain),
+           Column("‖X‖₁", r -> r.norm, EB.span),
+           Column("‖C‖₁", r -> r.block_norm, EB.span),
+           Column("‖X′‖₁", r -> r.balanced_norm, EB.span),
+           Column("s", r -> r.halvings, EB.plain),
+           Column("s, bal.", r -> r.balanced_halvings, EB.plain)]
+EB.markdown_table(columns, EB.recorded_summary_rows())
+```
+
+Worst relative Frobenius error of ``\mathfrak{A}(X)`` on that sample, measured against its defining
+series summed at 256 bits. The last column measures the reference used elsewhere on this page:
+
+```@example retractions
+columns = [Column("2n", r -> r.dimension, EB.plain),
+           EB.variant_columns(:errors)...,
+           Column("AugmentedPade", r -> r.augmented_pade)]
+EB.markdown_table(columns, EB.recorded_accuracy_rows())
+```
+
+Relative Frobenius error on the eight sweep lifts at ``\mathrm{St}(200,10)``, against
+`AugmentedPade` in `Float64`, for each precision:
+
+```@example retractions
+columns = [Column("‖B̄‖F", r -> r.lift_norm, EB.fixed),
+           EB.variant_columns(:errors)...]
+EB.markdown_table(columns, EB.accuracy_rows(Float64; N = 200, n = 10))
+```
+
+```@example retractions
+EB.markdown_table(columns, EB.accuracy_rows(Float32; N = 200, n = 10))
+```
+
+The denominator measurements use the argument returned by the production scaling rule. Its
+condition number and relative residuals are in the induced one-norm:
+
+```@example retractions
+columns = [Column("‖B̄‖F", r -> r.lift_norm, EB.fixed),
+           Column("‖Y‖₁", r -> r.scaled_norm, EB.fixed),
+           Column("cond₁(q₆)", r -> r.condition, EB.fixed),
+           EB.indexed("NS residual", :residuals, 1),
+           EB.indexed("LAPACK residual", :residuals, 2),
+           EB.indexed("SimpleLU residual", :residuals, 3)]
+EB.markdown_table(columns, EB.denominator_rows())
+```
+
+The LU variants permit thresholds above `NativePade`'s supported range. This sweep measures the
+resulting error, with balancing, on the sixth lift at ``\mathrm{St}(200,10)``:
+
+```@example retractions
+columns = [Column("kernel", r -> r.kernel, EB.plain), Column("θ", r -> r.θ, EB.fixed),
+           Column("s", r -> r.halvings, EB.plain), Column("relative error", r -> r.error)]
+EB.markdown_table(columns, EB.theta_rows())
+```
+
+The cost of one ``\mathfrak{A}`` call, in microseconds, is the minimum of 50 warmed calls per input,
+averaged over the 32 inputs for each recorded dimension. BLAS uses one thread during collection and
+the previous setting is restored afterwards. These figures depend on the machine and are rebuilt
+here; the deterministic rows can also vary with Julia, BLAS and floating-point reduction order.
+
+```@example retractions
+Markdown.parse("Measured with Julia $(VERSION), $(Sys.CPU_NAME), BLAS `$(BLAS.get_config())`.")
+```
+
+```@example retractions
+columns = [Column("input", r -> r.input, EB.plain),
+           EB.variant_columns(:times; format = EB.fixed)...]
+EB.markdown_table(columns, EB.timing_rows())
+```
+
+Taylor remains the default based on the recorded small-step timings. Padé with a LAPACK solve is
+competitive at larger sweep lifts, but requires host arrays. Newton–Schulz retains the products-only
+path of `NativePade`. `SimpleSolvers.LU` reuses one factorization across all columns; its separate
+vector solves incur view allocations, measured below. These comparisons concern the sampled inputs.
+
+Allocation measurements discard the framework's returned tuple through a function barrier, so an
+escaping tuple is not counted as an allocated matrix buffer:
+
+```@example retractions
+columns = [Column("variant", r -> r.variant, EB.plain), Column("bytes", r -> r.bytes, EB.plain)]
+EB.markdown_table(columns, EB.allocation_rows())
+```
 
 ## Choosing one
 
@@ -1623,7 +1782,7 @@ the property you specifically need.**
 |---|---|---|
 | [`ScaledSquaring`](@ref) | almost always; it is the default | `check` drifting up with the size of the lift |
 | [`NativePade`](@ref) | you want an independent direct calculation on a backend that forbids scalar indexing | `1.2×`–`1.9×` the ``\mathfrak{A}`` runtime on the steps of a training run, twice the ``2n\times{}2n`` buffers, the same accuracy in `Float64` and `Float32`, and `θ` bounded by `1/2` |
-| [`ProjectedSkew`](@ref) | staying on the manifold matters more than the last bit of the exponential — a long `Float32` run, where `check` accumulates over thousands of steps | `1.2×`–`2.3×` the cost, the largest forward error in either format, not on Metal |
+| [`ProjectedSkew`](@ref) | staying on the manifold matters more than the last bit of the exponential, as in a long `Float32` run, where `check` accumulates over thousands of steps | `1.2×`–`2.3×` the cost, the largest forward error in either format, and a backend that supplies `qr` and a `Hermitian` `eigen`, which Metal and JLArrays do not |
 | [`AugmentedPade`](@ref) | you want a second opinion from an implementation that introduces no numerics of its own | roughly `3×` the cost of the ``\mathfrak{A}`` call and the allocations of `exp` in a workspace, no better than [`ScaledSquaring`](@ref) on accuracy, CPU only |
 | [`TaylorSeries`](@ref) | never; it exists so the pre-0.2.0 regression stays reproducible | leaving the manifold silently above ``\Vert\bar{B}\Vert \approx 50`` |
 
@@ -1642,8 +1801,8 @@ A new algorithm is a subtype of [`AbstractExponentialAlgorithm`](@ref) that supp
 GeometricOptimizers.𝔄(X::AbstractMatrix, ::NewAlgorithm)
 ```
 
-Everything above it — [`geodesic`](@ref) for lifts and for tangent vectors, `retraction`,
-`update_section!`, the optimizer — then follows, for every manifold, with no further methods. An
+Everything above it, [`geodesic`](@ref) for lifts and for tangent vectors, `retraction`,
+`update_section!`, the optimizer, then follows, for every manifold, with no further methods. An
 algorithm that does not evaluate ``\mathfrak{A}`` at all supplies
 
 ```julia

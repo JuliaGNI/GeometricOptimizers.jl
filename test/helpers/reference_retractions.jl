@@ -4,6 +4,15 @@
 # allocating methods of `src/` would compare one implementation with itself once those delegate to
 # the in-place forms. These change only where the algorithm changes, such as its balancing, and
 # never to follow a rewrite of the in-place forms.
+#
+# What they are for, and what they are not. These are *transcriptions*: the same algorithm written
+# out with whole-matrix operations instead of block views and preallocated buffers. They catch a
+# buffer that is read before it is written, a block view with the wrong range, an argument rebuilt
+# from the wrong matrix, a scratch array that leaks between calls. They cannot catch an error in the
+# algorithm itself, because they would make the same one. Accuracy is therefore measured elsewhere,
+# against oracles that share no code with `src/`: the 256-bit defining series `series_𝔄` and the
+# `2 × 2` closed form `two_by_two_𝔄`, both in `test/retractions/modified_exponential.jl`, and
+# `AugmentedPade`, which is `Base.exp` of an augmented matrix.
 
 using GeometricOptimizers: ScaledSquaring, NativePade, AugmentedPade, unit_matrix, opnorm₁,
                            lift_factors, lift_from_columns, StiefelProjection
@@ -29,6 +38,15 @@ reference_scaled_kernel(X::AbstractMatrix, ::ScaledSquaring) = reference_𝔄(X)
 # The balancing `D = diag(𝕀, t𝕀)` of `𝔄!`, with `t` the power of two nearest `√(b/a)` for the
 # one-norms `a` and `b` of the upper-right and lower-left blocks, and one where either is zero or that
 # power of two is not finite.
+#
+# It does not replicate `_balance!`, and that is the point of having it. `_balance!` never forms `D`:
+# it writes `X′` by multiplying one block view in place and dividing the other, reusing `colsum` for
+# both block norms, and `_unbalance!` undoes that on the result. Here `D` is built as an explicit
+# `Diagonal` and the similarity is the plain `D \ X * D` of its definition, so the test asserts that
+# the block arithmetic of `src/` is the similarity it claims to be, rather than asserting that one
+# spelling of the block arithmetic equals another. The rule for `t` is the same in both, and a
+# mistake in that rule would be invisible to this test; it is the two-sided bound on the resulting
+# block norms in `test/retractions/modified_exponential.jl` that checks the rule itself.
 function reference_balancing(X::AbstractMatrix)
     m = size(X, 1)
     n = m ÷ 2
