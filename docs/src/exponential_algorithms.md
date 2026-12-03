@@ -508,6 +508,28 @@ one-norm of [The notation this page uses](@ref), the largest absolute column sum
 ``\rho(X') = \|\bar{B}\|_2`` still; only the norm that the halving count reads has changed. Both
 scaled algorithms therefore run on ``X'`` and return ``D\mathfrak{A}(X')D^{-1}``.
 
+!!! info "Why the one-norm, and why it is not a parameter"
+    The balancing factor ``t`` and the halving count ``s`` are both read off one-norms, and the
+    norm is fixed for three reasons.
+
+    1. **``\theta`` is calibrated in it.** The bound ``\|\mathbb{I} - q_6(Y)\|_1 < 0.257`` at
+       ``\|Y\|_1 \leq 1/2``, which fixes the five Newton–Schulz steps of [`NativePade`](@ref) and its
+       restriction ``\theta \leq 1/2``, is a one-norm bound; see
+       [Applying the denominator without a matrix solve](@ref). The default ``\theta = 1/2`` of
+       [`ScaledSquaring`](@ref) was measured in it too; see [Sensitivity to the threshold `θ`](@ref).
+       Under another norm the same ``\theta`` would select different halving counts, so ``\theta``
+       and these bounds would have to be derived and measured again.
+    2. **It is cheap on every backend.** It is a column sum of absolute values and a maximum, two
+       reductions with no factorization and no scalar indexing
+       ([`GeometricOptimizers.opnorm₁`](@ref)). The two-norm, the norm the analysis on this page
+       is about, would need a singular value decomposition or an iteration.
+    3. **It is the convention.** Julia's dense `exp` also reads its Padé degree and its number of
+       squarings off the one-norm of its (balanced) argument.
+
+    The Frobenius and the infinity norm are as cheap. Like the one-norm, each bounds ``\rho(X)``
+    from above, and neither is closer to it for every ``X``. Choosing one of them would change the
+    calibration without a gain.
+
 The implementation does not assume the block structure. It takes ``a`` and ``b`` as the one-norms of
 the upper-right and the lower-left ``n\times{}n`` block of whatever argument it is handed, and ``t``
 as the power of two nearest ``\sqrt{b/a}``, computed from ``\log_2 b - \log_2 a`` so that a quotient
