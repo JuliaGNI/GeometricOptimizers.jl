@@ -149,7 +149,7 @@ using GeometricOptimizers
 using GeometricOptimizers: geodesic, cayley, check, ScaledSquaring, NativePade, AugmentedPade, ProjectedSkew, TaylorSeries
 using GeometricOptimizers: lift_factors, 𝔄, _native_pade_polynomials, unit_matrix, opnorm₁,
                            _balance!
-using LinearAlgebra: BLAS, norm, eigvals, opnorm
+using LinearAlgebra: BLAS, LAPACK, norm, eigvals, opnorm
 using Markdown
 using Printf
 import Random
@@ -526,14 +526,43 @@ The implementation uses ``t = 1`` in the following cases.
 - **A nonfinite block norm or a rounded ``t`` that is zero or nonfinite in the element type.**
   The argument is handed on unbalanced there too.
 
-The cost is two block reductions, one per off-diagonal block, to get ``a`` and ``b``, and four block
-broadcasts: one per block to form ``X'``, and one per block to undo it at the end. Each touches
-``n^2`` entries, where a single ``2n\times{}2n`` product does ``8n^3`` multiply-adds. When ``s > 0``,
+The cost is two block reductions and four block broadcasts, each over one off-diagonal
+``n\times{}n`` block. A *block reduction* is the one-norm of such a block: its ``n`` absolute column
+sums, then their maximum. There are two, giving ``a`` and ``b``. A *block broadcast* multiplies or
+divides such a block by ``t`` in place. Two of them form ``X'`` from ``X``, and two undo the
+similarity on the result, ``W \mapsto DWD^{-1}``. Each operation touches ``n^2`` entries, where a
+single ``2n\times{}2n`` product does ``8n^3`` multiply-adds. When ``s > 0``,
 recovery also reconstructs ``X'`` from the original input, adding a full matrix copy and, if ``t\neq1``,
 two block broadcasts. This preserves entries lost during scaling (#207); it reuses the selected
 ``t`` and adds no buffer. All block operations are reductions and broadcasts over
 block views, so none of them indexes an element, and the algorithms stay runnable on a backend that
 forbids scalar indexing.
+
+Balancing by a diagonal similarity is a standard preprocessing step of eigenvalue computations
+[parlett1969balancing](@cite). LAPACK's general form, Julia's `LAPACK.gebal!`, chooses one scaling
+factor per index. Julia's dense `exp` calls it on its argument before reading the one-norm that
+selects the Padé degree and the number of squarings, so [`AugmentedPade`](@ref) balances its
+``4n\times{}4n`` matrix too. The balancing above is a special case with a single factor ``t``,
+shared by the second ``n`` indices and read off the two off-diagonal blocks. That is why it needs
+only block reductions and broadcasts, where `gebal!` is a LAPACK routine on a host matrix. On the
+sweep, the one-norm of ``X`` after each:
+
+```@example retractions
+rows = map(lifts) do B
+    B′, B′′ = lift_factors(B)
+    X = B′′' * B′
+    X′ = similar(X)
+    _balance!(X′, similar(X, 1, size(X, 2)), X)
+    X_gebal = copy(X)
+    LAPACK.gebal!('S', X_gebal)
+    [fixed(opnorm(Matrix(B), 2)), fixed(opnorm₁(X)), fixed(opnorm₁(X′)), fixed(opnorm₁(X_gebal))]
+end
+
+table(["‖B̄‖₂", "‖X‖₁", "‖X′‖₁, block", "‖X‖₁, `gebal!`"], rows)
+```
+
+Both turn the quadratic growth of ``\|X\|_1`` into a linear one. The single block factor gives the
+smaller norm on all but one lift, where the two are within two percent.
 
 Over the sweep, the halving count ``s`` that each norm asks for at ``\theta = 1/2``:
 
