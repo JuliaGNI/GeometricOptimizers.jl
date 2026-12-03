@@ -508,7 +508,7 @@ one-norm of [The notation this page uses](@ref), the largest absolute column sum
 ``\rho(X') = \|\bar{B}\|_2`` still; only the norm that the halving count reads has changed. Both
 scaled algorithms therefore run on ``X'`` and return ``D\mathfrak{A}(X')D^{-1}``.
 
-!!! info "Why the one-norm, and why it is not a parameter"
+!!! note "Why only the one-norm"
     The balancing factor ``t`` and the halving count ``s`` are both read off one-norms, and the
     norm is fixed for three reasons.
 
