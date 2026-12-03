@@ -13,7 +13,7 @@ in place, so the loop allocates nothing.
 
 !!! warning "Only accurate for a small argument"
     The series converges for every `A`, but cancellation can make direct summation inaccurate for
-    ``\|A\| \gg 1`` — see [`TaylorSeries`](@ref) for what it does at a large argument. This method
+    ``\|A\| \gg 1``, see [`TaylorSeries`](@ref) for what it does at a large argument. This method
     is therefore intended as a small-argument kernel. It is used by [`ScaledSquaring`](@ref) only
     after the argument has been divided to a norm below `θ`. Reach for it directly only if
     you know the argument is small.
@@ -50,13 +50,14 @@ The induced 1-norm of `X`, i.e. its largest absolute column sum, as a reduction.
 `LinearAlgebra.opnorm(X, 1)` is the natural spelling and is *not* used, because
 `LinearAlgebra.opnorm1` is a double loop over `X[i, j]`. Scalar indexing is precisely what an array on
 a GPU backend cannot serve, and being free of it is why [`ScaledSquaring`](@ref) and
-[`NativePade`](@ref) have no dense-LAPACK dependency at all — so the one norm they take has to be
+[`NativePade`](@ref) have no dense-LAPACK dependency at all, so the one norm they take has to be
 expressible as `sum` and `maximum`. Accelerator execution still depends on the array backend's support
 for those reductions.
 
 The two algorithms do not call `opnorm₁`: [`GeometricOptimizers.𝔄!`](@ref) takes the same reduction
-with the column sums written into its scratch, and uses the value only to pick the number of halvings
-`s = ⌈log₂(‖X‖₁/θ)⌉`. On a real `X` that value is `opnorm₁`'s to the bit; on a complex `X` the two
+with the column sums written into its scratch, of the balanced argument and of its two off-diagonal
+blocks, and uses the values only to pick the balancing and the number of halvings
+`s = ⌈log₂(‖X′‖₁/θ)⌉`. On a real `X` each value is `opnorm₁`'s to the bit; on a complex `X` the two
 can differ in the last bit.
 
 `opnorm₁` and `opnorm1` agree to a few `eps`, not bitwise: `opnorm1` accumulates each column
@@ -101,21 +102,6 @@ true
 𝔄(X::AbstractMatrix, ::TaylorSeries) = 𝔄(X)
 
 @doc raw"""
-    _scaled_kernel!(scratch, X, algorithm)
-
-Evaluate ``\mathfrak{A}(X)`` for ``\|X\|_1 \leq θ`` into `scratch.𝔄X`, i.e. the small-argument
-kernel that [`ScaledSquaring`](@ref) and [`NativePade`](@ref) differ in.
-
-[`ScaledSquaring`](@ref) sums the Taylor series, [`NativePade`](@ref) evaluates the ``[6/6]`` Padé
-approximant. Everything else the two algorithms do — choosing the number of halvings, and undoing
-them — is the shared framework in `𝔄!(::Any, ::AbstractMatrix, ::ScaledAlgorithm)` below. `scratch`
-is as there.
-"""
-function _scaled_kernel!(scratch, X::AbstractMatrix, ::ScaledSquaring)
-    _taylor_𝔄!(scratch.𝔄X, X, scratch.𝕀_small2, scratch.s₂, scratch.s₃)
-end
-
-@doc raw"""
     ScaledAlgorithm
 
 The [`AbstractExponentialAlgorithm`](@ref)s built as a small-argument kernel inside scaling and
@@ -125,22 +111,10 @@ and the `𝔄!` method below, and differ only in their [`_scaled_kernel!`](@ref)
 const ScaledAlgorithm = Union{ScaledSquaring, NativePade}
 
 # The arrays `𝔄!` writes into, for a call that has no `RetractionWorkspace`: the fields of that type
-# that `algorithm` reads, fresh. `ScaledSquaring` reads the temporaries `s₁` to `s₃`, and `NativePade`
-# `s₁` to `s₈`. `similar` with an element type and a size, so a structured `X` gets a dense array of
-# its backend.
-function _𝔄_scratch(X::AbstractMatrix{T}, ::ScaledSquaring) where {T}
-    m = size(X, 1)
-    fresh() = similar(X, T, (m, m))
-    (𝔄X = fresh(), 𝕀_small2 = unit_matrix(X), colsum = similar(X, T, (1, m)),
-        s₁ = fresh(), s₂ = fresh(), s₃ = fresh())
-end
-
-function _𝔄_scratch(X::AbstractMatrix{T}, ::NativePade) where {T}
-    m = size(X, 1)
-    fresh() = similar(X, T, (m, m))
-    (𝔄X = fresh(), 𝕀_small2 = unit_matrix(X), colsum = similar(X, T, (1, m)),
-        s₁ = fresh(), s₂ = fresh(), s₃ = fresh(), s₄ = fresh(), s₅ = fresh(), s₆ = fresh(),
-        s₇ = fresh(), s₈ = fresh())
+# that `algorithm` reads, fresh. Which they are is the kernel's business, so this is
+# `_kernel_scratch` of `exponential_kernels.jl` at the algorithm's kernel.
+function _𝔄_scratch(X::AbstractMatrix, algorithm::ScaledAlgorithm)
+    _kernel_scratch(X, _kernel(algorithm))
 end
 
 function 𝔄(X::AbstractMatrix, algorithm::ScaledAlgorithm)
@@ -170,33 +144,69 @@ function _opnorm₁!(colsum::AbstractMatrix, X::AbstractMatrix)
     isempty(X) ? zero(real(eltype(X))) : maximum(real, sum!(abs, colsum, X))
 end
 
-function 𝔄!(scratch, X::AbstractMatrix, algorithm::ScaledAlgorithm)
-    # `X` is halved `s` times so that the kernel sees an argument of norm ≤ θ, where it is accurate.
-    # Initially `exp(B̂B̄ᵗ/2^s) = I + B̂(𝔄(X/2^s)/2^s)B̄ᵗ`. Squaring this represented exponential stays
-    # low-rank:
-    #
-    #     (I + B̂WB̄ᵗ)² = I + B̂(2W + WXW)B̄ᵗ,
-    #
-    # so each recovery step is `W ↦ 2W + WXW` at 2n × 2n, with the original `X`. After `s` steps
-    # `W = 𝔄(X)`. Nothing is ever squared at N × N.
-    #
-    # `s₁` holds the scaled argument and `𝔄X` is `W`; the kernel uses `s₂` and `s₃` (`ScaledSquaring`)
-    # or `s₂` to `s₈` (`NativePade`), and the recovery step `s₂` and `s₃` again. `WXW` is `(WX)W`,
-    # the order `W * X * W` takes for three square matrices of one size.
-    nrm = _opnorm₁!(scratch.colsum, X)
-    s = nrm > algorithm.θ ? ceil(Int, log2(nrm / algorithm.θ)) : 0
-    scale = eltype(X)(2)^s
+# `X′ = D⁻¹XD` for `D = diag(𝕀, t𝕀)` with `n × n` blocks, written into `X′`, and `t`. `𝔄` is a power
+# series, so `𝔄(X) = D𝔄(X′)D⁻¹`. A reduced argument is `[A/2 𝕀; C A/2]` with `‖C‖` quadratic in the
+# lift, so its one-norm is at least one however small the lift and quadratic in it for a large one;
+# `t ≈ √(‖C‖₁/‖𝕀‖₁)` gives the two off-diagonal blocks of `X′` the same norm, which is linear in the
+# lift. `t` is rounded to a power of two, so that forming `X′` and undoing it round nothing while the
+# entries stay normal; an entry pushed into the subnormal range by the division can still round. An
+# argument of odd size, with a zero off-diagonal block, or with zero or nonfinite `t` is left as it
+# is. Exactly one zero block has no positive equalizing factor; two zero blocks admit any such factor.
+#
+# The norm is the one-norm and is not a parameter. `θ` is calibrated in it, by the Newton--Schulz
+# residual bound `‖𝕀 - q₆(Y)‖₁ ≤ 0.257` of `NativePade` and by the measured `θ` sweep of
+# `ScaledSquaring`. The one-norm can be computed by reductions without scalar indexing (see the
+# `opnorm₁` docstring). Choosing a different norm would change the sampled scaling counts and would
+# need new accuracy and cost measurements.
+function _balance_factor(colsum::AbstractMatrix, X::AbstractMatrix)
+    T = real(eltype(X))
+    m = size(X, 1)
+    # the check `sum!` makes on the whole of `colsum`, made before the views of it below
+    size(colsum) == (1, m) ||
+        throw(DimensionMismatch("colsum has size $(size(colsum)), expected (1, $m)"))
+    isodd(m) && return one(T)
+    n = m ÷ 2
+    @views a = _opnorm₁!(colsum[:, 1:n], X[1:n, (n + 1):m])
+    @views b = _opnorm₁!(colsum[:, 1:n], X[(n + 1):m, 1:n])
+    (iszero(a) || iszero(b)) && return one(T)
+    # the difference of the logarithms, since `b / a` overflows or underflows where they are far apart
+    t = exp2(round((log2(b) - log2(a)) / 2))
+    isfinite(t) ? t : one(T)
+end
 
-    scratch.s₁ .= X ./ scale
-    W = _scaled_kernel!(scratch, scratch.s₁, algorithm)
-    W ./= scale
-    for _ in 1:s
-        LinearAlgebra.mul!(scratch.s₂, W, X)
-        LinearAlgebra.mul!(scratch.s₃, scratch.s₂, W)
-        W .= 2 .* W .+ scratch.s₃
-    end
+# `X′ = D⁻¹XD` for the `t` that `_balance_factor` chose, written into `X′`. Separate from the choice
+# of `t` so that `𝔄!` can rebuild `X′` from the unchanged `X` after the kernel has scaled it, without
+# taking the two block norms a second time. `t = 1` is the untouched copy, which is the odd-sized,
+# zero-block and non-finite-`t` case of `_balance_factor`.
+function _apply_balance!(X′::AbstractMatrix, X::AbstractMatrix, t::Real)
+    copyto!(X′, X)
+    isone(t) && return X′
+    n = size(X, 1) ÷ 2
+    @views X′[1:n, (n + 1):end] .*= t
+    @views X′[(n + 1):end, 1:n] ./= t
+    X′
+end
 
+function _balance!(X′::AbstractMatrix, colsum::AbstractMatrix, X::AbstractMatrix)
+    t = _balance_factor(colsum, X)
+    _apply_balance!(X′, X, t)
+    t
+end
+
+# `W ↦ DWD⁻¹`, the inverse of `_balance!`, in place.
+function _unbalance!(W::AbstractMatrix, t::Real)
+    isone(t) && return W
+    n = size(W, 1) ÷ 2
+    @views W[1:n, (n + 1):end] ./= t
+    @views W[(n + 1):end, 1:n] .*= t
     W
+end
+
+# The shared scaling-and-recovery framework, at this algorithm's kernel and threshold, with the
+# balancing every shipped algorithm uses. `_scaled_𝔄!` of `exponential_kernels.jl` is the one
+# implementation; it returns the halving count beside the result, which only the benchmarks read.
+function 𝔄!(scratch, X::AbstractMatrix, algorithm::ScaledAlgorithm)
+    first(_scaled_𝔄!(scratch, X, _kernel(algorithm), algorithm.θ))
 end
 
 @doc raw"""
@@ -258,35 +268,9 @@ function _native_pade_polynomials!(
     p, q
 end
 
-function _scaled_kernel!(scratch, X::AbstractMatrix, ::NativePade)
-    𝕀 = scratch.𝕀_small2
-    p, q = _native_pade_polynomials!(
-        scratch.s₆, scratch.s₇, X, 𝕀, scratch.s₂, scratch.s₃, scratch.s₄, scratch.s₅)
-
-    # `q₆` differs from the identity by at most `Σ|qₖ|θᵏ = 0.2563… < 0.257` in one-norm, which is
-    # what the constructor's bound `θ ≤ 1/2` buys, so the dense solve `q⁻¹p` can be a Newton--Schulz
-    # iteration instead: `q⁻¹ ↦ q⁻¹(2𝕀 - q·q⁻¹)` squares the residual `𝕀 - q·q⁻¹` at every step. From
-    # `q⁻¹ = 𝕀` the first step is just `2𝕀 - q`, and four more take the residual to `(𝕀 - q)³²` —
-    # `1.3e-19`, below `Float64` round-off. Matrix products only, so this is the part that stays
-    # portable where a dense solve would not.
-    #
-    # `s₄` and `s₅` were the polynomials' scratch and are free again: `s₄` holds `2𝕀 - q·q⁻¹`, and
-    # `q⁻¹` alternates between `s₈` and `s₅`.
-    q⁻¹, next, residual = scratch.s₈, scratch.s₅, scratch.s₄
-    q⁻¹ .= 2 .* 𝕀 .- q
-    for _ in 1:4
-        LinearAlgebra.mul!(residual, q, q⁻¹)
-        residual .= 2 .* 𝕀 .- residual
-        LinearAlgebra.mul!(next, q⁻¹, residual)
-        q⁻¹, next = next, q⁻¹
-    end
-
-    LinearAlgebra.mul!(scratch.𝔄X, q⁻¹, p)
-end
-
 function 𝔄(X::AbstractMatrix, ::AugmentedPade)
     # exp([X I; 0 0]) == [exp(X) 𝔄(X); 0 I], so Julia's Padé-based, scaling-and-squaring matrix
-    # exponential — the most heavily exercised implementation available — returns `𝔄(X)` in the
+    # exponential, the most heavily exercised implementation available, returns `𝔄(X)` in the
     # upper-right block. Nothing delicate happens here, which is what makes this the reference.
     m = size(X, 1)
     T = eltype(X)
