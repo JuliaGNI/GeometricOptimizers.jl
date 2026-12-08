@@ -161,9 +161,13 @@ The general linear group does not act by isometries. For ``n < N`` no metric on
 columns of the identity, the isotropy group ``GL(N - n)`` contains
 ``\mathrm{diag}(\mathbb{I}_n, t\mathbb{I}_{N-n})``, which multiplies a tangent vector
 ``(\Delta_\Phi, \mathbb{O})`` with ``E^T\Delta_\Phi = \mathbb{O}`` by ``t``. For ``n = N``
-the manifold is ``GL(N)`` and the left-invariant metrics are invariant. This one is the
-simplest; at the [`StiefelManifold`](@ref) it restricts to twice the Euclidean metric of the Stiefel
-manifold, because a pair ``(\Delta, \Delta)`` counts ``\Delta`` twice.
+the manifold is ``GL(N)`` and the left-invariant metrics are invariant, but this one is not
+among them, for any ``n``: ``c\mathbb{I}_N``, ``c > 0``, maps the tangent vector
+``(E, -E)`` at ``(E, E)``, of squared norm ``2n``, to ``(cE, -c^{-1}E)``, of squared norm
+``n(c^2 + c^{-2})``. Since ``c\mathbb{I}_N`` is central, the same argument shows that this metric
+is not the quotient of any left- or right-invariant metric on ``GL(N)``. It is the simplest; at
+the [`StiefelManifold`](@ref) it restricts to twice the Euclidean metric of the Stiefel manifold,
+because a pair ``(\Delta, \Delta)`` counts ``\Delta`` twice.
 """
 function metric(Y::BiorthogonalManifold, Δ₁::AbstractMatrix, Δ₂::AbstractMatrix)
     _check_point_size(Y, Δ₁)
