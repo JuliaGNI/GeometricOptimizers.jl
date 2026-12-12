@@ -21,8 +21,10 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: 𝔄, 𝔄!, RetractionWorkspace, ScaledSquaring, NativePade,
-                           AugmentedPade, TaylorSeries, opnorm₁, geodesic,
-                           StiefelLieAlgHorMatrix, GrassmannLieAlgHorMatrix, SkewSymMatrix
+                           AugmentedPade, TaylorSeries, opnorm₁, geodesic, lift_factors,
+                           _balance!, _𝔄_scratch, StiefelLieAlgHorMatrix,
+                           GrassmannLieAlgHorMatrix, SkewSymMatrix
+using LinearAlgebra: Diagonal, I, norm
 using KernelAbstractions: CPU
 using JLArrays: JLArray, JLBackend
 import JLArrays
@@ -51,7 +53,8 @@ reference(X, ::TaylorSeries) = reference_𝔄(X)
 
 const ALGORITHMS = (ScaledSquaring(), NativePade(), AugmentedPade(), TaylorSeries())
 
-# `0.1` is below every `θ`, so `s = 0`; `40` needs `s = 7` at the default `θ = 1/2`.
+# `0.1` is below every `θ`, so `s = 0`; `40` needs `s = 6` or `7` at the default `θ = 1/2`, after the
+# balancing.
 const NORMS = (0.1, 40.0)
 
 @testset "𝔄! is the allocating 𝔄 to the bit, $T" for T in REAL_ELTYPES
@@ -68,12 +71,262 @@ const NORMS = (0.1, 40.0)
     end
 end
 
-# The fixture of the test above does reach the recovery step: a dropped step would otherwise pass.
+# The fixtures of the test above do reach the recovery step: a dropped step would otherwise pass. The
+# halving count reads the norm of the balanced argument.
 @testset "the large argument needs halving, $T" for T in REAL_ELTYPES
-    X = argument(T, 3, last(NORMS), 302)
-    @test eltype(opnorm₁(X)) == T
-    @test opnorm₁(X) > ScaledSquaring().θ
-    @test opnorm₁(X) > NativePade().θ
+    for n in (1, 3, 10)
+        X = argument(T, n, last(NORMS), 100n + 2)
+        X′ = similar(X)
+        _balance!(X′, similar(X, 1, 2n), X)
+        @test eltype(opnorm₁(X′)) == T
+        @test opnorm₁(X′) > ScaledSquaring().θ
+        @test opnorm₁(X′) > NativePade().θ
+    end
+end
+
+# The balancing `X′ = D⁻¹XD`, `D = diag(𝕀, t𝕀)`, on the reduced argument of a lift, where it matters:
+# the identity block gives `‖X‖₁ ≥ 1` however small the lift, and the lower-left block is quadratic in
+# the lift. `t` is a power of two, so `X′` is `D⁻¹XD` to the bit; it is within `√2` of balancing the
+# two off-diagonal blocks, so their norms are within a factor of two; and it takes `‖X′‖₁` below `θ`
+# for a small lift, and an order of magnitude below `‖X‖₁` for a large one.
+@testset "the balancing of a reduced argument, $T" for T in REAL_ELTYPES
+    for LT in (StiefelLieAlgHorMatrix, GrassmannLieAlgHorMatrix),
+        (k, scale) in enumerate((1e-3, 1.0, 100.0))
+
+        B = T(scale) * rand(Random.Xoshiro(600 + k), LT{T}, 20, 3)
+        B̂, B̄ = lift_factors(B)
+        X = B̄' * B̂
+        X′ = similar(X)
+        t = _balance!(X′, similar(X, 1, 6), X)
+
+        @test t isa T
+        @test significand(t) == 1
+        @test X′ == Diagonal([1, 1, 1, t, t, t]) \ X * Diagonal([1, 1, 1, t, t, t])
+        a, b = opnorm₁(X′[1:3, 4:6]), opnorm₁(X′[4:6, 1:3])
+        @test 1 / 2 ≤ a / b ≤ 2
+        @test opnorm₁(X) ≥ 1
+        scale < 1 && @test opnorm₁(X′) < ScaledSquaring().θ
+        scale > 1 && @test opnorm₁(X′) < opnorm₁(X) / 10
+    end
+end
+
+@testset "an argument balancing leaves as it is, $T" for T in REAL_ELTYPES
+    odd = argument(T, 3, 40, 700)[1:5, 1:5]
+    zero_block = argument(T, 3, 40, 701)
+    zero_block[4:6, 1:3] .= 0
+    for X in (odd, zero_block)
+        X′ = similar(X)
+        @test _balance!(X′, similar(X, 1, size(X, 2)), X) === one(T)
+        @test X′ == X
+    end
+end
+
+# A closed form for `𝔄` of a `2 × 2` matrix, independent of everything in `src/`.
+#
+# Why it is a closed form and not an approximation: by Cayley--Hamilton every power of a `2 × 2`
+# matrix is a linear combination of `𝕀` and `X`, so the whole series is `c₀𝕀 + c₁X`, and the two
+# coefficients are fixed by `𝔄` agreeing with `φ(x) = (eˣ - 1)/x` at the two eigenvalues. The
+# formulas below are that Lagrange interpolant, with `h` the half-trace and `r = √(h² - det)`, so
+# `μ₁, μ₂ = h ± r`.
+#
+# Its domain is the `2 × 2` matrices with two *distinct* eigenvalues: `c₀` and `c₁` divide by
+# `μ₁ - μ₂ = 2r`, which the confluent (repeated-eigenvalue) case would have to replace by a
+# derivative of `φ`. `r` is also taken as a real square root, so `h² > det` is required. Every
+# fixture below has `h = 0.15`, and `det ≈ 0.02` where the two off-diagonal entries multiply to
+# about zero or `-0.98` where they multiply to about one, hence `r ≈ 0.05` or `r ≈ 1.0`: real and
+# nonzero in both cases, so each fixture is inside the domain.
+#
+# It is exact in exact arithmetic and finite-precision here: it is evaluated at 256 bits, where the
+# cancellation in `φ(μ₁) - φ(μ₂)` and in the differences above costs a bounded number of digits and
+# leaves far more than `Float64` carries. That margin is why it can serve as the oracle for a
+# `Float32` or `Float64` result at `8eps(T)`, and it is not an argument that it is exact to 256 bits.
+function two_by_two_𝔄(X)
+    setprecision(BigFloat, 256) do
+        A = big.(X)
+        h = (A[1, 1] + A[2, 2]) / 2
+        r = sqrt(h^2 - (A[1, 1] * A[2, 2] - A[1, 2] * A[2, 1]))
+        μ₁, μ₂ = h + r, h - r
+        φ(x) = expm1(x) / x
+        c₁ = (φ(μ₁) - φ(μ₂)) / (μ₁ - μ₂)
+        c₀ = (μ₁ * φ(μ₂) - μ₂ * φ(μ₁)) / (μ₁ - μ₂)
+        c₀ * [1 0; 0 1] + c₁ * A
+    end
+end
+
+# Off-diagonal blocks so far apart that `b / a` overflows to `Inf` (the first two) or underflows to
+# `0` (the last two) in the element type, which `t` avoids by taking the difference of the
+# logarithms. Every entry is then within `1.9eps(T)` of the closed form above, relative; the test
+# allows `8eps(T)`. The last argument has a subnormal block norm, which puts `t` beyond the largest
+# finite power of two of `Float32`, so it is left unbalanced. Dividing `X′` by `2ˢ` for the kernel
+# then rounds that subnormal entry to zero, and multiplying back by `2ˢ` does not return it; the
+# recovery argument is rebuilt from `X` rather than scaled back (issue #207), so the entry is there
+# again for the recovery and the answer is the reference's to the bit.
+@testset "the balancing of blocks of very different norms, $(nameof(typeof(algorithm)))" for algorithm in (
+    ScaledSquaring(), NativePade())
+    for X in (Float32[0.1 1.0f-30; 1.0f10 0.2], [0.1 1e-300; 1e10 0.2],
+        Float32[0.1 1.0f30; 1.0f-30 0.2], [0.1 1e300; 1e-300 0.2])
+        T = eltype(X)
+        t = _balance!(similar(X), similar(X, 1, 2), X)
+        @test isfinite(t) && !iszero(t)
+        result = 𝔄(X, algorithm)
+        @test result == reference(X, algorithm)
+        @test all(isapprox.(result, two_by_two_𝔄(X); rtol = 8eps(T)))
+    end
+
+    X = Float32[0.1 nextfloat(0.0f0); 1.0f32 0.2]
+    @test _balance!(similar(X), similar(X, 1, 2), X) === 1.0f0
+    result = 𝔄(X, algorithm)
+    @test all(isfinite, result)
+    @test result == reference(X, algorithm)
+    @test isapprox(result, two_by_two_𝔄(X); rtol = 8eps(Float32))
+end
+
+# A balance that raises the one-norm is not taken. Here `t = 1/4` takes `‖X‖₁` from `15.5q` to `17q`,
+# which asks for one halving more, and at this `q` that one more makes `2ˢ` overflow, so the scaled
+# argument and the scaled result are zero. The eigenvalues of `[-15 8; -0.5 0]` are both negative and
+# of order one, so `exp(X)` is below `exp(-q/4)` and `𝔄(X) = (exp(X) - 𝕀)X⁻¹` is `-X⁻¹` to far below
+# round-off: an independent reference. With the balance taken the answer is zero, a relative error of
+# one.
+@testset "a balance that raises the norm is not taken, $T" for T in REAL_ELTYPES
+    q = ldexp(one(T), exponent(floatmax(T)) - 5)   # `2¹²²` in `Float32`, `2¹⁰¹⁸` in `Float64`
+    X = q * T[-15 8; -0.5 0]
+    X′ = similar(X)
+    @test _balance!(X′, similar(X, 1, 2), X) == T(1 // 4)
+    @test opnorm₁(X′) > opnorm₁(X)
+    expected = setprecision(BigFloat, 256) do
+        -inv(big.(X))
+    end
+    for algorithm in (ScaledSquaring(), NativePade())
+        result = 𝔄(X, algorithm)
+        @test result == reference(X, algorithm)
+        @test Float64(norm(big.(result) - expected) / norm(expected)) < 8eps(T)
+    end
+end
+
+# Issue #207: which argument the recovery loop runs on.
+#
+# `𝔄!` divides `X′` by `2ˢ` for the kernel, and the `s` recovery steps `W ↦ 2W + WX′W` need `X′`
+# itself back. Multiplying by `2ˢ` does not return it. The division rounds nothing while the result
+# stays normal, but an entry it pushes into the subnormal range can round, and a small enough one
+# rounds to zero, which multiplying by `2ˢ` does not undo: the recovery would then run on a matrix
+# that differs from `X′` in that entry. Scaling can lose information, and rebuilding is what
+# preserves the recovery argument. `𝔄!` rebuilds `X′` from the unchanged `X` with the `t` it already
+# chose, which is what these fixtures pin.
+#
+# They are arguments whose entries span the exponent range, which neither the random sweeps above nor
+# the lift sweeps of `exponential_accuracy.jl` reach: at `s = 101` (`Float32`) and `s = 998`
+# (`Float64`) the scaling drops an entry that the recovery needs. Measured relative error against the
+# series below, for both algorithms: `8.3e-4` while the argument was scaled back, and `1.1e-7`
+# (`Float32`) or `4.0e-14` (`Float64`) once it is rebuilt. The tolerances below sit between the two,
+# so deleting the `_apply_balance!` call in `𝔄!` fails every one of them.
+#
+# The three shapes are the three branches of `_balance_factor`: an odd size and a zero off-diagonal
+# block both leave `t = 1`, where rebuilding is the plain `copyto!`, and the third has `t = 8`, where
+# it is the block similarity, so this is not confined to the arguments balancing skips.
+const UNDERFLOW_SCALES = Dict(Float32 => (1.0f30, 1.0f-32), Float64 => (1e300, 1e-302))
+
+function underflow_fixtures(::Type{T}) where {T}
+    huge, tiny = UNDERFLOW_SCALES[T]
+    ("odd size, t = 1" => T[0 huge 0; -tiny 0 0; 0 0 0],
+        "zero block, t = 1" => T[0 huge 0 0; -tiny 0 0 0; 0 0 0 0; 0 0 0 0],
+        "balanced, t = 8" => T[0 huge T(0.01) 0; -tiny 0 0 0; -1 0 0 0; 0 0 0 0])
+end
+
+# The defining series summed at 256 bits until a term is below `1e-60`, kept in `BigFloat` until the
+# error has been measured against it. This is independent of everything in `src/` and of the copies
+# in `test/helpers/reference_retractions.jl`: those reproduce the algorithm, so they would agree with
+# a wrong recovery argument exactly as `𝔄!` did.
+function series_𝔄(X::AbstractMatrix)
+    setprecision(BigFloat, 256) do
+        A = big.(X)
+        term = Matrix{BigFloat}(I, size(A)...)
+        total = copy(term)
+        k = 2
+        while norm(term) > big"1e-60"
+            term = term * A / k
+            total += term
+            k += 1
+        end
+        total
+    end
+end
+
+series_relerr(W, reference) = Float64(norm(big.(W) - reference) / norm(reference))
+
+const UNDERFLOW_RTOL = Dict(Float32 => 2e-6, Float64 => 1e-12)
+
+@testset "the recovery argument survives the scaling, $T" for T in REAL_ELTYPES
+    for algorithm in (ScaledSquaring(), NativePade()), (label, X) in underflow_fixtures(T)
+
+        # One nested testset per fixture, so that a failure names the shape it came from. Safe in
+        # this file, where every fixture is a literal or carries its own `Xoshiro`, and nothing
+        # depends on the global RNG state that `@testset` restores on entry.
+        @testset "$(nameof(typeof(algorithm))), $label" begin
+            reference = series_𝔄(X)
+            original = copy(X)
+            m = size(X, 1)
+
+            @test series_relerr(𝔄(X, algorithm), reference) < UNDERFLOW_RTOL[T]
+            # `𝔄` must not have written through to its argument, whatever it did to its own copy
+            @test X == original
+
+            # The in-place form, and the same scratch a second time: a rebuild that read one of the
+            # kernel's own buffers rather than `X` would differ between the two calls. A workspace is
+            # `2n × 2n`, so the odd fixture goes through `_𝔄_scratch` instead.
+            scratch = iseven(m) ? workspace(T, m ÷ 2) : _𝔄_scratch(X, algorithm)
+            first_call = copy(𝔄!(scratch, X, algorithm))
+            second_call = copy(𝔄!(scratch, X, algorithm))
+            @test first_call == second_call
+            @test X == original
+            @test series_relerr(first_call, reference) < UNDERFLOW_RTOL[T]
+        end
+    end
+end
+
+# The same rebuild on the arguments a retraction actually hands `𝔄`: the reduced `X = (B″)ᵀB′` of a
+# lift, `6 × 6` here, so its blocks are `3 × 3`. Two properties of the fixtures are asserted rather
+# than described, because the test means nothing without them.
+#
+#   * The blocks of `X = [A/2 𝕀; C A/2]` do not commute. If they did, the recovery recurrence and
+#     the balancing could both be read off a scalar `2 × 2` calculation, and the fixture would not
+#     exercise the matrix recurrence. The assertion is on the commutator of the two blocks that
+#     carry the lift, `A/2` and `C`. It is *not* a nonnormality measure of `X`: `‖XXᵀ - XᵀX‖` says
+#     nothing about whether two blocks commute, and the two properties are independent.
+#   * The two scales are the two regimes. At `1e-3` the balanced argument is already below `θ`, so
+#     `s = 0` and the kernel is handed `X′` itself; at `30` it is far above, so `X′` is divided and
+#     the recovery loop runs, which is the only path on which the rebuilt argument is read.
+#
+# The reference is the 256-bit series rather than the copy in `test/helpers/`, so this measures the
+# algorithm and not its transcription. Measured worst over thirty seeds and both algorithms:
+# `0.6eps(T)` at the small lift and `48eps(T)` (`Float32`) or `94eps(T)` (`Float64`) at the large
+# one; the bound leaves a factor of five.
+@testset "the rebuilt argument on a reduced argument, $T" for T in REAL_ELTYPES
+    for (k, scale) in enumerate((1e-3, 30.0))
+        B = T(scale) * rand(Random.Xoshiro(800 + k), StiefelLieAlgHorMatrix{T}, 20, 3)
+        B̂, B̄ = lift_factors(B)
+        X = B̄' * B̂
+
+        # The bound is the rounding of the two `3 × 3` products, so this fails only if the two
+        # blocks commute to within that rounding.
+        halfA, C = X[1:3, 1:3], X[4:6, 1:3]
+        @test norm(halfA * C - C * halfA) > 8 * eps(T) * norm(halfA) * norm(C)
+
+        # Both algorithms take `s` by the same rule from the same balanced norm, so one count covers
+        # the loop below.
+        θ = ScaledSquaring().θ
+        X′ = similar(X)
+        _balance!(X′, similar(X, 1, 6), X)
+        s = opnorm₁(X′) > θ ? ceil(Int, log2(opnorm₁(X′) / θ)) : 0
+        @test NativePade().θ == θ
+        scale < 1 && @test s == 0
+        scale > 1 && @test s ≥ 1
+
+        for algorithm in (ScaledSquaring(), NativePade())
+            original = copy(X)
+            @test series_relerr(𝔄(X, algorithm), series_𝔄(X)) < 512 * eps(T)
+            @test X == original
+        end
+    end
 end
 
 # A second call on the same workspace starts from what the first left in the scratch, so a buffer
@@ -197,6 +450,25 @@ end
         result = 𝔄!(ws, JLArray(X), algorithm)
         @test result isa JLArray{T}
         @test eltype(result) == T
+        @test isapprox(Array(result), reference(X, algorithm); rtol = 100eps(T))
+    end
+
+    # The random arguments above have off-diagonal blocks of one size, where the balancing factor is
+    # one: `_balance!` multiplies the blocks by one and `_unbalance!` skips them. A reduced argument
+    # has a factor far from one.
+    #
+    # `lift_factors` is from `src/` (imported at the top of this file), not a helper of the suite. It
+    # returns the two `N × 2n` thin factors of a horizontal lift, `B′` and `B″` of the manual, here
+    # named `B̂` and `B̄` as `𝔄(B̂, B̄)` of `src/` names them: `B̄_lift = B′(B″)ᵀ`, and `X = (B″)ᵀB′` is
+    # the `2n × 2n` reduced argument that every exponential algorithm is actually evaluated on. See
+    # the Exponential Algorithms page, "The notation this page uses".
+    B̂, B̄ = lift_factors(T(30) * rand(Random.Xoshiro(10), StiefelLieAlgHorMatrix{T}, 20, 3))
+    X = B̄' * B̂
+    @test _balance!(similar(X), similar(X, 1, 6), X) != 1
+    for algorithm in (ScaledSquaring(), NativePade())
+        ws = RetractionWorkspace(JLBackend(), T, 6, 3)
+        result = 𝔄!(ws, JLArray(X), algorithm)
+        @test result isa JLArray{T}
         @test isapprox(Array(result), reference(X, algorithm); rtol = 100eps(T))
     end
 end

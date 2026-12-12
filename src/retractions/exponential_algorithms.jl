@@ -20,9 +20,10 @@ exponential-integrator literature writes the same function ``\varphi_1``
 [hochbruck2010exponential; §2.1](@cite).
 
 Four subtypes evaluate that ``2n\times{}2n`` function, while [`ProjectedSkew`](@ref) bypasses it and
-exponentiates the lift in a basis of its range. They compute the same exponential map — so the
-one-parameter subgroup property [`Geodesic`](@ref) relies on holds for all of them — but differ in
-their approximation kernel, recovery strategy, numerical behaviour, cost, and backend requirements.
+exponentiates the lift in a basis of its range. All five target the same exponential map, so the
+one-parameter subgroup property [`Geodesic`](@ref) relies on is a property of the map they
+approximate, and each of them has it to its own accuracy and no further. They differ in their
+approximation kernel, recovery strategy, numerical behaviour, cost, and backend requirements.
 
 [`ScaledSquaring`](@ref) is the default, and the cheapest algorithm with no dense-LAPACK dependency.
 Reach for another only if you need what it gives you: [`NativePade`](@ref) an independent direct
@@ -35,8 +36,8 @@ which to choose in [Choosing one](@ref). Its tables are recomputed on every docu
 they, and not a figure quoted in a docstring, are what to trust.
 
 A new one has to supply `𝔄(X::AbstractMatrix, ::NewAlgorithm)`; `geodesic` and everything above it
-then follow. An algorithm that does not go through ``\mathfrak{A}`` at all — [`ProjectedSkew`](@ref)
-is the one such — supplies `geodesic(::AbstractLieAlgHorMatrix, ::NewAlgorithm)` instead.
+then follow. An algorithm that does not go through ``\mathfrak{A}`` at all, [`ProjectedSkew`](@ref)
+is the one such, supplies `geodesic(::AbstractLieAlgHorMatrix, ::NewAlgorithm)` instead.
 
 See [`GeometricOptimizers.𝔄`](@ref) for the implementations.
 """
@@ -45,43 +46,21 @@ abstract type AbstractExponentialAlgorithm end
 @doc raw"""
     ScaledSquaring(θ = 0.5) <: AbstractExponentialAlgorithm
 
-Evaluate ``\mathfrak{A}`` with a Taylor kernel and low-rank modified squaring, and the default.
+Evaluate ``\mathfrak{A}(X)`` by a Taylor kernel inside balancing, scaling and modified squaring.
 
-This is not the Padé kernel used by the conventional dense matrix-exponential algorithm. Its
-improvement over [`TaylorSeries`](@ref) is that it first scales the argument into a regime where the
-same Taylor evaluator is accurate, then recovers the original argument with a recurrence specialized
-to the low-rank factorization [skaflestad2009scaling](@cite).
+The unscaled Taylor series is accurate only for small arguments. This algorithm:
 
-The series for ``\mathfrak{A}`` converges for every argument but is only *accurate* for a small one,
-so the argument is halved the smallest number ``s`` of times with ``\|X\|_1/2^s \leq θ``, the series
-is summed there, and
-each halving is undone by one application of ``W \mapsto 2W + WXW``. That recurrence is the modified
-squaring of [skaflestad2009scaling](@cite); it stays at ``2n\times{}2n`` because the low-rank form is
-closed under squaring, so nothing is ever squared at ``N\times{}N``. The recovery steps are exact
-identities, so scaling moves where Taylor is evaluated without changing the function computed.
+1. balances ``X`` by a block similarity; see [Balancing the argument](@ref);
+2. halves the balanced argument until its induced one-norm is at most `θ`;
+3. evaluates the Taylor series and recovers the original value by modified squaring
+   [skaflestad2009scaling](@cite).
 
-`θ` is the norm threshold the kernel sees. Smaller values use more scaling steps; larger values
-evaluate the series at a larger argument. The default `0.5` needs no tuning: across the 32-fold range
-``θ \in [0.125, 4]`` neither the orthogonality of the retracted point nor the error against `exp`
-moves by as much as a factor of six, and neither moves monotonically. Unlike [`NativePade`](@ref)'s,
-this threshold is a preference and not a ceiling, because the inner series is summed to vanishing
-terms rather than for a fixed number of steps.
+`θ` must be positive and defaults to `0.5`. Smaller values add recovery steps; larger values can
+increase cancellation in the kernel. Products, broadcasts and reductions preserve the array backend
+and avoid scalar indexing. This is [`Geodesic`](@ref)'s default algorithm.
 
-This is the cheapest of the five, and it needs neither dense LAPACK nor scalar indexing in package
-code — whether it runs on a given accelerator depends on that backend's support for matrix products
-and reductions. What it gives up is that its orthogonality is an arithmetic outcome rather than a
-structural property, so `check` drifts upwards with the size of the lift; only [`ProjectedSkew`](@ref)
-avoids that.
-
-!!! note "The argument is worse-conditioned than the lift"
-    ``\|X\|_2`` grows like ``\|\bar{B}\|_2^2`` while ``\rho(X) = \|\bar{B}\|_2`` exactly, so ``X`` is
-    far from normal. That is why the unscaled series does worse here than it would on ``\bar{B}``
-    itself, and why `s` grows like ``2\log_2\|\bar{B}\|_2`` rather than ``\log_2\|\bar{B}\|_2``.
-    [Why the reduced argument is the hard case](@ref) derives and measures both.
-
-[2. Scaling and modified squaring](@ref) gives the algorithm step by step, with the identity behind
-the recurrence and the measurements behind every claim above. See
-[`AbstractExponentialAlgorithm`](@ref) for the alternatives.
+[2. Scaling and modified squaring](@ref) gives the recurrence, threshold measurements and error
+analysis. [`NativePade`](@ref) uses the same framework with a Padé kernel.
 """
 struct ScaledSquaring{T <: Real} <: AbstractExponentialAlgorithm
     θ::T
@@ -95,46 +74,17 @@ end
 @doc raw"""
     NativePade(θ = 0.5) <: AbstractExponentialAlgorithm
 
-Evaluate ``\mathfrak{A}`` with a native degree-6 diagonal Padé approximant.
+Evaluate ``\mathfrak{A}(X)`` with a ``[6/6]`` Padé kernel inside the same balancing, scaling and
+modified-squaring framework as [`ScaledSquaring`](@ref).
 
-**This scales and squares too.** The name distinguishes the *kernel* and not the algorithm's
-relationship to scaling: `NativePade` and [`ScaledSquaring`](@ref) choose `s` by the same rule and undo
-it with the same ``s`` applications of ``W \mapsto 2W + WXW``, and differ only in what they evaluate at
-the scaled argument. The two are not alternatives.
+Five fixed Newton–Schulz steps apply the Padé denominator using matrix products. The constructor
+requires ``0 < θ \leq 1/2``: in the induced one-norm this gives an initial inverse residual below
+`0.257`, whose fifth residual-squaring bound is below `Float64` round-off. Floating-point evaluation
+adds rounding error. The algorithm avoids dense LAPACK and scalar indexing; accelerator support
+depends on the backend's products and reductions.
 
-Scaling controls the large-argument cancellation that makes [`TaylorSeries`](@ref) unreliable. At the
-resulting small argument there is still a choice of approximation kernel, and that choice is what this
-type makes. Where a degree-6 Taylor polynomial matches the series of ``\mathfrak{A}`` through order 6,
-the ``[6/6]`` rational function ``p_6/q_6`` derived from the classical ``[7/6]`` approximant of
-``\exp`` matches it through order 12 at the same polynomial degree. The denominator is applied by
-five Newton--Schulz steps [schulz1933iterative](@cite) rather than by a dense solve, which is what
-keeps the algorithm free of LAPACK — matrix products and reductions only, so whether it runs on a
-given accelerator depends on that backend's support for those. That is what makes it the independent
-cross-check available where [`AugmentedPade`](@ref), the dense-CPU reference, is not.
-
-`θ` is a **ceiling** here, not a preference as it is for [`ScaledSquaring`](@ref). The Newton--Schulz
-count is fixed at five, and their residual is below round-off only while the argument is small: the
-bound ``\|Y\|_1 \leq 1/2`` gives ``\|I - q_6(Y)\|_1 < 0.257`` and hence a final residual below
-``1.3\cdot10^{-19}``. Past ``θ \approx 1`` the inverse it computes stops being one, and it fails
-*silently* — nothing in the result says so. The constructor therefore requires
-``0 < θ \leq 1/2``, where [`ScaledSquaring`](@ref) accepts any positive value: the two thresholds
-are not interchangeable. Lowering this one is safe and adds modified-squaring steps, which is why it
-is a parameter at all.
-
-!!! note "The error criterion, and what it is not"
-    ``θ = 1/2`` is **not** taken from a backward-error table. The ``\theta_m`` of
-    [higham2005scaling, almohy2010new](@cite) are derived for ``\exp`` rather than for
-    ``\mathfrak{A}``, and they bound a backward error in ``\|X\|`` — the least informative norm
-    available here, since ``\|X\|`` is quadratic in ``\|\bar{B}\|_2`` against a spectral radius of
-    exactly ``\|\bar{B}\|_2`` (see the note under [`ScaledSquaring`](@ref)). What justifies this
-    threshold is narrower: the Newton--Schulz residual bound above, and the measured forward error. A
-    backward-error criterion for ``\mathfrak{A}`` on an argument that far from normal is not settled
-    here.
-
-[3. Padé approximation](@ref) derives the coefficients, the Newton--Schulz iteration and the residual
-bound, gives the algorithm step by step, and measures the error at a larger ``θ`` at build time in
-[What a large ``\theta`` costs `NativePade`](@ref native-pade-large-theta). See
-[`AbstractExponentialAlgorithm`](@ref) for the comparison.
+[3. Padé approximation](@ref) derives the polynomials, residual bound and iteration count, and
+[The kernel, the denominator and the balancing](@ref) compares the denominator implementations.
 """
 struct NativePade{T <: Real} <: AbstractExponentialAlgorithm
     θ::T
@@ -199,13 +149,13 @@ and ``\exp(M)`` is formed from an eigendecomposition: ``iM`` is Hermitian for re
 construction rather than by cancellation.
 
 This is the only algorithm whose `check` does not degrade with the size of the lift, because its
-orthogonality is structural — it comes from the eigenvector matrix, not from the accuracy of a series.
+orthogonality is structural, it comes from the eigenvector matrix, not from the accuracy of a series.
 The gap is widest in `Float32`, where the other four climb into the ``10^{-5}``s while this one stays
 in the ``10^{-6}``s from one end of the norm sweep to the other.
 
 The trade is the forward error against `exp(Matrix(B))`, the largest of the four at all but the very
 largest lifts, and a QR plus an eigendecomposition instead of matrix products. Choose it when staying
-on the manifold matters more than agreeing with the exponential to the last bit — a long `Float32`
+on the manifold matters more than agreeing with the exponential to the last bit, a long `Float32`
 run, for instance, where `check` accumulates over thousands of steps.
 
 !!! warning "Needs the backend's `qr` and `eigen`"
