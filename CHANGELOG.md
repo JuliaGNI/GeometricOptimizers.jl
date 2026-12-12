@@ -26,7 +26,11 @@ breaking release).
   which the tests assert on a vector, a Stiefel and a symplectic Stiefel point and a parameter set
   holding all three. `QuasiNewtonCache` holds `nothing` in place of its `d × d` scratch for `LBFGS`.
   The docs page *Limited-Memory BFGS* states the two-loop recursion and the initial matrix, and
-  compares the iterations and the memory of `LBFGS` and `BFGS` on a Stiefel problem.
+  compares the iterations and the memory of `LBFGS` and `BFGS` on a Stiefel problem. `LBFGS` and
+  `BFGS` run one `update!` of the state and one `update!` of the cache, which takes the update of
+  the inverse Hessian and its product with the gradient from the method. The device test
+  (`JLArray`, and Metal through the same script), the allocation test and the JET test cover
+  `LBFGS` as they cover `BFGS`.
 
 ### Changed
 
@@ -41,6 +45,9 @@ breaking release).
   `once = ["quality", "verification"]`, so a pull request and a push to a branch run those two
   groups on Ubuntu with Julia 1 only. The required checks become the four `Julia … - default`
   jobs, the Doctests job and the two Metal jobs, 7 in place of 19.
+- **A `BFGS` or `DFP` step forms the outer product `δδᵀ` once, not twice.** The cache's
+  `update!(cache, state, x)` formed it on every step, and the update of `Q` formed it again
+  before its only use; the first now only loads `x` and `δ`. The iterates are unchanged.
 
 ### Fixed
 

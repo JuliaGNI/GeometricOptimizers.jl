@@ -38,7 +38,8 @@ using GeometricOptimizers: _dot, l2norm, solution_scale, _manifold_αmax, update
                            GlobalSection, update_section!, lift_factors!,
                            retraction_matrix!, retraction_workspace, initialize_state!,
                            OptimizerStatus, config, problem, value,
-                           _update_inverse_hessian!, curvature_is_usable, _fill!
+                           _update_inverse_hessian!, _apply_inverse_hessian!,
+                           curvature_is_usable, _fill!
 using NeuralNetworkParameters: NetworkParameters, flatten
 using SimpleSolvers: Static
 using LinearAlgebra: dot
@@ -335,7 +336,7 @@ vector_problem(::Type{T}) where {T} = (randn(Random.Xoshiro(3), T, 12), v -> sum
 # figure, taken over a whole `solve!` where the branch does fire, is in the CHANGELOG.
 
 _measured_secant!(c) = (_flat_secant(c); @allocated _flat_secant(c))
-# the first half of the cache's `update!`, which refreshes the flat mirror of `δ` and forms `δδᵀ`
+# the first step of the cache's `update!`, which loads `x` and `δ`
 _measured_update!(c, state, x) = (update!(c, state, x); @allocated update!(c, state, x))
 _measured_outer!(m, a, b) = (outer!(m, a, b); @allocated outer!(m, a, b))
 _measured_quad(γ, Q) = (dot(γ, Q, γ); @allocated dot(γ, Q, γ))
@@ -412,6 +413,40 @@ end
         # the control: the barrier sees an allocation where there is one
         @test _measured4(
             (a, c, s, d) -> copy(inverse_hessian(s)), algorithm, c, state, ΔxΔg) > 0
+    end
+end
+
+# The same sites for `LBFGS`, which forms no `Q`: its update pushes the secant pair, and the product
+# with `Q` is the two-loop recursion. The pair is set by hand as above, so the push runs on the
+# warm-up call and on the measured one, and the memory then holds two pairs.
+@testset "the LBFGS update and the two-loop recursion allocate nothing, $T" for T in REAL_ELTYPES
+    algorithm = LBFGS()
+    for (name, x) in quasi_newton_points(T)
+        c = OptimizerCache(algorithm, x)
+        state = OptimizerState(algorithm, x)
+        @test _measured_secant!(c) == 0
+        @test _measured_update!(c, state, x) == 0
+
+        _fill!(c.Δx, T(1) / 10)
+        _copyto!(c.Δg, c.Δx)
+        _rmul!(c.Δg, T(2))
+        ΔxΔg = _dot(c.Δx, c.Δg)
+        @test ΔxΔg isa T
+        @test curvature_is_usable(ΔxΔg, c.Δx, c.Δg)
+
+        @test state.npairs == 0
+        @test _measured4(_update_inverse_hessian!, algorithm, c, state, ΔxΔg) == 0
+        @test state.npairs == 2
+        @test eltype(state.ρ) == T
+
+        # `H rhs` with two pairs in memory, through the cache's flat buffers
+        _copyto!(rhs(c), c.Δg)
+        _fill!(direction(c), T(NaN))
+        @test _measured3(_apply_inverse_hessian!, direction(c), c, state) == 0
+        @test isfinite(_dot(direction(c), direction(c)))
+
+        # the control: the barrier sees an allocation where there is one
+        @test _measured4((a, c, s, d) -> copy(s.ρ), algorithm, c, state, ΔxΔg) > 0
     end
 end
 
@@ -605,7 +640,7 @@ function _euclidean_step(x, F, algorithm)
 end
 
 @testset "a Euclidean iteration of $(nameof(typeof(algorithm))) allocates nothing, $T" for T in REAL_ELTYPES,
-    algorithm in (BFGS(), DFP(), GradientMethod())
+    algorithm in (BFGS(), DFP(), LBFGS(), GradientMethod())
 
     x, F = vector_problem(T)
     @test _euclidean_step(x, F, algorithm) == 0

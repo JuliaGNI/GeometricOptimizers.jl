@@ -4,9 +4,9 @@
 """
     QuasiNewtonCache
 
-The [`OptimizerCache`](@ref) of [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref). The first two
-methods share every field and every step of [`update!`](@ref) but the update of the inverse
-Hessian, which `_update_inverse_hessian!` takes from `method`.
+The [`OptimizerCache`](@ref) of [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref). The three
+methods share every step of [`update!`](@ref) but the update of the inverse Hessian, which
+`_update_inverse_hessian!` takes from `method`, and, for `LBFGS`, its application to the gradient.
 
 `g̃` is the scratch for [`latest_gradient`](@ref) and `g̃_is_current` says whether it is the gradient at
 `x`; see [`GradientCache`](@ref), which carries the same pair for the same reason, and
@@ -108,14 +108,11 @@ function _flat_secant(cache::QuasiNewtonCache)
     (parent(flatten!(cache.flat.δ, cache.Δx)), parent(flatten!(cache.flat.γ, cache.Δg)))
 end
 
-# `BFGSState` only: the cache of `LBFGS` holds no `ΔxΔx`, and its `update!` forms no `δδᵀ`.
-function update!(cache::QuasiNewtonCache, state::BFGSState, x::OptimizerSolution)
+# `direction(cache)` *is* `cache.Δx`, so this loads `δ`; the update of `Q` forms `δδᵀ` from it where
+# it uses it, see `_update_inverse_hessian!`.
+function update!(cache::QuasiNewtonCache, state::OptimizerState, x::OptimizerSolution)
     _copyto!(cache.x, x)
     _copyto!(direction(cache), state.s)
-    # `direction(cache)` *is* `cache.Δx`, so this is `δ`, refreshed into its flat mirror; see
-    # `_flat_scratch`
-    δ = cache.flat === nothing ? cache.Δx : parent(flatten!(cache.flat.δ, cache.Δx))
-    outer!(cache.ΔxΔx, δ, δ)
     cache
 end
 
@@ -135,11 +132,12 @@ Update the [`QuasiNewtonCache`](@ref) and the inverse Hessian ``Q`` of `state` b
 
 # Extended help
 
-Both methods form the secant pair
+Every method forms the secant pair
 ```math
 \delta \gets x^{(k)} - x^{(k-1)}, \qquad \gamma \gets \nabla{}f^{(k)} - \nabla{}f^{(k-1)},
 ```
-and update ``Q`` from it only where [`curvature_is_usable`](@ref) holds. The update rules can be
+and updates ``Q`` from it only where [`curvature_is_usable`](@ref) holds; [`LBFGS`](@ref) forms no
+``Q`` and stores the pair in its [`LBFGSState`](@ref) instead. The update rules can be
 found in [kochenderfer2019algorithms](@cite) and [nocedal2006numerical](@cite). [`BFGS`](@ref) does
 ```math
 \begin{aligned}
@@ -150,9 +148,10 @@ Q & \gets Q - (T_1 + T_2 - T_3)/{\delta^T\gamma},
 \end{aligned}
 ```
 and [`DFP`](@ref) does ``Q \gets Q - Q\gamma\gamma^TQ/(\gamma^TQ\gamma) + \delta\delta^T/(\delta^T\gamma)``
-(nocedal2006numerical, eq. 6.15).
+(nocedal2006numerical, eq. 6.15). The direction is then ``Q`` applied to the negative gradient, by
+the product with ``Q`` or, for `LBFGS`, by the two-loop recursion.
 """
-function update!(cache::QuasiNewtonCache{T}, state::BFGSState{T},
+function update!(cache::QuasiNewtonCache{T}, state::OptimizerState{T},
         x::OptimizerSolution{T}, g::GradientStorage{T}) where {T}
     update!(cache, state, x)
     _copyto!(gradient(cache), g)
@@ -175,10 +174,15 @@ function update!(cache::QuasiNewtonCache{T}, state::BFGSState{T},
     # `Δg` identically zero and the guard in `_update_inverse_hessian!` skip every update.
     _copyto!(state.ḡ, gradient(cache))
 
-    _flat_mul!(direction(cache), inverse_hessian(state), rhs(cache), cache.flat)
+    _apply_inverse_hessian!(direction(cache), cache, state)
     _copyto!(state.s, direction(cache))
 
     cache
+end
+
+# `d ← Q rhs`.
+function _apply_inverse_hessian!(d, cache::QuasiNewtonCache, state::BFGSState)
+    _flat_mul!(d, inverse_hessian(state), rhs(cache), cache.flat)
 end
 
 function _update_inverse_hessian!(::BFGS, cache::QuasiNewtonCache{T}, state::BFGSState{T},

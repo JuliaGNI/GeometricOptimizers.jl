@@ -255,49 +255,19 @@ function _metric_descent!(d, state::LBFGSState, r, λY, flat)
     d
 end
 
-# The step path of `update!(::BFGSState, …)`, which this repeats for the same fields.
-function update!(state::LBFGSState{T}, direction::GradientStorage{T}, gradient::Gradient,
-        x::XT, f::T, retraction,
-        observer = NoStepObserver(), workspace = nothing) where {
-        T, XT <: OptimizerSolution{T}}
-    _copyto!(state.x̄, state.x)
-    _copyto!(state.x, x)
-    # `ḡ` is advanced by the cache, right after the secant pair is formed; see `update!(::BFGSState, …)`
-    state.f̄ = state.f
-    state.f = f
-
-    _copyto!(state.s, direction)
-    observe_optimizer_phase(observer, :retraction_application) do
-        update_section!(section(state), state.s, retraction, workspace)
+# The two steps of `update!(::QuasiNewtonCache, state, x, g)` that are `LBFGS`'s own: the update of
+# `Q` is the push of the pair, and `Q rhs` is the two-loop recursion.
+function _update_inverse_hessian!(method::LBFGS, cache::QuasiNewtonCache{T},
+        state::LBFGSState{T}, ΔxΔg::T) where {T}
+    if curvature_is_usable(ΔxΔg, cache.Δx, cache.Δg)
+        δ, γ = _flat_secant(cache)
+        _push_pair!(state, δ, γ, ΔxΔg, method)
     end
-    _copyto!(state.section, x)
-
     state
 end
 
-# The cache update of `BFGS`, with the update of `Q` replaced by the push of the pair and `Q rhs` by
-# the two-loop recursion; see `update!(::QuasiNewtonCache, ::BFGSState, …)`.
-function update!(cache::QuasiNewtonCache{T}, state::LBFGSState{T},
-        x::OptimizerSolution{T}, g::GradientStorage{T}) where {T}
-    _copyto!(cache.x, x)
-    _copyto!(direction(cache), state.s)
-    _copyto!(gradient(cache), g)
-    _copyto!(rhs(cache), g)
-    _rmul!(rhs(cache), -one(T))
-    _difference!(cache.Δg, gradient(cache), state.ḡ)
-
-    ΔxΔg = _dot(cache.Δx, cache.Δg)
-    if curvature_is_usable(ΔxΔg, cache.Δx, cache.Δg)
-        δ, γ = _flat_secant(cache)
-        _push_pair!(state, δ, γ, ΔxΔg, cache.method)
-    end
-    _copyto!(state.ḡ, gradient(cache))
-
-    _two_loop!(direction(cache), state, rhs(cache), cache.flat,
-        _initial_section(cache.method, state))
-    _copyto!(state.s, direction(cache))
-
-    cache
+function _apply_inverse_hessian!(d, cache::QuasiNewtonCache, state::LBFGSState)
+    _two_loop!(d, state, rhs(cache), cache.flat, _initial_section(cache.method, state))
 end
 
 # As the `BFGSState` methods: the substitute for a direction that does not descend is the steepest
