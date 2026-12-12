@@ -218,7 +218,8 @@ let U = SymplecticStiefelManifold(point(rng, N2, n2; spread = 1.0))
         abs(metric(U, λ * (Dm * StiefelProjection(Float64, N2, n2)), W) - sum(∇L .* W)) /
         (norm(∇L) * norm(W)))
     Ds = SymplecticLieAlgHorMatrix(section_ref, N2, n2)
-    println("(vi) control, Riesz representative in ½tr(XᵀY): |g(λDE, W) - ⟨∇L, W⟩|/(‖∇L‖‖W‖) = ",
+    println(
+        "(vi) control, Riesz representative in ½tr(XᵀY): |g(λDE, W) - ⟨∇L, W⟩|/(‖∇L‖‖W‖) = ",
         abs(metric(U, λ * (Ds * StiefelProjection(Float64, N2, n2)), W) - sum(∇L .* W)) /
         (norm(∇L) * norm(W)))
 end

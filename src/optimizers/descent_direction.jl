@@ -68,8 +68,9 @@ function ensure_descent!(cache::OptimizerCache, method::OptimizerMethod, config:
     cache
 end
 
-ensure_descent!(cache::OptimizerCache, ::OptimizerState, method, config) =
+function ensure_descent!(cache::OptimizerCache, ::OptimizerState, method, config)
     ensure_descent!(cache, method, config)
+end
 
 # The `FirstOrderMethodWithState` methods are exempt: their direction is a moving average and is
 # allowed not to descend on an individual step.
