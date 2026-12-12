@@ -44,6 +44,7 @@ const TESTS = [
         "Quasi-Newton Secant Pair     " => "optimizers/quasi_newton_secant_tests.jl",
         "Trial slope in a workspace   " => "optimizers/linesearch_problem.jl",
         "BFGS state update            " => "optimizers/iterative_hessians/bfgs/bfgs_state.jl",
+        "L-BFGS                       " => "optimizers/iterative_hessians/lbfgs/lbfgs_state.jl",
         "Manifold Optimizers          " => "integration/manifold_optimizers_with_new_interface.jl",
         "Optimizer State Init         " => "manifold_optimizers/optimizer_state_initialization.jl",
         "Optimizer State Accessors    " => "integration/optimizer_state_accessors.jl",
