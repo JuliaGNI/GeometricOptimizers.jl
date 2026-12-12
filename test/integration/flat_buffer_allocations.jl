@@ -361,8 +361,8 @@ end
         Q = inverse_hessian(state)
         @test eltype(Q) == T
 
-        # filling the flat mirrors of the secant pair, in the quasi-Newton update and in the
-        # cache's `update!` at an iterate
+        # filling the flat mirrors of the secant pair in the quasi-Newton update, and the first
+        # step of the cache's `update!` at an iterate
         @test _measured_secant!(c) == 0
         @test _measured_update!(c, state, x) == 0
 

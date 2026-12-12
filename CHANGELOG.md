@@ -28,9 +28,9 @@ breaking release).
   The docs page *Limited-Memory BFGS* states the two-loop recursion and the initial matrix, and
   compares the iterations and the memory of `LBFGS` and `BFGS` on a Stiefel problem. `LBFGS` and
   `BFGS` run one `update!` of the state and one `update!` of the cache, which takes the update of
-  the inverse Hessian and its product with the gradient from the method. The device test
-  (`JLArray`, and Metal through the same script), the allocation test and the JET test cover
-  `LBFGS` as they cover `BFGS`.
+  the inverse Hessian and its product with the gradient from the method. The device sweep
+  `scripts/device_solve.jl`, which the `JLArray` test and the `metal` group run, the allocation
+  test and the JET test cover `LBFGS` as they cover `BFGS`.
 
 ### Changed
 

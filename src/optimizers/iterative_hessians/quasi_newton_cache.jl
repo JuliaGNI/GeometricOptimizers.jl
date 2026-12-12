@@ -169,8 +169,8 @@ function update!(cache::QuasiNewtonCache{T}, state::OptimizerState{T},
     _update_inverse_hessian!(cache.method, cache, state, ΔxΔg)
 
     # `ḡ` has to still hold the gradient at the *previous* iterate while `Δg` is formed above, so it
-    # is advanced here, right after it has been used, and not in `update!(::BFGSState, …)` at the end
-    # of the iteration: that runs at the very iterate the next `Δg` is formed at, which would make
+    # is advanced here, right after it has been used, and not in the state's `update!` at the end of
+    # the iteration: that runs at the very iterate the next `Δg` is formed at, which would make
     # `Δg` identically zero and the guard in `_update_inverse_hessian!` skip every update.
     _copyto!(state.ḡ, gradient(cache))
 
