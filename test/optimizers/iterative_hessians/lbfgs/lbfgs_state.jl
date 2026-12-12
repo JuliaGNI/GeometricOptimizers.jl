@@ -8,7 +8,8 @@
 using GeometricOptimizers
 using GeometricOptimizers: solver_step!, increase_iteration_number!, initialize_state!,
                            update!,
-                           restart!, flatlength, _zero, OptimizerCache, direction
+                           restart!, flatlength, _zero, OptimizerCache, direction,
+                           rhs, ensure_descent!, Options, _solve_with_metric!
 using SimpleSolvers: Backtracking
 using NeuralNetworkParameters: NetworkParameters
 using LinearAlgebra: Diagonal, I, dot, norm, tr
@@ -133,6 +134,36 @@ end
         e
     end
     @test err isa MethodError && err.f === update!
+end
+
+# The conjugate-gradient solve with the metric stops after `10d` steps. On a symplectic point with
+# `κ(U) ≈ 2·10⁵` it reaches that cap, on a well-conditioned one it converges; the state records the
+# cap, and `ensure_descent!` warns about it at verbosity 2 and clears it at every verbosity.
+@testset "a conjugate-gradient solve at its cap is recorded and warned about" begin
+    function capped(U)
+        state = OptimizerState(LBFGS(), U)
+        b = T.(randn(Random.Xoshiro(9), flatlength(_zero(U))))
+        _solve_with_metric!(state, state.z, b, state.section)
+        state.metric_capped
+    end
+    @test !capped(conditioned_point(Random.Xoshiro(8), T, 10, 4))
+    @test capped(rand(Random.Xoshiro(11), SymplecticStiefelManifold{T}, 64, 10))
+
+    x = zeros(T, 3)
+    cache = OptimizerCache(LBFGS(), x)
+    state = OptimizerState(LBFGS(), x)
+    # a descent direction, so that only the warning about the cap can be logged
+    rhs(cache) .= 1
+    direction(cache) .= 1
+    message = r"^the conjugate-gradient solve with the metric of .* stopped at its cap"
+    state.metric_capped = true
+    @test_logs (:warn, message) ensure_descent!(cache, state, LBFGS(), Options(;
+        verbosity = 2))
+    @test !state.metric_capped
+    state.metric_capped = true
+    @test_logs ensure_descent!(cache, state, LBFGS(), Options(; verbosity = 1))
+    @test !state.metric_capped
+    @test_logs ensure_descent!(cache, state, LBFGS(), Options(; verbosity = 2))
 end
 
 # The state of `LBFGS` on a `d`-dimensional problem holds `(2 memory + 2)d` numbers in its vectors

@@ -24,7 +24,9 @@ lift, whose length is ``d``:
   is taken for `initial = :bfgs`,
 - `q`, `z`: two flat vectors of length ``d``,
 - `metric_workspace`: the buffers of the conjugate-gradient solve with ``M``, and `nothing` where
-  ``M`` is the identity.
+  ``M`` is the identity,
+- `metric_capped`: whether a conjugate-gradient solve since the last direction check stopped at its
+  cap; see [`GeometricOptimizers._metric_solve!`](@ref).
 
 So the method holds ``(2\,\mathtt{memory} + 2)d`` numbers in the vectors, and ``7d`` more in
 `metric_workspace` where ``M`` is not the identity, in place of the ``d\times{}d`` matrix `Q`.
@@ -55,6 +57,7 @@ mutable struct LBFGSState{T, AT, GT, GS, VT, WT} <: OptimizerState{T}
     q::VT
     z::VT
     metric_workspace::WT
+    metric_capped::Bool
 
     function LBFGSState(x̄::AT,
             ḡ::GT,
@@ -75,7 +78,7 @@ mutable struct LBFGSState{T, AT, GT, GS, VT, WT} <: OptimizerState{T}
         state = new{T, AT, GT, typeof(section), typeof(q), typeof(workspace)}(
             _copy(x̄), x̄, _similar(ḡ), ḡ, T(NaN), T(NaN), 0, section, metric_section,
             S, Y, fill(T(NaN), memory), fill(T(NaN), memory), one(T), 0, 0,
-            q, flat(), workspace)
+            q, flat(), workspace, false)
         _poison!(state)
     end
 end
@@ -102,7 +105,9 @@ end
 
 Write ``M^{-1}b`` into the flat vector `z`, for the Gram matrix ``M`` of the metric at the section
 `λY`; see [`GeometricOptimizers._metric_inverse!`](@ref). A copy where `workspace` is `nothing`, i.e.
-where ``M`` is the identity.
+where ``M`` is the identity. Return `false` where the solve stopped at its cap, and `true`
+otherwise; the callers record this in `metric_capped` of the [`LBFGSState`](@ref), and
+[`ensure_descent!`](@ref) warns about it once per run where `config.verbosity ≥ 2`.
 
 Otherwise the conjugate-gradient method, which applies ``M`` with
 [`GeometricOptimizers._metric_apply!`](@ref) and so forms neither ``M`` nor ``M^{-1}``. ``M`` is
@@ -114,7 +119,7 @@ with singular values in ``[1/2, 2]``, ``2N = 256`` and ``2n = 30`` (``d = 7245``
 `rand(SymplecticStiefelManifold{Float64}, 64, 10)` with ``\kappa(U) = 2\cdot10^5`` it reaches the
 cap, with a residual larger than ``b``.
 """
-_metric_solve!(z, b, λY, ::Nothing) = copyto!(z, b)
+_metric_solve!(z, b, λY, ::Nothing) = (copyto!(z, b); true)
 
 function _metric_solve!(z::AbstractVector{T}, b::AbstractVector{T}, λY,
         workspace::NamedTuple) where {T}
@@ -124,17 +129,25 @@ function _metric_solve!(z::AbstractVector{T}, b::AbstractVector{T}, λY,
     copyto!(p, r)
     rr = dot(r, r)
     tolerance = (eps(T) * sqrt(rr))^2
-    iszero(rr) && return z
+    iszero(rr) && return true
     for _ in 1:(10 * length(z))
         _metric_apply_flat!(Mp, λY, p, workspace)
         a = rr / dot(p, Mp)
         z .+= a .* p
         r .-= a .* Mp
         rr_new = dot(r, r)
-        rr_new ≤ tolerance && break
+        rr_new ≤ tolerance && return true
         p .= r .+ (rr_new / rr) .* p
         rr = rr_new
     end
+    false
+end
+
+# `_metric_solve!` with the workspace of `state`, recording in `metric_capped` a solve that stopped at
+# its cap.
+function _solve_with_metric!(state::LBFGSState, z, b, λY)
+    converged = _metric_solve!(z, b, λY, state.metric_workspace)
+    state.metric_capped |= !converged
     z
 end
 
@@ -198,8 +211,7 @@ function _push_pair!(state::LBFGSState{T}, δ, γ, ΔxΔg::T, method::LBFGS) whe
     state.npairs = min(state.npairs + 1, length(state.S))
     if method.initial === :scaled
         # `θ = δᵀγ / γᵀM⁻¹γ`, with `z` as scratch
-        _metric_solve!(state.z, state.Y[j], _initial_section(method, state),
-            state.metric_workspace)
+        _solve_with_metric!(state, state.z, state.Y[j], _initial_section(method, state))
         state.θ = ΔxΔg / dot(state.Y[j], state.z)
     end
     state
@@ -221,7 +233,7 @@ function _two_loop!(d, state::LBFGSState, r, flat, λY)
         α[j] = ρ[j] * dot(S[j], q)
         q .-= α[j] .* Y[j]
     end
-    _metric_solve!(z, q, λY, state.metric_workspace)
+    _solve_with_metric!(state, z, q, λY)
     z .*= state.θ
     for i in (state.npairs - 1):-1:0
         j = mod1(state.newest - i, m)
@@ -237,7 +249,7 @@ function _metric_descent!(d, state::LBFGSState, r, λY, flat)
         _copyto!(d, r)
     else
         _to_flat!(state.q, r, flat)
-        _metric_solve!(state.z, state.q, λY, state.metric_workspace)
+        _solve_with_metric!(state, state.z, state.q, λY)
         _from_flat!(d, state.z, flat)
     end
     d
@@ -298,6 +310,11 @@ function ensure_descent!(cache::QuasiNewtonCache, state::LBFGSState,
         config.verbosity ≥ 2 &&
             @warn "the $(method) direction is not a descent direction; using the steepest-descent direction for this step." maxlog = 1
         _metric_descent!(δ, state, r, state.section, cache.flat)
+    end
+    if state.metric_capped
+        config.verbosity ≥ 2 &&
+            @warn "the conjugate-gradient solve with the metric of $(method) stopped at its cap of 10d steps without reaching its tolerance; the direction uses the unconverged solution." maxlog = 1
+        state.metric_capped = false
     end
 
     cache
