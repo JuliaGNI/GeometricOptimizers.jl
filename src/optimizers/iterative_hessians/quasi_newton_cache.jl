@@ -6,7 +6,8 @@
 
 The [`OptimizerCache`](@ref) of [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref). The three
 methods share every step of [`update!`](@ref) but the update of the inverse Hessian, which
-`_update_inverse_hessian!` takes from `method`, and, for `LBFGS`, its application to the gradient.
+`_update_inverse_hessian!` takes from `method`, and its application to the gradient, which
+`_apply_inverse_hessian!` takes from the state.
 
 `g̃` is the scratch for [`latest_gradient`](@ref) and `g̃_is_current` says whether it is the gradient at
 `x`; see [`GradientCache`](@ref), which carries the same pair for the same reason, and
@@ -128,7 +129,8 @@ end
 @doc raw"""
     update!(cache::QuasiNewtonCache, state, x, g)
 
-Update the [`QuasiNewtonCache`](@ref) and the inverse Hessian ``Q`` of `state` based on `x` and `g`.
+Update the [`QuasiNewtonCache`](@ref) and `state`, the inverse Hessian ``Q`` of a [`BFGSState`](@ref)
+or the secant pairs of an [`LBFGSState`](@ref), based on `x` and `g`.
 
 # Extended help
 

@@ -34,9 +34,28 @@ breaking release).
   The docs page *Limited-Memory BFGS* states the two-loop recursion and the initial matrix, and
   compares the iterations and the memory of `LBFGS` and `BFGS` on a Stiefel problem. `LBFGS` and
   `BFGS` run one `update!` of the state and one `update!` of the cache, which takes the update of
-  the inverse Hessian and its product with the gradient from the method. The device sweep
-  `scripts/device_solve.jl`, which the `JLArray` test and the `metal` group run, the allocation
-  test and the JET test cover `LBFGS` as they cover `BFGS`.
+  the inverse Hessian from the method and its product with the gradient from the state. The
+  device sweep `scripts/device_solve.jl`, which the `JLArray` test and the `metal` group run, the
+  allocation test and the JET test cover `LBFGS` as they cover `BFGS`.
+- **Four kernels share one scaling and recovery framework:** Taylor, Padé with
+  Newton–Schulz, Padé with LAPACK LU, and Padé with `SimpleSolvers.LU`. The Taylor and
+  Newton–Schulz kernels are those of `ScaledSquaring` and `NativePade`; the two LU variants are
+  internal CPU comparison kernels, and the shipped algorithms retain their defaults. Tests cover
+  both precisions, independent accuracy references, denominator residuals, workspace reuse,
+  backend limits, and one factorization serving all right-hand sides.
+- **`benchmarks/ExponentialBenchmarks.jl` supplies reusable numerical collectors and text/Markdown
+  renderers.** The small `scripts/exponential_kernels.jl` entry point and the documentation use
+  these for comparisons of the kernels, denominators and balancing of `𝔄`, on the lift sweep and
+  arguments recorded from that training run, which
+  `scripts/linear_wave_lifts.jl` records into `scripts/data/`. Its results are in the new section
+  *The kernel, the denominator and the balancing* of the Exponential Algorithms page. The defaults
+  are unchanged: `ScaledSquaring` keeps the Taylor kernel (#63) and `NativePade` its portable
+  Newton–Schulz denominator (#67). The timings are given with the inputs, the configuration and the
+  machine they hold for; collectors preserve the global random stream and restore BLAS thread
+  settings.
+  The comparison also finds that
+  `AugmentedPade`, the reference of the test suite, has a relative error of `𝔄(X)` two orders of
+  magnitude above the native algorithms' on those steps.
 
 ### Changed
 
@@ -57,28 +76,6 @@ breaking release).
   on the sweep and against a 256-bit series on the training steps. The results
   differ from 0.10.1's at round-off wherever `t ≠ 1`. This closes open issue **A6**, that both took
   about twice the squarings they needed. (#52, #63, #67)
-
-### Added
-
-- **Four kernels share one scaling and recovery framework:** Taylor, Padé with
-  Newton–Schulz, Padé with LAPACK LU, and Padé with `SimpleSolvers.LU`. The Taylor and
-  Newton–Schulz kernels are those of `ScaledSquaring` and `NativePade`; the two LU variants are
-  internal CPU comparison kernels, and the shipped algorithms retain their defaults. Tests cover
-  both precisions, independent accuracy references, denominator residuals, workspace reuse,
-  backend limits, and one factorization serving all right-hand sides.
-- **`benchmarks/ExponentialBenchmarks.jl` supplies reusable numerical collectors and text/Markdown
-  renderers.** The small `scripts/exponential_kernels.jl` entry point and the documentation use
-  these for comparisons of the kernels, denominators and balancing of `𝔄`, on the lift sweep and
-  arguments recorded from that training run, which
-  `scripts/linear_wave_lifts.jl` records into `scripts/data/`. Its results are in the new section
-  *The kernel, the denominator and the balancing* of the Exponential Algorithms page. The defaults
-  are unchanged: `ScaledSquaring` keeps the Taylor kernel (#63) and `NativePade` its portable
-  Newton–Schulz denominator (#67). The timings are given with the inputs, the configuration and the
-  machine they hold for; collectors preserve the global random stream and restore BLAS thread
-  settings.
-  The comparison also finds that
-  `AugmentedPade`, the reference of the test suite, has a relative error of `𝔄(X)` two orders of
-  magnitude above the native algorithms' on those steps.
 - **The test suite runs its files in parallel, with ParallelTestRunner.** `test/runtests.jl`
   takes the parallel form of the test convention: one table `TESTS` of group, label and path, and
   ParallelTestRunner 2.10 runs each file in a worker process, with no retry. `SafeTestsets` leaves
