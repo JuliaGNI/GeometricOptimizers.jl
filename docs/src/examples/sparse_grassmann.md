@@ -115,10 +115,15 @@ U_a = threshold(U_trained, 1e-2)
 
 The orthonormalization is ``YR^{-1}`` for an upper triangular ``R``, computed by two triangular solves from the right (CholeskyQR2, as the package's internal `_cholesky_qr2` does), so each row of the result is computed from the same row of ``Y`` alone, and a zero row stays exactly zero. A Householder QR, `qr(Y)`, returns the same basis up to signs in exact arithmetic, but not in floating point: a zero row among the first ``n`` rows of ``Y`` can come back at the level of round-off, about ``10^{-17}``, and is then no longer zero.
 
-The rows that should vanish do not: after ``3000`` steps their norms are a few times ``10^{-3}``, and they keep oscillating at the scale of the step size ``\eta = 10^{-2}``. The threshold makes them zero. It has to lie between the amplitude of this oscillation and the smallest row that should stay. The amplitude is not far below ``\tau = 10^{-2}``, so which rows survive can depend on the step at which the training stops. On the same trained iterate, the support that the threshold returns depends on ``\tau``:
+The rows that should vanish do not: after ``3000`` steps their norms are at most about ``3\cdot10^{-3}``, and they keep oscillating at the scale of the step size ``\eta = 10^{-2}``. The threshold makes them zero. It has to lie between the amplitude of this oscillation and the smallest row that should stay. The amplitude is not far below ``\tau = 10^{-2}``, so which rows survive can depend on the step at which the training stops. On the same trained iterate, the support that the threshold returns depends on ``\tau``:
 
 ```@example sparse
 [τ => support(threshold(U_trained, τ)) for τ in (1e-3, 1e-2, 1e-1)]
+```
+
+```@setup sparse
+@assert length(support(threshold(U_trained, 1e-3))) > 5
+@assert support(threshold(U_trained, 1e-1)) == 1:5
 ```
 
 With ``\tau = 10^{-3}`` some of the oscillating rows survive. ``\tau = 10^{-2}`` and ``\tau = 10^{-1}`` return the planted support here; a ``\tau`` above the smallest row of the planted support would remove that row as well.
@@ -171,6 +176,8 @@ foreach(println, results)
 ```@setup sparse
 @assert [r.rows for r in results if r.γ in (0.3, 1.0)] == [5, 5]
 @assert all(r.rows == n for r in results if r.γ ≥ 10)
+@assert results[end - 1].F == results[end].F
+@assert all(r.distance > 1 for r in results if r.γ ≥ 10)
 ```
 
 For ``\gamma = 0.3`` and ``\gamma = 1`` the threshold returns the planted support, the first five rows. For ``\gamma\geq10`` it returns ``n = 2`` rows, the minimum of ``R``, and the loss is the same at ``\gamma = 10`` and ``\gamma = 30``, because both runs end on the same two rows, where ``R = 0``. This is consistent with the result of [otto2023learning](@cite) for ``\gamma`` above ``\Gamma``, but does not show it: the result is about the minimizers of ``F_\gamma``, and these are thresholded iterates of `Adam`. The two rows span a coordinate plane, far from the planted plane: ``\gamma`` is then large enough that the penalty outweighs the variance lost by dropping three of the five coordinates. For small ``\gamma`` the support can come from ``\tau`` rather than from the loss: the threshold removes every row below ``\tau``, whatever ``\gamma``.

@@ -8,6 +8,15 @@ breaking release).
 
 ## [Unreleased]
 
+### Added
+
+- **An example page, *Row-Sparse Subspaces on the Grassmann Manifold*.** It minimizes a PCA loss
+  plus the row-sparsity penalty of Otto, Macchio and Rowley (2023) with `Adam` on a
+  `GrassmannManifold`, using a subgradient of the penalty and a threshold on the row norms
+  afterwards. The penalty is a function on `Gr(n, N)`. On a plane in `ℝ²⁰` supported on five
+  coordinates the threshold returns those five rows for a moderate penalty weight and `n` rows for a
+  large one, and the page shows how the support depends on the threshold (#208). No code changes.
+
 ### Changed
 
 - **The test suite runs its files in parallel, with ParallelTestRunner.** `test/runtests.jl`
@@ -21,15 +30,6 @@ breaking release).
   `once = ["quality", "verification"]`, so a pull request and a push to a branch run those two
   groups on Ubuntu with Julia 1 only. The required checks become the four `Julia … - default`
   jobs, the Doctests job and the two Metal jobs, 7 in place of 19.
-
-### Added
-
-- **An example page, *Row-Sparse Subspaces on the Grassmann Manifold*.** It minimizes a PCA loss
-  plus the row-sparsity penalty of Otto, Macchio and Rowley (2023) with `Adam` on a
-  `GrassmannManifold`, using a subgradient of the penalty and a threshold on the row norms
-  afterwards. The penalty is a function on `Gr(n, N)`. On a plane in `ℝ²⁰` supported on five
-  coordinates the threshold returns those five rows for a moderate penalty weight and `n` rows for a
-  large one, and the page shows how the support depends on the threshold (#208). No code changes.
 
 ### Fixed
 
