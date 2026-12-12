@@ -8,6 +8,8 @@ breaking release).
 
 ## [Unreleased]
 
+## [0.10.2] — 2026-12-12
+
 ### Added
 
 - **An example page, *Row-Sparse Subspaces on the Grassmann Manifold*.** It minimizes a PCA loss
@@ -25,7 +27,9 @@ breaking release).
   initial matrix is `θM⁻¹` for the Gram matrix `M` of the metric in the coordinates of the lift,
   the identity on a vector space, a Stiefel and a Grassmann manifold. On a
   `SymplecticStiefelManifold` and a `BiorthogonalManifold` it is applied by the conjugate-gradient
-  method with `_metric_apply!`, so `M` is not formed either. `initial = :scaled` takes
+  method with `_metric_apply!`, so `M` is not formed either. That solve stops after `10d` steps;
+  where it stops there without reaching its tolerance, as on an ill-conditioned symplectic point,
+  `ensure_descent!` warns once per run at `verbosity ≥ 2`. `initial = :scaled` takes
   `θ = δᵀγ/γᵀM⁻¹γ` of the newest pair and `M` at the current section; `initial = :bfgs` takes
   `θ = 1` and `M` at the section of the start or of the last restart, the initial `Q` of `BFGS`,
   and with a memory that holds every accepted pair reproduces the iterates of `BFGS` to round-off,
@@ -5632,4 +5636,5 @@ Euclidean optimizer machinery from SimpleSolvers into one package.
 [0.7.0]: https://github.com/JuliaGNI/GeometricOptimizers.jl/releases/tag/v0.7.0
 [0.8.0]: https://github.com/JuliaGNI/GeometricOptimizers.jl/releases/tag/v0.8.0
 [0.9.0]: https://github.com/JuliaGNI/GeometricOptimizers.jl/releases/tag/v0.9.0
-[Unreleased]: https://github.com/JuliaGNI/GeometricOptimizers.jl/compare/v0.9.0...main
+[0.10.2]: https://github.com/JuliaGNI/GeometricOptimizers.jl/releases/tag/v0.10.2
+[Unreleased]: https://github.com/JuliaGNI/GeometricOptimizers.jl/compare/v0.10.2...main
