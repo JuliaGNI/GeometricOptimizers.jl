@@ -16,9 +16,65 @@ breaking release).
   afterwards. The penalty is a function on `Gr(n, N)`. On a plane in `ℝ²⁰` supported on five
   coordinates the threshold returns those five rows for a moderate penalty weight and `n` rows for a
   large one, and the page shows how the support depends on the threshold (#208). No code changes.
+- **Limited-memory BFGS, `LBFGS(; memory = 10, initial = :scaled)`, with its state `LBFGSState`.**
+  It runs in the framework of `BFGS`: the same gradient `gradient_rep!`, the same secant pairs in
+  the flattened coordinates of the lift, the same `curvature_is_usable` test that skips a pair, the
+  same line search, retraction, `ensure_descent!` and restart. It never forms the inverse Hessian
+  `Q`: the direction comes from the two-loop recursion over the last `memory` pairs, so it holds
+  `(2memory + 2)d` numbers where `BFGS` holds `Q` and five `d × d` scratch matrices, `6d²`. The
+  initial matrix is `θM⁻¹` for the Gram matrix `M` of the metric in the coordinates of the lift,
+  the identity on a vector space, a Stiefel and a Grassmann manifold. On a
+  `SymplecticStiefelManifold` and a `BiorthogonalManifold` it is applied by the conjugate-gradient
+  method with `_metric_apply!`, so `M` is not formed either. `initial = :scaled` takes
+  `θ = δᵀγ/γᵀM⁻¹γ` of the newest pair and `M` at the current section; `initial = :bfgs` takes
+  `θ = 1` and `M` at the section of the start or of the last restart, the initial `Q` of `BFGS`,
+  and with a memory that holds every accepted pair reproduces the iterates of `BFGS` to round-off,
+  which the tests assert on a vector, a Stiefel and a symplectic Stiefel point and a parameter set
+  holding all three. `QuasiNewtonCache` holds `nothing` in place of its `d × d` scratch for `LBFGS`.
+  The docs page *Limited-Memory BFGS* states the two-loop recursion and the initial matrix, and
+  compares the iterations and the memory of `LBFGS` and `BFGS` on a Stiefel problem.
 
 ### Changed
 
+- **`ScaledSquaring` and `NativePade` balance the argument before they count the halvings.** The
+  reduced argument `X = (B'')ᵀB'` of a lift is `[A/2 𝕀; C A/2]`, so `‖X‖₁` is at least one from the
+  identity block however small the lift, and quadratic in the lift for a large one, while the
+  spectral radius is linear. Both now run on `X′ = D⁻¹XD`, `D = diag(𝕀, t𝕀)`, with `t` the power of
+  two that comes closest to giving the two off-diagonal blocks the same one-norm, and return
+  `D𝔄(X′)D⁻¹`, which is `𝔄(X)`. Power-of-two multiplication and division are exact for finite
+  normal results. A balance that would raise `‖X‖₁` is not taken and `X` is kept as it is (`t = 1`):
+  it buys no halving, and near the largest finite power of two the extra halving makes `2^s`
+  overflow and `𝔄` return a zero matrix. A `Float32` argument `2¹²²[-15 8; -0.5 0]` with
+  `t = 1/4` is such a case, where `‖X‖₁` rises from 15.5 to 17 times `2¹²²`. A balance with
+  `t ≠ 1` costs one more one-norm of `X` for this check. The block reductions and broadcasts preserve the scalar-indexing-free path
+  (checked on a `JLArray`). The stored small-step sample from a linear-wave symplectic-autoencoder
+  run takes no halvings after balancing, compared with two before. At large lifts, the count grows
+  approximately as `log₂‖B̄‖` instead of `2log₂‖B̄‖`. Accuracy is measured against `AugmentedPade`
+  on the sweep and against a 256-bit series on the training steps. The results
+  differ from 0.10.1's at round-off wherever `t ≠ 1`. This closes open issue **A6**, that both took
+  about twice the squarings they needed. (#52, #63, #67)
+
+### Added
+
+- **Four kernels share one scaling and recovery framework:** Taylor, Padé with
+  Newton–Schulz, Padé with LAPACK LU, and Padé with `SimpleSolvers.LU`. The Taylor and
+  Newton–Schulz kernels are those of `ScaledSquaring` and `NativePade`; the two LU variants are
+  internal CPU comparison kernels, and the shipped algorithms retain their defaults. Tests cover
+  both precisions, independent accuracy references, denominator residuals, workspace reuse,
+  backend limits, and one factorization serving all right-hand sides.
+- **`benchmarks/ExponentialBenchmarks.jl` supplies reusable numerical collectors and text/Markdown
+  renderers.** The small `scripts/exponential_kernels.jl` entry point and the documentation use
+  these for comparisons of the kernels, denominators and balancing of `𝔄`, on the lift sweep and
+  arguments recorded from that training run, which
+  `scripts/linear_wave_lifts.jl` records into `scripts/data/`. Its results are in the new section
+  *The kernel, the denominator and the balancing* of the Exponential Algorithms page. The defaults
+  are unchanged: `ScaledSquaring` keeps the Taylor kernel (#63) and `NativePade` its portable
+  Newton–Schulz denominator (#67). The timings are given with the inputs, the configuration and the
+  machine they hold for; collectors preserve the global random stream and restore BLAS thread
+  settings.
+  The comparison also finds that
+  `AugmentedPade`, the reference of the test suite, has a relative error of `𝔄(X)` two orders of
+  magnitude above the native algorithms' on those steps.
 - **The test suite runs its files in parallel, with ParallelTestRunner.** `test/runtests.jl`
   takes the parallel form of the test convention: one table `TESTS` of group, label and path, and
   ParallelTestRunner 2.10 runs each file in a worker process, with no retry. `SafeTestsets` leaves
@@ -33,6 +89,12 @@ breaking release).
 
 ### Fixed
 
+- **Recovery rebuilds the balanced argument from the unchanged input (#207).** Scaling an entry
+  into the subnormal range can lose information that multiplication back cannot restore.
+  `ScaledSquaring` and `NativePade` reuse the selected balancing factor to reconstruct the
+  argument before recovery, with no added buffer or reconstruction on the zero-halving path.
+  Regression tests cover Float32/Float64, odd sizes, zero blocks and nontrivial balancing against
+  a 256-bit series; restoring the old scale-back operation fails those tests.
 - **The header of `.github/workflows/Metal.yml` names the command that installs `CI.yml`.** It
   pointed to an installer script that does not exist, and to the directories of a local checkout.
   The workflow itself is unchanged.
