@@ -140,7 +140,7 @@ The argument a kernel is handed inside the framework, and the halving count: `X`
 divided by ``2^s``, with ``\\|X'/2^s\\|_1 \\leq θ``.
 
 The framework does not return that argument, but it does leave the balanced `X′` in `scratch.s₁`:
-the recovery loop needs it unscaled, so it is rebuilt there, which is the fix of issue #207. The
+the recovery loop needs it unscaled, so it is rebuilt there (issue #207). The
 halving count is the `s` [`_scaled_𝔄!`](@ref) returned for the same `X`, `kernel`, `θ` and
 `balance`, not a second reading of the halving rule, so a change to that rule reaches these rows
 instead of being shadowed by a copy of it here.
@@ -472,10 +472,10 @@ end
 
 One column of a rendered table: its heading, what it reads from a row, and how that is written.
 """
-struct Column
+struct Column{V, F}
     header::String
-    value::Function
-    format::Function
+    value::V
+    format::F
 end
 
 Column(header, value) = Column(header, value, sci)

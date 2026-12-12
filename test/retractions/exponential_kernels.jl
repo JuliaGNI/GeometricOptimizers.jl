@@ -1,8 +1,8 @@
 # The four `ExponentialKernel`s and the one scaling-and-recovery framework they run inside.
 #
-# `src/retractions/exponential_kernels.jl` holds what used to be split between the package and
-# `scripts/exponential_kernels.jl`: the Taylor and Padé+Newton--Schulz kernels the shipped algorithms
-# use, and the two LU kernels that only the benchmarks ask for. Four properties here:
+# `src/retractions/exponential_kernels.jl` holds the Taylor and Padé+Newton--Schulz kernels the
+# shipped algorithms use, and the two LU kernels that only the benchmarks ask for. Four properties
+# here:
 #
 #   * every kernel computes `𝔄` — all four agree with the defining series summed at 256 bits, in both
 #     precisions, at a lift needing no halving and one needing the recovery loop;
@@ -282,8 +282,9 @@ end
 
 # The portable two keep the property the shipped algorithms rest on: matrix products and reductions
 # only, which a `JLArray` with scalar indexing forbidden is what tests without a GPU. The two LU
-# kernels are documented CPU-only, and this is what says so — `getrf!` has no method for a device
-# array, and `SimpleSolvers`' solver holds a host vector.
+# kernels are documented CPU-only, and this is what says so — `getrf!` reads every entry by scalar
+# indexing (`chkfinite`) before it calls LAPACK, and `SimpleSolvers`' `ldiv!` indexes the device
+# right-hand side entry by entry.
 @testset "the portable kernels need no scalar indexing, $T" for T in REAL_ELTYPES
     JLArrays.allowscalar(false)
     X = reduced(T, 10.0, 700)
@@ -302,7 +303,8 @@ end
 
     for kernel in (PadeLAPACKLU(), PadeSimpleLU())
         device = JLArray(X)
-        @test_throws Exception _scaled_𝔄!(_kernel_scratch(device, kernel), device, kernel, 0.5)
+        @test_throws r"^Scalar indexing is disallowed" _scaled_𝔄!(
+            _kernel_scratch(device, kernel), device, kernel, 0.5)
     end
 end
 

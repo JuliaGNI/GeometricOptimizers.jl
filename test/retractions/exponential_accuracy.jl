@@ -18,10 +18,9 @@ include("../helpers/manifold_tolerance.jl")
 # `@testset` starts from the state this call leaves, and so does each of its `T` passes.
 Random.seed!(1234)
 
-# The regression net for the defect `KNOWN_ISSUES.md` carried as A1 until it was fixed: `geodesic`
-# silently left the manifold for a lift of norm ≳ 50,
-# and nothing in the suite would have noticed, because every retraction test took a step of
-# `Δ / 1000` and `check` existed for one of the two manifolds.
+# The regression net for issue A1: `geodesic` leaving the manifold silently for a lift of norm ≳ 50,
+# which a retraction test that takes only steps of `Δ / 1000`, or checks only one of the two
+# manifolds, does not notice.
 
 # `‖B̄‖` throughout is the Frobenius norm of the full `N × N` lift, which is what `KNOWN_ISSUES.md`
 # and the CHANGELOG quote. With `N, n = 20, 3`, this seed and `T = Float64` the scales below give
@@ -262,8 +261,8 @@ end
     @test opnorm₁(X) ≈ opnorm(X, 1) rtol = 8 * eps(T)
 end
 
-# The property both portable algorithms rest on, and the one that issue A19 doubted before it was
-# closed: no scalar indexing anywhere on the path. A `JLArray` is the reference `KernelAbstractions` backend that forbids it, so
+# The property both portable algorithms rest on, and the subject of issue A19: no scalar indexing
+# anywhere on the path. A `JLArray` is the reference `KernelAbstractions` backend that forbids it, so
 # this is testable without a GPU.
 #
 # `allowscalar(false)` is not redundant. `GPUArraysCore`'s default is `ScalarDisallowed` only in a

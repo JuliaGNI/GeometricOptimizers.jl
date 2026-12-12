@@ -58,9 +58,14 @@ function reference_balancing(X::AbstractMatrix)
     LinearAlgebra.Diagonal([i ≤ n || isodd(m) ? one(T) : t for i in 1:m])
 end
 
+# `𝔄!` keeps `X` where the balance would raise its one-norm, and so does this.
 function reference_𝔄(X::AbstractMatrix, algorithm::Union{ScaledSquaring, NativePade})
     D = reference_balancing(X)
     X′ = D \ X * D
+    if opnorm₁(X) < opnorm₁(X′)
+        D = one(D)
+        X′ = copy(X)
+    end
     nrm = opnorm₁(X′)
     s = nrm > algorithm.θ ? ceil(Int, log2(nrm / algorithm.θ)) : 0
     scale = eltype(X)(2)^s

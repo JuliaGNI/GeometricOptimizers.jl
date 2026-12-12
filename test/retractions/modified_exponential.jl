@@ -158,9 +158,9 @@ end
 # logarithms. Every entry is then within `1.9eps(T)` of the closed form above, relative; the test
 # allows `8eps(T)`. The last argument has a subnormal block norm, which puts `t` beyond the largest
 # finite power of two of `Float32`, so it is left unbalanced. Dividing `X′` by `2ˢ` for the kernel
-# then rounds that subnormal entry to zero, and multiplying back by `2ˢ` does not return it; since
-# issue #207 the recovery argument is rebuilt from `X` rather than scaled back, so the entry is
-# there again for the recovery and the answer is the reference's to the bit.
+# then rounds that subnormal entry to zero, and multiplying back by `2ˢ` does not return it; the
+# recovery argument is rebuilt from `X` rather than scaled back (issue #207), so the entry is there
+# again for the recovery and the answer is the reference's to the bit.
 @testset "the balancing of blocks of very different norms, $(nameof(typeof(algorithm)))" for algorithm in (
     ScaledSquaring(), NativePade())
     for X in (Float32[0.1 1.0f-30; 1.0f10 0.2], [0.1 1e-300; 1e10 0.2],
@@ -179,6 +179,28 @@ end
     @test all(isfinite, result)
     @test result == reference(X, algorithm)
     @test isapprox(result, two_by_two_𝔄(X); rtol = 8eps(Float32))
+end
+
+# A balance that raises the one-norm is not taken. Here `t = 1/4` takes `‖X‖₁` from `15.5q` to `17q`,
+# which asks for one halving more, and at this `q` that one more makes `2ˢ` overflow, so the scaled
+# argument and the scaled result are zero. The eigenvalues of `[-15 8; -0.5 0]` are both negative and
+# of order one, so `exp(X)` is below `exp(-q/4)` and `𝔄(X) = (exp(X) - 𝕀)X⁻¹` is `-X⁻¹` to far below
+# round-off: an independent reference. With the balance taken the answer is zero, a relative error of
+# one.
+@testset "a balance that raises the norm is not taken, $T" for T in REAL_ELTYPES
+    q = ldexp(one(T), exponent(floatmax(T)) - 5)   # `2¹²²` in `Float32`, `2¹⁰¹⁸` in `Float64`
+    X = q * T[-15 8; -0.5 0]
+    X′ = similar(X)
+    @test _balance!(X′, similar(X, 1, 2), X) == T(1 // 4)
+    @test opnorm₁(X′) > opnorm₁(X)
+    expected = setprecision(BigFloat, 256) do
+        -inv(big.(X))
+    end
+    for algorithm in (ScaledSquaring(), NativePade())
+        result = 𝔄(X, algorithm)
+        @test result == reference(X, algorithm)
+        @test Float64(norm(big.(result) - expected) / norm(expected)) < 8eps(T)
+    end
 end
 
 # Issue #207: which argument the recovery loop runs on.

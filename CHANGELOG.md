@@ -16,7 +16,11 @@ breaking release).
   spectral radius is linear. Both now run on `X′ = D⁻¹XD`, `D = diag(𝕀, t𝕀)`, with `t` the power of
   two that comes closest to giving the two off-diagonal blocks the same one-norm, and return
   `D𝔄(X′)D⁻¹`, which is `𝔄(X)`. Power-of-two multiplication and division are exact for finite
-  normal results. The block reductions and broadcasts preserve the scalar-indexing-free path
+  normal results. A balance that would raise `‖X‖₁` is not taken and `X` is kept as it is (`t = 1`):
+  it buys no halving, and near the largest finite power of two the extra halving makes `2^s`
+  overflow and `𝔄` return a zero matrix. A `Float32` argument `2¹²²[-15 8; -0.5 0]` with
+  `t = 1/4` is such a case, where `‖X‖₁` rises from 15.5 to 17 times `2¹²²`. A balance with
+  `t ≠ 1` costs one more one-norm of `X` for this check. The block reductions and broadcasts preserve the scalar-indexing-free path
   (checked on a `JLArray`). The stored small-step sample from a linear-wave symplectic-autoencoder
   run takes no halvings after balancing, compared with two before. At large lifts, the count grows
   approximately as `log₂‖B̄‖` instead of `2log₂‖B̄‖`. Accuracy is measured against `AugmentedPade`
@@ -26,9 +30,10 @@ breaking release).
 
 ### Added
 
-- **Four production kernels share one scaling and recovery framework:** Taylor, Padé with
-  Newton–Schulz, Padé with LAPACK LU, and Padé with `SimpleSolvers.LU`. The two LU variants are
-  internal CPU comparison kernels; the shipped algorithms retain their defaults. Tests cover
+- **Four kernels share one scaling and recovery framework:** Taylor, Padé with
+  Newton–Schulz, Padé with LAPACK LU, and Padé with `SimpleSolvers.LU`. The Taylor and
+  Newton–Schulz kernels are those of `ScaledSquaring` and `NativePade`; the two LU variants are
+  internal CPU comparison kernels, and the shipped algorithms retain their defaults. Tests cover
   both precisions, independent accuracy references, denominator residuals, workspace reuse,
   backend limits, and one factorization serving all right-hand sides.
 - **`benchmarks/ExponentialBenchmarks.jl` supplies reusable numerical collectors and text/Markdown
@@ -36,10 +41,11 @@ breaking release).
   these for comparisons of the kernels, denominators and balancing of `𝔄`, on the lift sweep and
   arguments recorded from that training run, which
   `scripts/linear_wave_lifts.jl` records into `scripts/data/`. Its results are in the new section
-  *The kernel, the denominator and the balancing* of the Exponential Algorithms page: the Taylor
-  kernel remains the default based on the recorded small-step timings (#63), and `NativePade`
-  retains its portable Newton–Schulz denominator (#67). Timings include the configuration that
-  produced them; collectors preserve the global random stream and restore BLAS thread settings.
+  *The kernel, the denominator and the balancing* of the Exponential Algorithms page. The defaults
+  are unchanged: `ScaledSquaring` keeps the Taylor kernel (#63) and `NativePade` its portable
+  Newton–Schulz denominator (#67). The timings are given with the inputs, the configuration and the
+  machine they hold for; collectors preserve the global random stream and restore BLAS thread
+  settings.
   The comparison also finds that
   `AugmentedPade`, the reference of the test suite, has a relative error of `𝔄(X)` two orders of
   magnitude above the native algorithms' on those steps.

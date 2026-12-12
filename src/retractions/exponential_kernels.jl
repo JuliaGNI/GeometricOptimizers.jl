@@ -45,8 +45,11 @@ The ``[6/6]`` Padé approximant with the denominator applied by one LAPACK LU fa
 
 !!! warning "CPU only"
     `getrf!` and `getrs!` take a host `StridedMatrix` of a `LinearAlgebra.BlasFloat` element type,
-    that is `Float32`, `Float64`, `ComplexF32` or `ComplexF64`. A `KernelAbstractions` device array,
-    a `Float16` or a `BigFloat` argument has no method. [`TaylorKernel`](@ref) and
+    that is `Float32`, `Float64`, `ComplexF32` or `ComplexF64`. A `Float16` or a `BigFloat`
+    argument has no method. A device array is no host array either: on a `JLArray` with scalar
+    indexing forbidden, `getrf!` fails in the entry-by-entry finiteness check it makes before the
+    call to LAPACK.
+    [`TaylorKernel`](@ref) and
     [`PadeNewtonSchulz`](@ref) are the portable two.
 
 One factorization serves all ``2n`` right-hand sides at once, `getrs!` overwriting the numerator in
@@ -138,20 +141,14 @@ end
 
 @doc raw"""
     _scaled_kernel!(scratch, X, kernel)
-    _scaled_kernel!(scratch, X, algorithm)
 
 Evaluate ``\mathfrak{A}(X)`` for ``\|X\|_1 \leq θ`` into `scratch.𝔄X`, i.e. the small-argument
-kernel that [`ScaledSquaring`](@ref) and [`NativePade`](@ref) differ in.
-
-The `algorithm` form is the kernel form at [`GeometricOptimizers._kernel`](@ref)`(algorithm)`.
+kernel that [`ScaledSquaring`](@ref) and [`NativePade`](@ref) differ in;
+[`GeometricOptimizers._kernel`](@ref) names the kernel of each.
 Everything else the two algorithms do, that is the balancing, the choice of the number of halvings,
 and the undoing of both, is the shared framework
 [`GeometricOptimizers._scaled_𝔄!`](@ref). `scratch` is as there.
 """
-function _scaled_kernel!(scratch, X::AbstractMatrix, algorithm::ScaledAlgorithm)
-    _scaled_kernel!(scratch, X, _kernel(algorithm))
-end
-
 function _scaled_kernel!(scratch, X::AbstractMatrix, ::TaylorKernel)
     _taylor_𝔄!(scratch.𝔄X, X, scratch.𝕀_small2, scratch.s₂, scratch.s₃)
 end
@@ -220,7 +217,8 @@ Evaluate ``\mathfrak{A}(X)`` into `scratch.𝔄X` and return `(W, s)`, with `s` 
 
 Balance ``X' = D^{-1}XD``, evaluate the kernel at ``X'/2^s`` with induced one-norm at most `θ`,
 and recover using ``W_k = \mathfrak{A}(X'/2^k)/2^k`` and
-``W_{k-1} = 2W_k + W_kX'W_k``. Undo the similarity at the end. `balance = false` skips it.
+``W_{k-1} = 2W_k + W_kX'W_k``. Undo the similarity at the end. `balance = false` skips it, and so
+does a balance that would raise ``\|X\|_1``.
 [2. Scaling and modified squaring](@ref) derives this recurrence for every square matrix.
 
 `scratch` is a [`RetractionWorkspace`](@ref) or the tuple from
@@ -245,6 +243,16 @@ function _scaled_𝔄!(scratch, X::AbstractMatrix, kernel::ExponentialKernel, θ
     t = balance ? _balance_factor(scratch.colsum, X) : one(real(eltype(X)))
     _apply_balance!(X′, X, t)
     nrm = _opnorm₁!(scratch.colsum, X′)
+    # Equal off-diagonal block norms need not lower the one-norm of a general argument. A balance that
+    # raises it buys no halving and can take `2^s` past `floatmax`, so `X` is kept as it is then.
+    if !isone(t)
+        unbalanced = _opnorm₁!(scratch.colsum, X)
+        if unbalanced < nrm
+            t = one(t)
+            copyto!(X′, X)
+            nrm = unbalanced
+        end
+    end
     s = nrm > θ ? ceil(Int, log2(nrm / θ)) : 0
 
     # `s = 0` needs neither scaling nor rebuilding, and division by one is exact, so this is the

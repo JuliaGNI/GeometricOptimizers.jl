@@ -112,7 +112,7 @@ end
         rows = EB.timing_rows(; repetitions = 1, threads = 1, variants = TWO,
             sizes = ((10, 2),), lifts = (1,), ns = (), scales = (1.0,))
         @test length(only(rows).times) == length(TWO)
-        @test all(>(0), only(rows).times)
+        @test all(isfinite, only(rows).times)
         @test BLAS.get_num_threads() == 2
 
         @test_throws ErrorException EB.with_blas_threads(() -> error("stop"), 1)

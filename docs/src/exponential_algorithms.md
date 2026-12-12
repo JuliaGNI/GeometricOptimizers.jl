@@ -547,6 +547,11 @@ The implementation uses ``t = 1`` in the following cases.
   shrink the norm, but no value is singled out by the two blocks, so none is chosen.
 - **A nonfinite block norm or a rounded ``t`` that is zero or nonfinite in the element type.**
   The argument is handed on unbalanced there too.
+- **A balance that raises the one-norm.** Equal off-diagonal block norms need not lower
+  ``\|X\|_1`` of a general argument. Where ``\|X'\|_1 > \|X\|_1`` the balance buys no halving, and
+  close to the largest finite power of two the extra halving makes ``2^s`` overflow. So whenever
+  ``t \neq 1`` the implementation also takes ``\|X\|_1``, one more reduction over the whole
+  argument, and keeps ``X`` where it is the smaller.
 
 The cost is two block reductions and four block broadcasts, each over one off-diagonal
 ``n\times{}n`` block. A *block reduction* is the one-norm of such a block: its ``n`` absolute column
@@ -648,12 +653,12 @@ The names are a historical record rather than a taxonomy, and they are worth rea
 of what they do *not* offer. `ScaledSquaring` means scaling with a Taylor kernel and `NativePade` means
 scaling with a Padé kernel: the two axes are welded together, so there is no way to ask for the
 framework with a kernel of your choosing, and in particular `ScaledSquaring` has no Padé support of any
-kind. In the code the two axes are already apart: [`_scaled_𝔄!`](@ref) holds the framework and
+kind. In the code the two axes are separate: [`_scaled_𝔄!`](@ref) holds the framework and
 [`_scaled_kernel!`](@ref) dispatches on the kernel type. The internal interface accepts all four
 [`ExponentialKernel`](@ref) types, and
 [The kernel, the denominator and the balancing](@ref) measures every combination of kernel and
-denominator inside it. Taylor remains the better kernel on the arguments an optimizer produces, so
-nothing there argues for exposing the kernel as a separate parameter.
+denominator inside it, with the inputs and the machine each figure holds for. The kernel stays an
+internal choice, and each shipped algorithm keeps its own.
 
 What scaling buys the Taylor kernel is exactly what [1. Direct Taylor series](@ref) measured, and the
 same `cancellation` function measures it, this time on ``X'/2^s``, which is the argument the kernel
@@ -1692,9 +1697,11 @@ arguments:
 The recorded steps are small: over all 3200 calls per dimension, ``\|C\|_1 \leq 5.5\cdot10^{-4}``
 for the quadratic block, so ``\|\bar{B}\|_2 \lesssim 0.03``, against ``\|X\|_1 = 1`` to three digits
 throughout. Each took two
-halvings unbalanced and takes none balanced. In accuracy the combinations cannot be told apart: in
-`Float64` and `Float32`, on both sets, every one is within a small factor of every other, and so is
-the orthogonality of the retracted point. The one outlier is the reference. Against the series summed in
+halvings unbalanced and takes none balanced. In accuracy the combinations cannot be told apart where
+it is measured: in `Float64` on both sets and in `Float32` on the sweep, every one is within a small
+factor of every other, and on the sweep so is the orthogonality of the retracted point. The recorded
+arguments are measured in `Float64` only, and not for orthogonality. The one outlier is the
+reference. Against the series summed in
 256-bit arithmetic, every combination is within ``3.2\cdot10^{-16}`` on the recorded arguments, and
 [`AugmentedPade`](@ref) is at ``5.7\cdot10^{-14}``, both as the relative error of
 ``\mathfrak{A}(X)``: on the arguments an optimizer produces, the reference the test suite measures
@@ -1805,10 +1812,10 @@ columns = [Column("input", r -> r.input, EB.plain),
 EB.markdown_table(columns, EB.timing_rows())
 ```
 
-Taylor remains the default based on the recorded small-step timings. Padé with a LAPACK solve is
-competitive at larger sweep lifts, but requires host arrays. Newton–Schulz retains the products-only
-path of `NativePade`. `SimpleSolvers.LU` reuses one factorization across all columns; its separate
-vector solves incur view allocations, measured below. These comparisons concern the sampled inputs.
+The defaults do not change: Taylor stays the kernel of `ScaledSquaring`, and Newton–Schulz keeps the
+products-only path of `NativePade`. Padé with a LAPACK solve requires host arrays. `SimpleSolvers.LU`
+reuses one factorization across all columns; its separate vector solves incur view allocations,
+measured below. The timings hold for the sampled inputs on the machine named above.
 
 Allocation measurements discard the framework's returned tuple through a function barrier, so an
 escaping tuple is not counted as an allocated matrix buffer:
