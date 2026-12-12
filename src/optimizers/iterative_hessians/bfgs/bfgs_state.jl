@@ -188,32 +188,10 @@ function _poison!(state::BFGSState{T}) where {T}
 end
 
 # For a `BFGSState` the step path is `update!(state, opt, x, f)` in `gradient_optimizer.jl`, which
-# reaches the method below and hands it the objective value `solve!` evaluated at `x`, so the state
+# hands the objective value `solve!` evaluated at `x` on to the state's `update!` there, so the state
 # does not evaluate `F` again.
 
 function _copyto!(sec::GlobalSection{T, AT, Nothing}, Y::AT) where {
         T, AT <: AbstractVector{T}}
     sec.Y .= Y
-end
-
-function update!(state::BFGSState{T}, direction::GradientStorage{T}, gradient::Gradient,
-        x::XT, f::T, retraction,
-        observer = NoStepObserver(), workspace = nothing) where {
-        T, XT <: OptimizerSolution{T}}
-    _copyto!(state.x̄, state.x)
-    _copyto!(state.x, x)
-    # `ḡ` is deliberately *not* refreshed here. This runs at the end of the iteration, at the same
-    # iterate `x` that the next `Δg = ∇f(x) - ḡ` is formed at, so writing `∇f(x)` here would make
-    # `Δg` identically zero and the quasi-Newton `Q` update would never fire. The quasi-Newton cache
-    # advances `ḡ` itself, right after it has used it.
-    state.f̄ = state.f
-    state.f = f
-
-    _copyto!(state.s, direction)
-    observe_optimizer_phase(observer, :retraction_application) do
-        update_section!(section(state), state.s, retraction, workspace)
-    end
-    _copyto!(state.section, x)
-
-    state
 end

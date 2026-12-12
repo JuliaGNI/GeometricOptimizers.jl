@@ -162,3 +162,25 @@ function update!(state::Union{BFGSState{T}, LBFGSState{T}}, opt::Optimizer{T},
     end
     update!(state, opt, x, f)
 end
+
+function update!(state::Union{BFGSState{T}, LBFGSState{T}}, direction::GradientStorage{T},
+        gradient::Gradient, x::XT, f::T, retraction,
+        observer = NoStepObserver(), workspace = nothing) where {
+        T, XT <: OptimizerSolution{T}}
+    _copyto!(state.x̄, state.x)
+    _copyto!(state.x, x)
+    # `ḡ` is deliberately *not* refreshed here. This runs at the end of the iteration, at the same
+    # iterate `x` that the next `Δg = ∇f(x) - ḡ` is formed at, so writing `∇f(x)` here would make
+    # `Δg` identically zero and the quasi-Newton `Q` update would never fire. The quasi-Newton cache
+    # advances `ḡ` itself, right after it has used it.
+    state.f̄ = state.f
+    state.f = f
+
+    _copyto!(state.s, direction)
+    observe_optimizer_phase(observer, :retraction_application) do
+        update_section!(section(state), state.s, retraction, workspace)
+    end
+    _copyto!(state.section, x)
+
+    state
+end
