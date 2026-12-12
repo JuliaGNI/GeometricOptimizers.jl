@@ -139,10 +139,12 @@ formed either.
   the Stiefel and the Grassmann manifold ``H_0`` is the identity.
 
 The section matters only where ``M`` depends on it. ``M`` at the start is what `BFGS` corrects with
-every update of ``Q``, and a few pairs cannot: on the problem of
-`test/integration/biorthogonal_optimizer_tests.jl`, `LBFGS(; memory = 10)` converges in 293
-iterations (`Geodesic`) and 279 (`Cayley`), `BFGS` in 222 and 275, and
-`LBFGS(; memory = 10, initial = :bfgs)` in 2535 and not in 5000.
+every update of ``Q``, and a few pairs cannot. On the problem of
+`test/integration/biorthogonal_optimizer_tests.jl`, over the seeds 1 to 4 of the global random
+number generator, from which `global_section` draws, `LBFGS(; memory = 10)` converges in 305 to 336
+iterations with `Geodesic` and in 253 to 284 with `Cayley`, `BFGS` in 222 to 223 and in 275, and
+`LBFGS(; memory = 10, initial = :bfgs)` in 2449 to 2771 with `Geodesic` and not in 5000 with
+`Cayley`. The counts depend on round-off, so another platform or Julia version can give others.
 
 A pair is pushed only where [`curvature_is_usable`](@ref) holds, as `BFGS` updates ``Q`` only there;
 the oldest pair is dropped when `memory` pairs are held. [`restart!(::LBFGSState)`](@ref) empties the

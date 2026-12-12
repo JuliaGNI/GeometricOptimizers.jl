@@ -64,7 +64,9 @@ mutable struct LBFGSState{T, AT, GT, GS, VT, WT} <: OptimizerState{T}
         section = GlobalSection(x̄)
         metric_section = GlobalSection(x̄)
         backend = _solution_backend(x̄)
-        d = _flat_length(x̄)
+        # the `d` of the docstring: the flat length of the lift, not of the point; see
+        # `QuasiNewtonCache`
+        d = flatlength(_zero(x̄))
         flat() = KernelAbstractions.allocate(backend, T, d)
         S = [flat() for _ in 1:memory]
         Y = [flat() for _ in 1:memory]
@@ -84,16 +86,9 @@ end
 
 OptimizerState(method::LBFGS, x::OptimizerSolution) = LBFGSState(x; memory = method.memory)
 
-# The length of the flattened coordinates, the `d` of the docstring: that of the lift `_zero(x)` and
-# not of the point; see `QuasiNewtonCache`. A plain vector is its own flattening.
-_flat_length(x::AbstractVector) = length(x)
-_flat_length(x::OptimizerSolution) = flatlength(_zero(x))
-
 # The buffers of `_metric_solve!`: two lifts and their flat mirrors, which `_metric_apply!` reads and
 # writes, and the three vectors of the conjugate-gradient method. `nothing` where the metric is the
 # identity, where nothing is solved.
-_metric_workspace(::AbstractVector) = nothing
-
 function _metric_workspace(x::OptimizerSolution{T}) where {T}
     _metric_is_identity(x) && return nothing
     B = _zero(x)
@@ -112,11 +107,12 @@ where ``M`` is the identity.
 Otherwise the conjugate-gradient method, which applies ``M`` with
 [`GeometricOptimizers._metric_apply!`](@ref) and so forms neither ``M`` nor ``M^{-1}``. ``M`` is
 symmetric positive definite, so the method terminates in at most ``d`` steps in exact arithmetic; it
-stops when the residual is below ``\varepsilon\|b\|`` or after ``10d`` steps. Round-off makes it take
-more than ``d`` steps where ``M`` is ill-conditioned: stopped after ``d = 34`` steps, the solve was
-5% off at a section with ``\kappa(M) = 6\cdot10^3``, which made the path of `LBFGS` depend on the
-section. On a symplectic point with
-``2N = 256``, ``2n = 30`` (``d = 7245``) it took 251 steps at the section `global_section` builds.
+stops when the residual is below ``\varepsilon\|b\|``, or after ``10d`` steps, converged or not.
+Round-off makes it take more than ``d`` steps where ``M`` is ill-conditioned. On a symplectic point
+with singular values in ``[1/2, 2]``, ``2N = 256`` and ``2n = 30`` (``d = 7245``), it takes about
+250 steps at the section `global_section` builds. On a draw of
+`rand(SymplecticStiefelManifold{Float64}, 64, 10)` with ``\kappa(U) = 2\cdot10^5`` it reaches the
+cap, with a residual larger than ``b``.
 """
 _metric_solve!(z, b, λY, ::Nothing) = copyto!(z, b)
 

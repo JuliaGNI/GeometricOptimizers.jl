@@ -108,7 +108,8 @@ function _flat_secant(cache::QuasiNewtonCache)
     (parent(flatten!(cache.flat.δ, cache.Δx)), parent(flatten!(cache.flat.γ, cache.Δg)))
 end
 
-function update!(cache::QuasiNewtonCache, state::OptimizerState, x::OptimizerSolution)
+# `BFGSState` only: the cache of `LBFGS` holds no `ΔxΔx`, and its `update!` forms no `δδᵀ`.
+function update!(cache::QuasiNewtonCache, state::BFGSState, x::OptimizerSolution)
     _copyto!(cache.x, x)
     _copyto!(direction(cache), state.s)
     # `direction(cache)` *is* `cache.Δx`, so this is `δ`, refreshed into its flat mirror; see

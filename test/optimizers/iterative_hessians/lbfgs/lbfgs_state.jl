@@ -19,7 +19,7 @@ include("../../../helpers/symplectic_points.jl")
 
 const T = Float64
 
-spd(rng, n) = (A = randn(rng, T, n, n); A * A' + I)
+spd(rng, n) = (A = T.(randn(rng, n, n)); A * A' + I)
 
 const A = spd(Random.Xoshiro(1), 8)
 const S = spd(Random.Xoshiro(2), 10)
@@ -116,17 +116,31 @@ end
 end
 
 @testset "LBFGS refuses an empty memory and an unknown initial matrix" begin
-    @test_throws ArgumentError LBFGS(; memory = 0)
-    @test_throws ArgumentError LBFGS(; initial = :identity)
-    @test_throws ArgumentError LBFGSState(zeros(T, 3); memory = 0)
+    @test_throws r"^ArgumentError: LBFGS needs `memory ≥ 1`, got 0\.$" LBFGS(; memory = 0)
+    @test_throws r"^ArgumentError: LBFGS takes `initial = :scaled` or `:bfgs`, got `:identity`\.$" LBFGS(;
+        initial = :identity)
+    @test_throws r"^ArgumentError: LBFGS needs `memory ≥ 1`, got 0\.$" LBFGSState(
+        zeros(T, 3); memory = 0)
+end
+
+# The update of the cache of `BFGS` from the step alone forms `δδᵀ` in a scratch matrix that the cache
+# of `LBFGS` does not hold, so it takes no `LBFGSState`.
+@testset "the BFGS-only cache update refuses an LBFGSState" begin
+    x = zeros(T, 3)
+    err = try
+        update!(OptimizerCache(LBFGS(), x), OptimizerState(LBFGS(), x), x)
+    catch e
+        e
+    end
+    @test err isa MethodError && err.f === update!
 end
 
 # The state of `LBFGS` on a `d`-dimensional problem holds `(2 memory + 2)d` numbers in its vectors
-# besides the iterates, the gradients and the section, `4d` more on a symplectic point; dense `BFGS`
+# besides the iterates, the gradients and the section, `7d` more on a symplectic point; dense `BFGS`
 # holds `Q`, `d²`, and five more `d × d` matrices in its cache.
 @testset "LBFGS holds O(memory·d) numbers, BFGS O(d²)" begin
     d, memory = 1000, 5
-    x = randn(Random.Xoshiro(6), T, d)
+    x = T.(randn(Random.Xoshiro(6), d))
     bytes(object) = Base.summarysize(object) / sizeof(T)
 
     limited = OptimizerState(LBFGS(; memory = memory), x)
