@@ -10,6 +10,12 @@ breaking release).
 
 ### Added
 
+- **An example page, *Row-Sparse Subspaces on the Grassmann Manifold*.** It minimizes a PCA loss
+  plus the row-sparsity penalty of Otto, Macchio and Rowley (2023) with `Adam` on a
+  `GrassmannManifold`, using a subgradient of the penalty and a threshold on the row norms
+  afterwards. The penalty is a function on `Gr(n, N)`. On a plane in `ℝ²⁰` supported on five
+  coordinates the threshold returns those five rows for a moderate penalty weight and `n` rows for a
+  large one, and the page shows how the support depends on the threshold (#208). No code changes.
 - **Limited-memory BFGS, `LBFGS(; memory = 10, initial = :scaled)`, with its state `LBFGSState`.**
   It runs in the framework of `BFGS`: the same gradient `gradient_rep!`, the same secant pairs in
   the flattened coordinates of the lift, the same `curvature_is_usable` test that skips a pair, the
