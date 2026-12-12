@@ -12,6 +12,9 @@ module GeometricOptimizers
 using Base: Callable
 using GeometricBase: AbstractProblem, SolverMethod, AbstractSolver, AbstractSolverState
 using SimpleSolvers: Options
+# qualified, for `LinearSolver`, `LU` and `factorize!` in `retractions/exponential_kernels.jl`:
+# `LU` is also a `LinearAlgebra` name, and that file is the only place any of the three is used
+using SimpleSolvers: SimpleSolvers
 using SimpleSolvers: Linesearch, LinesearchMethod, LinesearchProblem
 import SimpleSolvers: outer!
 using SimpleSolvers: x_abstol, x_reltol, f_abstol, f_reltol, f_suctol, f_mindec
@@ -183,6 +186,7 @@ export geodesic, cayley, retraction
 public ScaledSquaring, NativePade, AugmentedPade, ProjectedSkew, TaylorSeries
 include("retractions/exponential_algorithms.jl")
 include("retractions/modified_exponential.jl")
+include("retractions/exponential_kernels.jl")
 include("retractions/retraction_types.jl")
 include("retractions/retractions.jl")
 include("retractions/retraction_workspace.jl")

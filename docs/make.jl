@@ -180,6 +180,9 @@ makedocs(;
             "Linesearches on Manifolds" => "linesearch_on_manifolds.md",
             "Weight Decay on Manifolds" => "weight_decay.md"
         ],
+        "Examples" => [
+            "Row-Sparse Subspaces on the Grassmann Manifold" => "examples/sparse_grassmann.md"
+        ],
         "References" => "references.md",
         # The docstrings are split into six pages by topic, so that no page reaches Documenter's
         # default 200 KiB `size_threshold`. Each page's `@autodocs` block lists its source files;
