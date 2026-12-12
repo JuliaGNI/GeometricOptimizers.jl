@@ -1,6 +1,6 @@
 using GeometricOptimizers
 using GeometricOptimizers: _dot, _zero, l2norm, solution_scale, _manifold_αmax,
-                           _flat_secant,
+                           _flat_secant, _update_inverse_hessian!, _apply_inverse_hessian!,
                            _flat_mul!, retraction_matrix!, lift_factors!, update_section!,
                            retraction_workspace, GlobalSection, 𝔄, OptimizerCache,
                            inverse_hessian, direction, rhs, increase_iteration_number!,
@@ -101,6 +101,15 @@ const QN = let ps = NetworkParameters((
         rhs = typeof(rhs(c)), flat = typeof(c.flat))
 end
 
+# the same set for `LBFGS`, whose update and product with `Q` are its own methods
+const QNL = let ps = NetworkParameters((
+        L1 = (Y = rand(StiefelManifold{Float64}, N, n),), L2 = (
+            W = randn(n, 4), b = zeros(N))))
+    c = OptimizerCache(LBFGS(), ps)
+    (cache = typeof(c), state = typeof(OptimizerState(LBFGS(), ps)),
+        direction = typeof(direction(c)))
+end
+
 const RW = let Y = rand(StiefelManifold{Float64}, N, n), ws = retraction_workspace(Y)
     (ws = typeof(ws), Λ = typeof(GlobalSection(Y)), B̂ = typeof(ws.B̂),
         B̄ᵗ = typeof(ws.B̄ᵗ'), algorithm = typeof(Geodesic().algorithm))
@@ -180,7 +189,13 @@ end
             update_section!, (RW.Λ, RW.Λ, Lift64, Cayley, RW.ws); target_modules = GO)))
         @test isempty(JET.get_reports(JET.report_opt(
             𝔄, (RW.B̂, RW.B̄ᵗ, RW.algorithm); target_modules = GO)))
-        for algorithm in (BFGS(), DFP(), GradientMethod())
+        @test isempty(JET.get_reports(JET.report_opt(
+            _update_inverse_hessian!, (LBFGS, QNL.cache, QNL.state, Float64);
+            target_modules = GO)))
+        @test isempty(JET.get_reports(JET.report_opt(
+            _apply_inverse_hessian!, (QNL.direction, QNL.cache, QNL.state);
+            target_modules = GO)))
+        for algorithm in (BFGS(), DFP(), LBFGS(), GradientMethod())
             @test isempty(JET.get_reports(JET.report_opt(
                 _step!, step_types(algorithm); target_modules = GO)))
         end

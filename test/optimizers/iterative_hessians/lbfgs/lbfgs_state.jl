@@ -124,16 +124,19 @@ end
         zeros(T, 3); memory = 0)
 end
 
-# The update of the cache of `BFGS` from the step alone forms `δδᵀ` in a scratch matrix that the cache
-# of `LBFGS` does not hold, so it takes no `LBFGSState`.
-@testset "the BFGS-only cache update refuses an LBFGSState" begin
-    x = zeros(T, 3)
-    err = try
-        update!(OptimizerCache(LBFGS(), x), OptimizerState(LBFGS(), x), x)
-    catch e
-        e
-    end
-    @test err isa MethodError && err.f === update!
+# The update of the cache from the step alone, which `LBFGS` shares with `BFGS`, loads the iterate
+# and the last direction `δ` and touches no scratch of the inverse Hessian, which the cache of
+# `LBFGS` does not hold.
+@testset "the cache update from the step loads x and δ for an LBFGSState" begin
+    x = T[1, 2, 3]
+    cache = OptimizerCache(LBFGS(), zeros(T, 3))
+    state = OptimizerState(LBFGS(), zeros(T, 3))
+    state.s .= T[4, -5, 6]
+    @test cache.x != x
+    @test update!(cache, state, x) === cache
+    @test cache.x == x
+    @test direction(cache) == state.s
+    @test cache.ΔxΔx === nothing
 end
 
 # The conjugate-gradient solve with the metric stops after `10d` steps. On a symplectic point with
