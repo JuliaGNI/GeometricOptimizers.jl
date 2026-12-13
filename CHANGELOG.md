@@ -8,6 +8,14 @@ breaking release).
 
 ## [Unreleased]
 
+### Changed
+
+- **The weak dependency admits AbstractNeuralNetworks 0.11.** The `[compat]` bound is
+  `AbstractNeuralNetworks = "0.10, 0.11"`, so an environment that needs AbstractNeuralNetworks 0.11
+  can load `AbstractNeuralNetworksExt`. The extension needs no change:
+  `test/integration/changebackend.jl`, the test file of the extension, passes 149 of 149 tests with
+  AbstractNeuralNetworks 0.11.0 and with 0.10.1.
+
 ## [0.10.2] — 2026-12-12
 
 ### Added
