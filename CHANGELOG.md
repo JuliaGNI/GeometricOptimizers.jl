@@ -8,6 +8,8 @@ breaking release).
 
 ## [Unreleased]
 
+## [0.10.3] — 2026-12-13
+
 ### Changed
 
 - **The weak dependency admits AbstractNeuralNetworks 0.11.** The `[compat]` bound is
