@@ -17,10 +17,10 @@ breaking release).
   `claim:go:dfp-positive-definite`. Each runs one `update!` of the inverse Hessian in `BigFloat`, on
   integer inputs, and asserts the claim on its result: on a case where the claim holds, and, except
   for `claim:go:bfgs-update`, whose theorem has no hypothesis, on a case where a hypothesis fails
-  and the claim fails with it. The two update testsets compare the package's result with the updates of
-  Formal's `Formal.Optimisation` module; the DFP update of a `Q` that is not symmetric differs from
-  it. The positive-definiteness testsets also show that `δᵀγ < 0` leaves `Q` unchanged. No source
-  file changes.
+  and the claim fails with it. The two update testsets compare the package's result with the
+  updates of Formal's `Formal.Optimisation` namespace; the DFP update of a `Q` that is not
+  symmetric differs from it. The positive-definiteness testsets also show that `δᵀγ < 0` leaves `Q`
+  unchanged. No source file changes.
 
 ## [0.10.3] — 2026-12-13
 
