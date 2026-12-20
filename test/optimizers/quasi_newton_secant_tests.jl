@@ -258,15 +258,23 @@ end
 @testset "claim:go:bfgs-secant" begin
     (; Q₀, δ, γ) = QN_C1
     @test isapprox(updated_inverse_hessian(BFGS(), Q₀, δ, γ) * γ, δ; rtol = 8eps(BigFloat))
+    # the guard refuses the update and leaves `Q₀` as it was; an update that ran would divide by
+    # zero, and its entries that are not finite fail the secant equation too
     (; Q₀, δ, γ) = QN_C5
-    @test !isapprox(updated_inverse_hessian(BFGS(), Q₀, δ, γ) * γ, δ; rtol = 8eps(BigFloat))
+    Q⁺ = updated_inverse_hessian(BFGS(), Q₀, δ, γ)
+    @test Q⁺ == Q₀
+    @test !isapprox(Q⁺ * γ, δ; rtol = 8eps(BigFloat))
 end
 
 @testset "claim:go:dfp-secant" begin
     (; Q₀, δ, γ) = QN_C1
     @test isapprox(updated_inverse_hessian(DFP(), Q₀, δ, γ) * γ, δ; rtol = 8eps(BigFloat))
+    # the guard refuses the update and leaves `Q₀` as it was; an update that ran would divide by
+    # zero, and its entries that are not finite fail the secant equation too
     for (; Q₀, δ, γ) in (QN_C5, QN_C6)
-        @test !isapprox(updated_inverse_hessian(DFP(), Q₀, δ, γ) * γ, δ; rtol = 8eps(BigFloat))
+        Q⁺ = updated_inverse_hessian(DFP(), Q₀, δ, γ)
+        @test Q⁺ == Q₀
+        @test !isapprox(Q⁺ * γ, δ; rtol = 8eps(BigFloat))
     end
 end
 
