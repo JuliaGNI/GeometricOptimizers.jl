@@ -3,7 +3,7 @@ using GeometricOptimizers: BFGS, DFP, cache, solver_step!, initialize_state!,
                            inverse_hessian,
                            increase_iteration_number!, iteration_number, update!,
                            isconverged, status
-using LinearAlgebra: norm, dot
+using LinearAlgebra: norm, dot, isposdef, Symmetric
 using Test
 import Random
 
@@ -181,4 +181,127 @@ end
     @test eltype(inverse_hessian(state)) == T
     @test inverse_hessian(state) ≈ expected
     @test state.ḡ ≈ ḡ .+ γ
+end
+
+# The `claim:go:<id>` testsets below test the claims of Formal's registry on the BFGS and DFP
+# updates of the inverse Hessian. Each runs one `update!` of the package and asserts the claim on
+# the `Q⁺` it computes, on an input where the claim holds and, except for `go:bfgs-update`, whose
+# theorem has no hypothesis, on one where a hypothesis fails and so does the claim.
+#
+# The cache and the state start from `NaN`, so neither builds on `Rational{BigInt}`; the updates run
+# in `BigFloat` instead. Every input is small integers, and every update where a claim holds is exact
+# in `BigFloat`, so `rtol = 8eps(BigFloat)` never decides such a case; each comparison where a claim
+# fails is at a relative distance above `0.4`.
+
+# `Q⁺` of one `update!` of `method` from `Q₀` with the secant pair `δ`, `γ`, in `BigFloat`, driven as
+# the two textbook-formula testsets above drive it.
+function updated_inverse_hessian(method, Q₀, δ, γ)
+    x = zeros(BigFloat, length(δ))
+    ḡ = zeros(BigFloat, length(δ))
+    cache = GeometricOptimizers.QuasiNewtonCache(method, x)
+    state = OptimizerState(method, x)
+    inverse_hessian(state) .= Q₀
+    state.s .= δ
+    state.ḡ .= ḡ
+    update!(cache, state, x, ḡ .+ γ)
+    copy(inverse_hessian(state))
+end
+
+# Formal's `bfgsInvUpdate` and `dfpInvUpdate`, the statements of `go:bfgs-update` and
+# `go:dfp-update`.
+function bfgs_inv_update(H, δ, γ)
+    δγ = dot(δ, γ)
+    H - (δ * (transpose(γ) * H) + (H * γ) * transpose(δ)) / δγ +
+    (1 / δγ + dot(γ, H * γ) / δγ^2) * (δ * transpose(δ))
+end
+
+function dfp_inv_update(H, δ, γ)
+    H + (δ * transpose(δ)) / dot(δ, γ) - ((H * γ) * (transpose(γ) * H)) / dot(γ, H * γ)
+end
+
+# C1: symmetric positive definite, `δᵀγ = 1`, `γᵀQ₀γ = 4`; every claim holds
+const QN_C1 = (
+    Q₀ = BigFloat[2 1 0; 1 2 1; 0 1 2], δ = BigFloat[1, 1, 0], γ = BigFloat[1, 0, 1])
+# C2: `Q₀` not symmetric, in three dimensions, where the BFGS update keeps an asymmetry; in two it
+# would not
+const QN_C2 = (
+    Q₀ = BigFloat[1 0 1; 0 1 0; 0 0 1], δ = BigFloat[0, 1, 0], γ = BigFloat[0, 1, 1])
+# CX: the input of Formal's `dfpUpdate_ne_of_not_isSymm`, `Q₀` not symmetric
+const QN_CX = (Q₀ = BigFloat[1 1; 0 1], δ = BigFloat[1, 0], γ = BigFloat[1, 0])
+# C3: `Q₀` indefinite, `δᵀγ = 2 > 0`; the guard admits the update
+const QN_C3 = (Q₀ = BigFloat[1 0; 0 -1], δ = BigFloat[1, 0], γ = BigFloat[2, 1])
+# C4: `δᵀγ = -1 < 0`; the guard refuses the update
+const QN_C4 = (Q₀ = BigFloat[1 0; 0 1], δ = BigFloat[1, 0], γ = BigFloat[-1, 1])
+# C5: `δᵀγ = 0`; the guard refuses the update
+const QN_C5 = (Q₀ = BigFloat[1 0; 0 1], δ = BigFloat[1, 0], γ = BigFloat[0, 1])
+# C6: `γᵀQ₀γ = 0`, with `Q₀` singular; the DFP guard refuses the update
+const QN_C6 = (Q₀ = BigFloat[0 0; 0 1], δ = BigFloat[1, 0], γ = BigFloat[1, 0])
+
+@testset "claim:go:bfgs-update" begin
+    for (; Q₀, δ, γ) in (QN_C1, QN_C2)
+        @test isapprox(
+            updated_inverse_hessian(BFGS(), Q₀, δ, γ), bfgs_inv_update(Q₀, δ, γ);
+            rtol = 8eps(BigFloat))
+    end
+end
+
+@testset "claim:go:dfp-update" begin
+    (; Q₀, δ, γ) = QN_C1
+    @test isapprox(updated_inverse_hessian(DFP(), Q₀, δ, γ), dfp_inv_update(Q₀, δ, γ);
+        rtol = 8eps(BigFloat))
+    # `Q₀` not symmetric: the package's update is `[1 1/2; -1/2 1]`, not `dfpInvUpdate`
+    (; Q₀, δ, γ) = QN_CX
+    @test !isapprox(updated_inverse_hessian(DFP(), Q₀, δ, γ), dfp_inv_update(Q₀, δ, γ);
+        rtol = 8eps(BigFloat))
+end
+
+@testset "claim:go:bfgs-secant" begin
+    (; Q₀, δ, γ) = QN_C1
+    @test isapprox(updated_inverse_hessian(BFGS(), Q₀, δ, γ) * γ, δ; rtol = 8eps(BigFloat))
+    (; Q₀, δ, γ) = QN_C5
+    @test !isapprox(updated_inverse_hessian(BFGS(), Q₀, δ, γ) * γ, δ; rtol = 8eps(BigFloat))
+end
+
+@testset "claim:go:dfp-secant" begin
+    (; Q₀, δ, γ) = QN_C1
+    @test isapprox(updated_inverse_hessian(DFP(), Q₀, δ, γ) * γ, δ; rtol = 8eps(BigFloat))
+    for (; Q₀, δ, γ) in (QN_C5, QN_C6)
+        @test !isapprox(updated_inverse_hessian(DFP(), Q₀, δ, γ) * γ, δ; rtol = 8eps(BigFloat))
+    end
+end
+
+@testset "claim:go:bfgs-symmetric" begin
+    (; Q₀, δ, γ) = QN_C1
+    Q⁺ = updated_inverse_hessian(BFGS(), Q₀, δ, γ)
+    @test isapprox(Q⁺, transpose(Q⁺); rtol = 8eps(BigFloat))
+    (; Q₀, δ, γ) = QN_C2
+    Q⁺ = updated_inverse_hessian(BFGS(), Q₀, δ, γ)
+    @test !isapprox(Q⁺, transpose(Q⁺); rtol = 8eps(BigFloat))
+end
+
+@testset "claim:go:dfp-symmetric" begin
+    (; Q₀, δ, γ) = QN_C1
+    Q⁺ = updated_inverse_hessian(DFP(), Q₀, δ, γ)
+    @test isapprox(Q⁺, transpose(Q⁺); rtol = 8eps(BigFloat))
+    (; Q₀, δ, γ) = QN_C2
+    Q⁺ = updated_inverse_hessian(DFP(), Q₀, δ, γ)
+    @test !isapprox(Q⁺, transpose(Q⁺); rtol = 8eps(BigFloat))
+end
+
+@testset "claim:go:bfgs-positive-definite" begin
+    (; Q₀, δ, γ) = QN_C1
+    @test isposdef(Symmetric(updated_inverse_hessian(BFGS(), Q₀, δ, γ)))
+    (; Q₀, δ, γ) = QN_C3
+    @test !isposdef(Symmetric(updated_inverse_hessian(BFGS(), Q₀, δ, γ)))
+    (; Q₀, δ, γ) = QN_C4
+    @test updated_inverse_hessian(BFGS(), Q₀, δ, γ) == Q₀
+end
+
+@testset "claim:go:dfp-positive-definite" begin
+    (; Q₀, δ, γ) = QN_C1
+    @test isposdef(Symmetric(updated_inverse_hessian(DFP(), Q₀, δ, γ)))
+    (; Q₀, δ, γ) = QN_C3
+    @test !isposdef(Symmetric(updated_inverse_hessian(DFP(), Q₀, δ, γ)))
+    (; Q₀, δ, γ) = QN_C4
+    @test updated_inverse_hessian(DFP(), Q₀, δ, γ) == Q₀
 end
