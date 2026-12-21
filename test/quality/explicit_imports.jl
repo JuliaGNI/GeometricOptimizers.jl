@@ -1,3 +1,4 @@
+using AbstractNeuralNetworks
 using ExplicitImports
 using GeometricOptimizers
 using Test
@@ -28,7 +29,7 @@ const NON_PUBLIC_QUALIFIED = (
     :RefValue,              # Base
     :ReshapedArray,         # Base
     :mightalias,            # Base
-    :typename,              # Base
+    :typename,              # Core (accessed via Base)
     :zeros,                 # KernelInterface (accessed via KernelAbstractions)
     :BlasFloat,             # LinearAlgebra
     :BlasInt,               # LinearAlgebra
@@ -36,23 +37,25 @@ const NON_PUBLIC_QUALIFIED = (
     :getrs!                # LinearAlgebra.LAPACK
 )
 
-test_explicit_imports(GeometricOptimizers;
-    all_explicit_imports_are_public = (; ignore = NON_PUBLIC_IMPORTS),
-    all_qualified_accesses_are_public = (; ignore = NON_PUBLIC_QUALIFIED),
-    # `KernelAbstractions.zeros` is the documented spelling, and KernelInterface, which owns the
-    # function, is no dependency of the package
-    all_qualified_accesses_via_owners = (; ignore = (:zeros,)))
-
-using AbstractNeuralNetworks
-
-const ANN_EXT = Base.get_extension(GeometricOptimizers, :AbstractNeuralNetworksExt)
-@test ANN_EXT isa Module
-
 const ANN_EXT_NON_PUBLIC_IMPORTS = (
     :ZeroVector,            # AbstractNeuralNetworks
     :OwnedMatrix,           # GeometricOptimizers
     :VectorStorageMatrix   # GeometricOptimizers
 )
+
+# `test_explicit_imports(GeometricOptimizers; ...)` also checks every loaded extension, so it takes
+# `ANN_EXT_NON_PUBLIC_IMPORTS` alongside `NON_PUBLIC_IMPORTS`; the extension is also checked on its
+# own below against `ANN_EXT_NON_PUBLIC_IMPORTS` alone.
+test_explicit_imports(GeometricOptimizers;
+    all_explicit_imports_are_public = (;
+        ignore = (NON_PUBLIC_IMPORTS..., ANN_EXT_NON_PUBLIC_IMPORTS...)),
+    all_qualified_accesses_are_public = (; ignore = NON_PUBLIC_QUALIFIED),
+    # `KernelAbstractions.zeros` is the documented spelling, and KernelInterface, which owns the
+    # function, is no dependency of the package
+    all_qualified_accesses_via_owners = (; ignore = (:zeros,)))
+
+const ANN_EXT = Base.get_extension(GeometricOptimizers, :AbstractNeuralNetworksExt)
+@test ANN_EXT isa Module
 
 test_explicit_imports(ANN_EXT;
     all_explicit_imports_are_public = (; ignore = ANN_EXT_NON_PUBLIC_IMPORTS))
