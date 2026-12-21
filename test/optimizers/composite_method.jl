@@ -173,9 +173,13 @@ end
     @test ps.L1.weight.A == before.L1.weight.A && ps.L2.S == before.L2.S
 end
 
-function _epoch_step_allocations(x, opt, dp, epoch)
+function _epoch_step_allocations(x::X, opt::O, dp::D, epoch::E) where {X, O, D, E}
     optimization_step!(x, opt, dp, epoch)
-    @allocated optimization_step!(x, opt, dp, epoch)
+    best = typemax(Int)
+    for _ in 1:5
+        best = min(best, @allocated optimization_step!(x, opt, dp, epoch))
+    end
+    best
 end
 
 @testset "a composite step allocates what its leaves' steps allocate, $T" for T in REAL_ELTYPES

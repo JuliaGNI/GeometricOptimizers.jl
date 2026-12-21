@@ -220,9 +220,9 @@ function optimization_step!(x::OptimizerSolution{T},
         dp::Union{AbstractArray{T}, NetworkParameters{T}},
         epoch::Union{Nothing, Integer} = nothing) where {T}
     _check_shape(x, dp)
-    _check_epoch(epoch)
-    _step_first_order!(x, opt, dp, epoch)
-    isnothing(epoch) || (opt.epoch[] = Int(epoch))
+    e = _check_epoch(epoch)
+    _step_first_order!(x, opt, dp, e)
+    isnothing(e) || (opt.epoch[] = e)
     x
 end
 
@@ -256,10 +256,10 @@ function optimization_step!(x::StiefelManifold{T},
         dp::AbstractMatrix{T},
         epoch::Union{Nothing, Integer} = nothing) where {T}
     _check_shape(x, dp)
-    _check_epoch(epoch)
+    e = _check_epoch(epoch)
     _check_gradient(opt.method, dp)
-    _step_direct!(x, opt, dp, epoch)
-    isnothing(epoch) || (opt.epoch[] = Int(epoch))
+    _step_direct!(x, opt, dp, e)
+    isnothing(e) || (opt.epoch[] = e)
     x
 end
 
@@ -298,7 +298,7 @@ function _check_epoch(epoch::Integer)
     if epoch isa Bool || epoch < 1
         throw(ArgumentError("the schedule index has to be a positive integer, got $(epoch)"))
     end
-    nothing
+    Int(epoch)
 end
 
 # A non-finite entry of the gradient of a direct Stiefel method enters its moments, and the

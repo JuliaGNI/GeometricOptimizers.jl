@@ -350,9 +350,9 @@ end
     end
 end
 
-# Recorded on base commit `7fc64c534a6c204f307b6833acca099ba6ab7654`, Julia 1.13.5,
+# Recorded on commit `7fc64c534a6c204f307b6833acca099ba6ab7654`, Julia 1.13.5,
 # `Base.JLOptions().check_bounds == 0`.
-const _BASE_DIRECT_ITERATES = Dict(
+const _RECORDED_DIRECT_ITERATES = Dict(
     Float64 => (
         vec = [0.49355179957445444, -0.993481990713693, 1.5032525698991102,
             -0.49799490231762933],
@@ -374,8 +374,8 @@ const _BASE_DIRECT_ITERATES = Dict(
     )
 )
 
-@testset "direct optimization_step! without epoch matches base commit iterates, $T" for T in REAL_ELTYPES
-    ref = _BASE_DIRECT_ITERATES[T]
+@testset "direct optimization_step! without epoch matches recorded direct-step iterates, $T" for T in REAL_ELTYPES
+    ref = _RECORDED_DIRECT_ITERATES[T]
     schedule = DecayingStatic(; η₁ = 1.0e-2, η₂ = 1.0e-4, n = 5)
 
     # 1. Vector + Adam
@@ -579,6 +579,8 @@ end
     x_after = copy(x)
     @test_throws bad_shape_msg optimization_step!(x, opt, T[1, 1], 3)
     @test_throws bad_eltype_msg optimization_step!(x, opt, other[1, 1, 1], 3)
+    @test_throws r"^InexactError: trunc\(Int" optimization_step!(
+        x, opt, T[1, 1, 1], Int128(typemax(Int)) + 1)
     @test epoch_number(opt) == 2
     @test iteration_number(opt.state) == 1
     @test x == x_after
@@ -627,8 +629,12 @@ end
     dp_nan = NetworkParameters((L1 = (weight = G_nan,), L2 = (b = ones(T, 3),)))
     dp_other = NetworkParameters((
         L1 = (weight = ones(other, 5, 2),), L2 = (b = ones(other, 3),)))
+    ps_other = NetworkParameters((
+        L1 = (weight = StiefelManifold(other[3 // 5 0; 4 // 5 0; 0 3 // 5; 0 4 // 5; 0 0]),),
+        L2 = (b = other[1, -2, 3],)))
     @test_throws bad_finite_msg optimization_step!(ps, opt_comp, dp_nan, 3)
     @test_throws bad_eltype_msg optimization_step!(ps, opt_comp, dp_other, 3)
+    @test_throws bad_eltype_msg optimization_step!(ps_other, opt_comp, dp_other, 3)
     @test epoch_number(opt_comp) == 2
     @test iteration_number(opt_comp.state.L1.weight) == 1
     @test ps.L1.weight.A == ps_after.L1.weight.A && ps.L2.b == ps_after.L2.b

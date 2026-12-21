@@ -41,7 +41,7 @@ function optimization_step!(
                             "parameters and a gradient of the element type `opt` was built for."))
     end
     _check_shape(x, dp)
-    _check_epoch(epoch)
+    e = _check_epoch(epoch)
     foreachparameters((xᵢ, dpᵢ) -> _check_gradient(leafmethod(opt.method, xᵢ), dpᵢ), x, dp)
     # `opt.cache` leads the walk: a wrapped leaf's workspace and gradient buffer are trees of one
     # leaf, handed over whole
@@ -50,8 +50,8 @@ function optimization_step!(
         leaf = TrainingOptimizer(
             leafmethod(opt.method, xᵢ), cacheᵢ, stateᵢ, opt.linesearch,
             opt.retraction, wsᵢ, bufferᵢ, opt.observer, opt.epoch)
-        _step_leaf!(_leaf_solution(xᵢ), leaf, _leaf_like(xᵢ, dpᵢ), epoch)
+        _step_leaf!(_leaf_solution(xᵢ), leaf, _leaf_like(xᵢ, dpᵢ), e)
     end
-    isnothing(epoch) || (opt.epoch[] = Int(epoch))
+    isnothing(e) || (opt.epoch[] = e)
     x
 end
