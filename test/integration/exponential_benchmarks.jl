@@ -18,7 +18,7 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: 𝔄, AugmentedPade, TaylorKernel, PadeNewtonSchulz, PadeLAPACKLU,
-                           PadeSimpleLU, _kernel_scratch, _scaled_𝔄!, opnorm₁
+                           _kernel_scratch, _scaled_𝔄!, opnorm₁
 using LinearAlgebra: BLAS, norm
 using Markdown
 using Test
