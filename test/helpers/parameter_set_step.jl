@@ -7,6 +7,8 @@ using GeometricOptimizers
 using NeuralNetworkParameters: NetworkParameters, mapparameters
 using Random: Xoshiro
 
+isdefined(@__MODULE__, :min_allocated) || include(joinpath(@__DIR__, "allocations.jl"))
+
 # "Model A": eight `Dense(64, 64)` layers and one `Dense(64, 1)`, 33 345 parameters.
 function model_A(::Type{T}) where {T}
     rng = Xoshiro(1)
@@ -28,8 +30,10 @@ function random_gradient(x, seed = 6)
     mapparameters(y -> gradient_leaf(rng, y), x)
 end
 
-# The barrier: concrete argument types, one warm-up step, then the measured step.
-function step_allocations(x::X, opt::O, dp::D) where {X, O, D}
-    optimization_step!(x, opt, dp)
-    @allocated optimization_step!(x, opt, dp)
+# The barrier: concrete argument types, minimum of `n` warm readings, each starting from a fresh
+# copy of `(x, opt)` so calls 2..n perform full work from the same state.
+function step_allocations(x::X, opt::O, dp::D, n::Int = 5) where {X, O, D}
+    minimum(1:n) do _
+        min_allocated(1, optimization_step!, deepcopy(x), deepcopy(opt), dp)
+    end
 end

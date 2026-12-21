@@ -181,12 +181,14 @@ end
     @test norm(EB.series_𝔄(X) - 𝔄(X, AugmentedPade())) / norm(EB.series_𝔄(X)) < 1e-8
 
     # the shipped combinations allocate nothing in a preallocated scratch, which is the claim the
-    # barrier in `discard!` is there to make measurable
+    # barrier in `discard!` is there to make measurable; `PadeSimpleLU` allocates, as the control
     portable = [(kernel, balance)
                 for kernel in (TaylorKernel(), PadeNewtonSchulz())
                 for balance in (false, true)]
     @test all(row -> row.bytes == 0,
         EB.allocation_rows(; N = 10, n = 2, lift = 1, scales = (6.0,), variants = portable))
+    @test only(EB.allocation_rows(; N = 10, n = 2, lift = 1, scales = (6.0,),
+        variants = [(PadeSimpleLU(), false)])).bytes > 0
 
     # nothing outside `timing_rows` reads a clock, so a repeated call gives the same rows
     @test EB.halving_rows(; N = 10, n = 2, scales = (3.0,)) ==

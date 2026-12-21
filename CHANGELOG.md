@@ -49,6 +49,22 @@ breaking release).
   symbol's owner, and checks `AbstractNeuralNetworksExt` through `test_explicit_imports`. No source
   file changes.
 
+### Fixed
+
+- **Allocation assertions take the minimum of five warm readings (closes K34).**
+  `test/helpers/allocations.jl` defines `min_allocated(n, f, args...; kw...)` (default `n = 5`)
+  beside `n_independent`, and all 16 test files with allocation checks plus
+  `benchmarks/ExponentialBenchmarks.jl`'s `allocation_rows` measure through it (or a local
+  minimum-of-five barrier in `ExponentialBenchmarks`) so a transient runtime or cross-thread spike
+  cannot fail a test. Bare `@allocated` calls in `@test` are removed, all `n_independent`
+  tolerances are unchanged, and stateful step and state-update measurements
+  (`test/helpers/parameter_set_step.jl:step_allocations`,
+  `test/manifold_optimizers/direct_stiefel_optimizers.jl`,
+  `test/optimizers/iterative_hessians/bfgs/bfgs_state.jl`, and the Euclidean step test of
+  `test/integration/flat_buffer_allocations.jl`, whose `vector_problem` adds a quartic term so
+  step 2 moves) reset iterates and state between readings so calls 2–5 perform full work. No source
+  file under `src/` changes.
+
 ## [0.10.3] — 2026-12-13
 
 ### Changed

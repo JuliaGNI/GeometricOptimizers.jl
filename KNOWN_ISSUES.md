@@ -1163,20 +1163,6 @@ Not a defect in the code; a thing a later reader would otherwise have to redisco
   stays. Since #145 the files are `test/integration/manifold_linesearch_tests.jl` and
   `test/integration/device_solve.jl`. The bullets are not released, so the paths may be corrected.
 
-### K34 · The exact-zero allocation assertion of `retraction_workspace.jl` failed in two rows of one count run under heavy machine load
-
-- location: `test/retractions/retraction_workspace.jl:105`
-- kind: not verified
-- found: #156
-- evidence: a per-testset count run on `417eff0`, at a machine load of 12 to 32, reported one failed
-  assertion in each of two rows of the testset "a workspace built for its retraction, for a
-  $(nameof(LT)){$T}": `StiefelLieAlgHorMatrix{Float32}` with 27 passed and 1 failed, and
-  `GrassmannLieAlgHorMatrix{Float64}` with 27 passed and 1 failed. The only allocation assertion
-  in that testset is the exact zero `@test _measured_differential!(D, own, Cayley(), B, 0.5) == 0`
-  at line 105, which is unchanged since `main`. The failing assertion was not captured. Both full
-  suites on `4a6883c` (Julia 1.13.1 and the 1.12 floor, at a load of 3 to 5) pass the file 572/572.
-  The cause is not established.
-
 ### K55 · No test shows that `geodesic(B, ProjectedSkew())` keeps its own steps on a device backend
 
 - location: `test/integration/device_products.jl:25`
@@ -1189,6 +1175,39 @@ Not a defect in the code; a thing a later reader would otherwise have to redisco
   `Illegal conversion of a JLArray to a Ptr` in LAPACK's `geqrt`, with scalar indexing allowed or
   not, so the file now asserts only that error. A stand-in with a host-borrowed `qr` and `eigen`
   that return device arrays would restore the check.
+
+### K65 · `test/optimizers/iterative_hessians/bfgs/bfgs_state.jl` can still fail `n_independent` under multi-threaded BLAS load with `n = 5`
+
+- location: `test/optimizers/iterative_hessians/bfgs/bfgs_state.jl` `function _measured_update!(`
+- kind: found late
+- found: 2026-12-21; limit of the `n = 5` reading count prescribed by §V
+- evidence: under `BLAS.get_num_threads() = 12` and host load 23–26 on Julia 1.13.5,
+  `_measured_update!` (default `n = 5` readings via `minimum(1:n)` over `min_allocated(1, ...)`)
+  failed once in 96 checks (`n_independent(0, 2160)` on `Grassmann`, `Float32`, `Geodesic`). A
+  40-call sweep at `N = 400` showed 16/40 single readings spiking (`[0, 2160, 5472, 144, 2448]`
+  bytes) at 12 BLAS threads (and the same `2160` B spikes on `Stiefel` and `Grassmann` without
+  `deepcopy`), versus 1/40 (`144` B, zero `2160` B spikes) at `BLAS.set_num_threads(1)`. At a 40%
+  single-reading spike rate, five readings still fail roughly 1% of runs (`0.4^5 ≈ 0.01`).
+
+### K66 · `min_allocated(n, f, args...; kw...)` returns `typemax(Int)` for `n ≤ 0` instead of throwing
+
+- location: `test/helpers/allocations.jl` `function min_allocated(n::Int,`
+- kind: defect
+- found: 2026-12-21; limit of the exact body prescribed by §V
+- evidence: calling `min_allocated(0, sum, [1, 2, 3])` or `min_allocated(-1, sum, [1, 2, 3])` runs
+  one warm-up call, skips the `1:n` loop, and returns `typemax(Int)` (`9223372036854775807` on
+  64-bit Julia 1.13.5) with no `n ≥ 1` guard. By contrast, `step_allocations` in
+  `test/helpers/parameter_set_step.jl` throws `ArgumentError: reducing over an empty collection is
+  not allowed` for `n = 0`.
+
+### K67 · `test/manifold_optimizers/direct_stiefel_optimizers.jl` duplicates `step_allocations` from `test/helpers/parameter_set_step.jl`
+
+- location: `test/manifold_optimizers/direct_stiefel_optimizers.jl` `function step_allocations(`
+- kind: defect
+- found: 2026-12-21
+- evidence: `test/manifold_optimizers/direct_stiefel_optimizers.jl` defines its own
+  `step_allocations(x::X, opt::O, dp::D, n::Int = 5)` with the same body as `step_allocations` in
+  `test/helpers/parameter_set_step.jl` instead of including that helper.
 
 ## I. This package — performance
 

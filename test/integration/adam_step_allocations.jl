@@ -37,8 +37,6 @@ function stiefel_set(::Type{T}) where {T}
         (L6 = (W = rand(rng, StiefelManifold{T}, 64, 8), b = p.L6.b),)))
 end
 
-flatten_allocations(x::X) where {X} = (flatten(x); @allocated flatten(x))
-
 const ADAM_FAMILY = (
     "Adam" => () -> (algorithm = Adam(),),
     "AdamWithEuclideanDecay" => () -> (algorithm = AdamWithEuclideanDecay(λ = 0.1),),
@@ -55,9 +53,13 @@ const ADAM_FAMILY = (
     @test (@inferred optimization_step!(x, opt, dp)) === x
     @test flatten(x)[1] != before
     @test eltype(flatten(x)[1]) == T
+    iter_before = opt.state.iterations
+    x_before = copy(flatten(x)[1])
     @test step_allocations(x, opt, dp) == 0
+    @test opt.state.iterations == iter_before
+    @test flatten(x)[1] == x_before
     # the control: a barrier of this form sees an allocation where there is one
-    @test flatten_allocations(dp) > 0
+    @test min_allocated(flatten, dp) > 0
 end
 
 # Whether the walk over the leaves specialises on the function it is handed can depend on what the

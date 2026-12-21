@@ -14,6 +14,7 @@ using Test
 import Random
 
 include("../helpers/eltypes.jl")
+include("../helpers/allocations.jl")
 include("../helpers/symplectic_points.jl")
 
 const SIZES = ((4, 2), (6, 2), (8, 4), (10, 4))
@@ -87,14 +88,12 @@ end
         B = lift(rng, T, N2, n2)
         ws = retraction_workspace(conditioned_point(rng, T, N2, n2), R)
         @test retraction_matrix!(ws, R, B) ≈ R(B).A
-        lift_factors!(ws, B)
-        @test (lift_factors!(ws, B); @allocated lift_factors!(ws, B)) == 0
+        @test min_allocated(lift_factors!, ws, B) == 0
     end
 end
 
 function _measured_differential!(D, ws, R, B, α)
-    retraction_differential!(D, ws, R, B, α)
-    @allocated retraction_differential!(D, ws, R, B, α)
+    min_allocated(retraction_differential!, D, ws, R, B, α)
 end
 
 # `D(α)` against a central difference of the retraction it is the derivative of, as the Stiefel and
@@ -120,4 +119,5 @@ end
     @test retraction_differential!(D, ws, Cayley(), B, T(0.5)) ≈
           retraction_differential(Cayley(), B, T(0.5))
     @test _measured_differential!(D, ws, Cayley(), B, T(0.5)) == 0
+    @test min_allocated(retraction_differential, Cayley(), B, T(0.5)) > 0
 end

@@ -16,8 +16,8 @@
 # still agree to the bit with the allocating `𝔄` of `src/`, which runs `𝔄!` in fresh scratch.
 # `geodesic` of a complex lift with either is `exp` of the lift.
 #
-# `@allocated` is inside a function whose arguments are its parameters, and the call is made once
-# before it is measured, for the reason the head of `test/integration/flat_buffer_allocations.jl` gives.
+# Allocations are measured as the minimum of 5 warm readings via `min_allocated` from
+# `test/helpers/allocations.jl`.
 
 using GeometricOptimizers
 using GeometricOptimizers: 𝔄, 𝔄!, RetractionWorkspace, ScaledSquaring, NativePade,
@@ -44,9 +44,9 @@ end
 
 workspace(::Type{T}, n) where {T} = RetractionWorkspace(CPU(), T, 2n, n)
 
-_measured_𝔄!(ws, X, algorithm) = (𝔄!(ws, X, algorithm); @allocated 𝔄!(ws, X, algorithm))
-_measured_𝔄(X, algorithm) = (𝔄(X, algorithm); @allocated 𝔄(X, algorithm))
-_measured_exp(A) = (exp(A); @allocated exp(A))
+_measured_𝔄!(ws, X, algorithm) = min_allocated(𝔄!, ws, X, algorithm)
+_measured_𝔄(X, algorithm) = min_allocated(𝔄, X, algorithm)
+_measured_exp(A) = min_allocated(exp, A)
 
 reference(X, algorithm) = reference_𝔄(X, algorithm)
 reference(X, ::TaylorSeries) = reference_𝔄(X)

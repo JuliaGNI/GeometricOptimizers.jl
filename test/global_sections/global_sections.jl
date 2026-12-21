@@ -7,6 +7,7 @@ using Test
 import Random
 
 include("../helpers/eltypes.jl")
+include("../helpers/allocations.jl")
 
 # `GlobalSection` draws its completion from the global generator
 Random.seed!(123)
@@ -96,10 +97,6 @@ end
 # the bit. The reference is the sum of the two materialised products.
 reference_apply_section(λY, A₂, n, N) = λY.Y * A₂[1:n, :] .+ λY.λ * A₂[(n + 1):N, :]
 
-function _measured_apply_section!(Y, λY, Y₂)
-    (apply_section!(Y, λY, Y₂); @allocated apply_section!(Y, λY, Y₂))
-end
-
 function section_fixture(M, ::Type{T}, N, n, columns) where {T}
     λY = GlobalSection(rand(Random.Xoshiro(N), M{T}, N, n))
     Y₂ = rand(Random.Xoshiro(N + 1), M{T}, N, columns)
@@ -112,7 +109,8 @@ end
     for N in (40, 400), columns in (3, N)
 
         f = section_fixture(M, T, N, 3, columns)
-        @test _measured_apply_section!(f.Y, f.λY, f.Y₂) == 0
+        @test min_allocated(apply_section!, f.Y, f.λY, f.Y₂) == 0
+        @test min_allocated(collect, f.Y.A) > 0
         @test (@inferred apply_section!(f.Y, f.λY, f.Y₂)) === f.Y
     end
 end
