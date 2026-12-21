@@ -173,6 +173,15 @@ end
     @test ps.L1.weight.A == before.L1.weight.A && ps.L2.S == before.L2.S
 end
 
+function _epoch_step_allocations(x::X, opt::O, dp::D, epoch::E) where {X, O, D, E}
+    optimization_step!(x, opt, dp, epoch)
+    best = typemax(Int)
+    for _ in 1:5
+        best = min(best, @allocated optimization_step!(x, opt, dp, epoch))
+    end
+    best
+end
+
 @testset "a composite step allocates what its leaves' steps allocate, $T" for T in REAL_ELTYPES
     composite = CompositeMethod(Adam(), Adam())
     # dense leaves, a structured one among them: `Adam` steps these without allocating, and so does
@@ -181,6 +190,11 @@ end
         L2 = (S = rand(SymmetricMatrix{T}, 3),)))
     @test step_allocations(
         dense, TrainingOptimizer(dense; algorithm = composite), random_gradient(dense)) == 0
+    # passing an explicit epoch index allocates nothing either
+    dense_epoch_opt = TrainingOptimizer(
+        dense; algorithm = composite,
+        linesearch = DecayingStatic(; η₁ = 1.0e-2, η₂ = 1.0e-4, n = 5))
+    @test _epoch_step_allocations(dense, dense_epoch_opt, random_gradient(dense), 1) == 0
 
     # a Stiefel leaf: its retraction allocates, the same under the composite as under `Adam` on the
     # set. At N = 60, n = 5 one `N × 2n` temporary is 2 400 bytes in `Float32`, above the tolerance.

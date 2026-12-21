@@ -26,14 +26,22 @@ function _training_optimizer(
     workspace = leaves((xᵢ, mᵢ) -> _training_workspace(xᵢ, mᵢ, retraction))
     gradient_buffer = leaves((xᵢ, mᵢ) -> _gradient_buffer(xᵢ, mᵢ))
     TrainingOptimizer(
-        method, cache, state, linesearch, retraction, workspace, gradient_buffer, observer)
+        method, cache, state, linesearch, retraction, workspace, gradient_buffer, observer,
+        Ref(0))
 end
 
 function optimization_step!(
         x::NetworkParameters{T}, opt::TrainingOptimizer{<:CompositeMethod},
-        dp::NetworkParameters{T}) where {T}
+        dp::NetworkParameters{T},
+        epoch::Union{Nothing, Integer} = nothing) where {T}
     # the whole set first, so that a refused step moves no leaf
+    if eltype(opt.linesearch) !== T
+        throw(ArgumentError("the gradient is a $(typeof(dp)), the parameters are a $(typeof(x)) and " *
+                            "the optimizer state is a $(typeof(opt.state)): a training step takes " *
+                            "parameters and a gradient of the element type `opt` was built for."))
+    end
     _check_shape(x, dp)
+    e = _check_epoch(epoch)
     foreachparameters((xᵢ, dpᵢ) -> _check_gradient(leafmethod(opt.method, xᵢ), dpᵢ), x, dp)
     # `opt.cache` leads the walk: a wrapped leaf's workspace and gradient buffer are trees of one
     # leaf, handed over whole
@@ -41,8 +49,9 @@ function optimization_step!(
         dp) do cacheᵢ, stateᵢ, wsᵢ, bufferᵢ, xᵢ, dpᵢ
         leaf = TrainingOptimizer(
             leafmethod(opt.method, xᵢ), cacheᵢ, stateᵢ, opt.linesearch,
-            opt.retraction, wsᵢ, bufferᵢ, opt.observer)
-        optimization_step!(_leaf_solution(xᵢ), leaf, _leaf_like(xᵢ, dpᵢ))
+            opt.retraction, wsᵢ, bufferᵢ, opt.observer, opt.epoch)
+        _step_leaf!(_leaf_solution(xᵢ), leaf, _leaf_like(xᵢ, dpᵢ), e)
     end
+    isnothing(e) || (opt.epoch[] = e)
     x
 end

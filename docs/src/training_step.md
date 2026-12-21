@@ -39,7 +39,7 @@ opt.method
 ```
 
 `linesearch` is the step size. A number is a fixed step size, `Static(η)`. A
-[`DecayingStatic`](@ref) is a step size that decays geometrically with the iteration number, and
+[`DecayingStatic`](@ref) is a step size that decays geometrically with the schedule index, and
 [`AdamOptimizerWithDecay`](@ref) pairs it with [`Adam`](@ref):
 
 ```@example training_step
@@ -47,6 +47,15 @@ y = rand(StiefelManifold{Float32}, 5, 2)
 opt = TrainingOptimizer(y; AdamOptimizerWithDecay(100; η₁ = 1e-2, η₂ = 1e-4)...)
 GeometricOptimizers.step_size(opt.linesearch, 1)
 ```
+
+[`optimization_step!`](@ref) accepts an optional fourth argument `epoch`, counted from `1`, as the
+schedule index. A training loop passes `epoch` on every minibatch of epoch `epoch`: the step size
+stays constant at ``\gamma^{\text{epoch}}\eta_1`` inside the epoch and reaches ``\eta_2`` at epoch
+`n`, while `opt.state`'s iteration counter and Adam's bias correction keep counting minibatch steps.
+[`GeometricOptimizers.epoch_number`](@ref)`(opt)` returns the stored epoch index — `0` initially,
+advancing on the first successful epoch-indexed step of an epoch — so a second training loop on the
+same `opt` resumes at `epoch_number(opt) + 1`. Calling `optimization_step!(x, opt, dp)` without
+`epoch` reads the iteration counter and leaves the stored epoch index unchanged.
 
 Without `linesearch`, the step size is [`default_step_size`](@ref)`(algorithm)`: `1e-2` for the
 gradient and the momentum method, and `1e-3` for the Adam methods.

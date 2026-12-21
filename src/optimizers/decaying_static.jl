@@ -22,6 +22,15 @@ also how `GeometricMachineLearning`'s `AdamOptimizerWithDecay` counts, which is 
 [`AdamOptimizerWithDecay`](@ref) reproduce it step for step (`test/optimizers/decaying_static.jl`
 asserts this against a live solve).
 
+In a training loop that calls [`optimization_step!`](@ref)`(x, opt, dp, epoch)` with an explicit
+epoch index counted from `1`, the schedule reads `epoch` instead of the iteration number: every
+minibatch of epoch `k` takes ``\alpha(k) = \gamma^k\eta_1``, the first epoch runs at
+``\gamma\eta_1``, and epoch `n` runs at ``\eta_2``. The stored epoch index on `opt`, read by
+[`epoch_number`](@ref)`(opt)`, starts at `0` and advances at the start of an epoch (on its first
+successful epoch-indexed step), so a second training call on the same `opt` resumes at
+`epoch_number(opt) + 1`. A direct 3-argument `optimization_step!(x, opt, dp)` without an index
+reads the iteration number and leaves the stored epoch index unchanged.
+
 # Why this exists
 
 [`Adam`](@ref) produces a direction of magnitude ``\approx{}1`` per component whatever the gradient
@@ -80,8 +89,9 @@ end
 """
     step_size(schedule, t)
 
-The step size a training step takes in iteration `t`, where `t` is the iteration number the state
-reports — so `t = 1` for the first step.
+The step size at schedule index `t`, counted from `1` — the iteration number in [`solve!`](@ref)
+and in a direct 3-argument [`optimization_step!`](@ref), or the epoch index passed to
+`optimization_step!(x, opt, dp, epoch)`.
 
 For a [`SimpleSolvers.Static`](@extref) this is its `α` at every `t`. For a [`DecayingStatic`](@ref)
 it is ``\\gamma^t\\eta_1``, and `t = 0` evaluates the schedule at a point no solve asks for (see the
@@ -140,8 +150,12 @@ than splatting it twice.
 
 There is no new type here and no schedule of its own: this is exactly `Adam()` and
 `DecayingStatic(; η₁, η₂, n = n_epochs)`, under the name of `GeometricMachineLearning`'s pairing.
-Neither carries the element type of the parameters; the optimizer converts both. The schedule
-advances once per [`optimization_step!`](@ref).
+Neither carries the element type of the parameters; the optimizer converts both. In a training loop
+that passes the epoch index to [`optimization_step!`](@ref)`(x, opt, dp, epoch)`, the schedule
+advances once per epoch, holds the step size constant across the minibatches of an epoch, and
+reaches `η₂` at epoch `n_epochs`, while Adam's bias correction continues to count minibatch steps.
+In [`solve!`](@ref) or a direct 3-argument `optimization_step!(x, opt, dp)`, the schedule advances
+once per step.
 
 # Why it exists
 

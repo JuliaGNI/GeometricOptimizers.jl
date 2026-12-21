@@ -10,6 +10,24 @@ breaking release).
 
 ### Added
 
+- **Per-epoch learning-rate scheduling for `optimization_step!` and stored epoch index on
+  `TrainingOptimizer`.** `optimization_step!(x, opt, dp[, epoch])` accepts an optional positive
+  integer schedule index `epoch` on every method (`FirstOrderMethod`, `DirectStiefelMethod`,
+  `CompositeMethod`, and the element-type mismatch fallback), rejecting non-positive integers and
+  `Bool` values with an `ArgumentError` before any state moves. When `epoch` is passed,
+  `step_size(opt.linesearch, epoch)` drives the schedule—holding the step size constant across all
+  minibatches of an epoch (`γ^k η₁` in epoch `k` and `η₂` at epoch `n` under `DecayingStatic`)—while
+  `state.iterations` and Adam's bias correction continue to count minibatch steps.
+  `TrainingOptimizer` stores the epoch index, read by `public epoch_number(opt)`: it starts at `0`,
+  advances on the first successful epoch-indexed step of an epoch, and stays unchanged on refused
+  steps or 3-argument calls, so a second training loop on the same optimizer resumes at
+  `epoch_number(opt) + 1`. Omitting `epoch` (or passing `nothing`) preserves direct step-based
+  behavior and iterates, and `solve!` is unchanged; trained results will change once a training
+  loop (such as `GeometricMachineLearning.train!`) passes `epoch` rather than letting
+  `DecayingStatic` advance per minibatch. This closes **K49** (removed from `KNOWN_ISSUES.md`):
+  passing the epoch index resolves the minibatch-versus-epoch mismatch that drove multi-batch
+  training loops past the horizon `n`, while the intentional lack of a floor past `n` remains
+  documented on `DecayingStatic`.
 - **Testsets for the claims of Formal's registry on the BFGS and DFP updates.**
   `test/optimizers/quasi_newton_secant_tests.jl` holds one testset per claim:
   `claim:go:bfgs-update`, `claim:go:dfp-update`, `claim:go:bfgs-secant`, `claim:go:dfp-secant`,

@@ -273,9 +273,10 @@ include("manifold_optimizers/direct_scalar_moment_adam_optimizer.jl")
 include("manifold_optimizers/factored_stiefel_adam_optimizer.jl")
 
 # The training step: one step per minibatch, with a gradient the caller computed and a fixed or
-# scheduled step size. `step_size` and `default_step_size` are how that step size is read and chosen.
+# scheduled step size. `step_size`, `default_step_size` and `epoch_number` are how that step size
+# and the stored epoch index are read and chosen.
 export TrainingOptimizer, optimization_step!
-public PrecomputedGradient, step_size, default_step_size
+public PrecomputedGradient, step_size, default_step_size, epoch_number
 include("optimizers/training_optimizer.jl")
 
 # The training optimizer of `CompositeMethod`, which needs everything above.
