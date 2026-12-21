@@ -127,6 +127,15 @@ struct TrainingOptimizer{MT <: Union{FirstOrderMethod, CompositeMethod}, CT, ST,
     epoch::Base.RefValue{Int}
 end
 
+function TrainingOptimizer{MT, CT, ST, LT, RT, WT, BT, OT}(
+        method, cache, state, linesearch, retraction, workspace, gradient_buffer,
+        observer) where {MT <: Union{FirstOrderMethod, CompositeMethod}, CT, ST,
+        LT <: Union{Static, DecayingStatic}, RT <: AbstractRetraction, WT, BT, OT}
+    TrainingOptimizer{MT, CT, ST, LT, RT, WT, BT, OT}(
+        method, cache, state, linesearch, retraction, workspace, gradient_buffer,
+        observer, Ref(0))
+end
+
 function TrainingOptimizer(method, cache, state, linesearch, retraction, workspace,
         gradient_buffer, observer)
     TrainingOptimizer(method, cache, state, linesearch, retraction, workspace,

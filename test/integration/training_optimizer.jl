@@ -3,7 +3,7 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: section, solution, iteration_number, step_size, step_observer,
-                           default_step_size,
+                           default_step_size, epoch_number,
                            PrecomputedGradient, DecayingStatic, AdamOptimizerWithDecay
 using NeuralNetworkParameters: flatten, mapparameters, params
 using LinearAlgebra: norm
@@ -364,4 +364,23 @@ end
     end
     @test _flat(y) == _flat(x)
     @test _flat(x) != _flat(_parameters(Float32, :network))
+end
+
+@testset "eight-argument positional TrainingOptimizer constructors start at epoch 0, $T" for T in REAL_ELTYPES
+    x = _parameters(T, :vector)
+    opt = TrainingOptimizer(x; algorithm = Adam())
+    fields = (opt.method, opt.cache, opt.state, opt.linesearch, opt.retraction,
+        opt.workspace, opt.gradient_buffer, opt.observer)
+    OptT = typeof(opt)
+    opt_unparam = @inferred TrainingOptimizer(fields...)
+    opt_param = @inferred OptT(fields...)
+    @test opt_unparam isa OptT
+    @test opt_param isa OptT
+    @test epoch_number(opt_unparam) == 0
+    @test epoch_number(opt_param) == 0
+    @test opt_param.epoch !== opt.epoch
+    @test opt_unparam.epoch !== opt.epoch
+    optimization_step!(x, opt_param, _gradient(x), 2)
+    @test epoch_number(opt_param) == 2
+    @test epoch_number(opt) == 0
 end
