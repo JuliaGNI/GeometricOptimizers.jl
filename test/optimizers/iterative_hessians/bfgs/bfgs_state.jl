@@ -31,8 +31,12 @@ function stepped(lift, ::Type{T}, N, retraction) where {T}
     (opt = opt, state = state, x = x, f = value(problem(opt), x))
 end
 
-function _measured_update!(state, opt, x, f)
-    (update!(state, opt, x, f); @allocated update!(state, opt, x, f))
+# `update!` transports `section(state)` in place, so each of the 5 warm readings starts from a
+# fresh copy of `state`.
+function _measured_update!(state, opt, x, f, n::Int = 5)
+    minimum(1:n) do _
+        min_allocated(1, update!, deepcopy(state), opt, x, f)
+    end
 end
 
 @testset "one BFGS state update allocates the same at N = 40 and N = 400, $lift, $T" for lift in (:Stiefel,
@@ -43,8 +47,11 @@ end
     # 6 400 bytes in `Float32`, well above it
     for retraction in (Cayley(), Geodesic())
         small, large = stepped(lift, T, 40, retraction), stepped(lift, T, 400, retraction)
+        before_λ = copy(section(large.state).λ)
         @test n_independent(_measured_update!(small.state, small.opt, small.x, small.f),
             _measured_update!(large.state, large.opt, large.x, large.f))
+        @test section(large.state).λ == before_λ
+        @test min_allocated(collect, large.x.A) > 0
         @test eltype(section(large.state).Y) == T
     end
 end

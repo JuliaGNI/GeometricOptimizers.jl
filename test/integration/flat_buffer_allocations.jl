@@ -19,14 +19,9 @@
 #   * `outer!` and `_flat_mul!` genuinely need the flat form, so `QuasiNewtonCache` carries buffers
 #     to write into. See `_flat_scratch`.
 #
-# `@allocated` is **inside** each `_measured_*` function throughout, never in the `@testset` body, and
-# each of them warms the call before measuring it. That is not fussiness. A `@testset` body is a
-# closure and a `for` inside one captures its loop variables, so an `@allocated` written there boxes
-# the arguments on the way in and reports the box. This file used to be written that way -- the call
-# in a function, the `@allocated` in the testset -- and every one of the twelve assertions below
-# passed on Julia 1.13, where the boxes are elided, and failed on 1.11, where they are not: 16 bytes
-# for `_dot`, 32 for the secant pair. Nothing in `src/` was wrong; the harness was. With the compat
-# floor at 1.11 the file would have failed outright, which is how it was found.
+# Every measurement runs through `min_allocated` from `test/helpers/allocations.jl` (minimum of five
+# warm `@allocated` readings behind a function barrier), never bare inside a `@testset` body, where
+# a captured loop variable can box arguments on entry.
 
 using GeometricOptimizers
 using GeometricOptimizers: _dot, l2norm, solution_scale, _manifold_αmax, update!,
@@ -46,6 +41,7 @@ using LinearAlgebra: dot
 using Test
 import Random
 include("../helpers/eltypes.jl")
+include("../helpers/allocations.jl")
 
 const N, n, m = 6, 3, 4
 
@@ -203,10 +199,31 @@ end
 end
 
 # The measurement the fix exists for. `_dot` allocated two flat vectors per call and now allocates
-# nothing, for every shape. The warm-up call is the first statement of the function so that the
-# `@allocated` beside it sees a compiled `_dot`; see the note at the head of this file for why it
-# cannot be written in the testset.
-_measured_dot(a, b) = (_dot(a, b); @allocated _dot(a, b))
+# nothing, for every shape. Every measurement runs through `min_allocated` from
+# `test/helpers/allocations.jl` (minimum of 5 warm readings behind a function barrier).
+_measured_dot(a, b) = min_allocated(_dot, a, b)
+
+@testset "min_allocated takes the minimum of n warm readings" begin
+    calls = Ref(0)
+    function spiky(x, spike_on::Int; scale::Float64 = 1.0)
+        calls[] += 1
+        if calls[] == spike_on
+            sink = Vector{Float64}(undef, 256)
+            return sink[1] * scale
+        end
+        return x[1] * scale
+    end
+    x = ones(Float64, 4)
+    # 1 warm-up + 5 readings by default; a spike on one measured call does not fail the minimum
+    @test min_allocated(spiky, x, 3; scale = 2.0) == 0
+    @test calls[] == 6
+    # custom `n`: 1 warm-up + 3 readings
+    calls[] = 0
+    @test min_allocated(3, spiky, x, 2; scale = 2.0) == 0
+    @test calls[] == 4
+    # persistent allocation is reported
+    @test min_allocated(collect, x) > 0
+end
 
 @testset "_dot allocates nothing, $T" for T in REAL_ELTYPES
     for (name, a, b) in (("lift", lift(T, 1), lift(T, 11)),
@@ -241,15 +258,14 @@ end
 # of the two pirated methods of issue #16 group 1 -- and `vec` of a `Matrix` allocates the reshape
 # wrapper. `GeometricBase` 0.14.9 takes `L2norm(x::AbstractArray)` where it had `AbstractVector`, so
 # both pirated methods are deleted and no `vec` is taken. The exact zero is the point of asserting it.
-_measured_norm(a) = (l2norm(a); @allocated l2norm(a))
+_measured_norm(a) = min_allocated(l2norm, a)
 
 # The elementwise primitives, which every `update!` and every `OptimizerStatus` runs. Each walks the
 # set down to the free parameters with `mapstorage!`; one that took the flattening instead would
-# allocate two flat vectors per call. A barrier of fixed arity per call shape, and not a `Vararg`
-# splat, which Julia 1.11 boxes.
-_measured2(f::F, a, b) where {F} = (f(a, b); @allocated f(a, b))
-_measured3(f::F, a, b, c) where {F} = (f(a, b, c); @allocated f(a, b, c))
-_measured4(f::F, a, b, c, d) where {F} = (f(a, b, c, d); @allocated f(a, b, c, d))
+# allocate two flat vectors per call.
+_measured2(f::F, a, b) where {F} = min_allocated(f, a, b)
+_measured3(f::F, a, b, c) where {F} = min_allocated(f, a, b, c)
+_measured4(f::F, a, b, c, d) where {F} = min_allocated(f, a, b, c, d)
 
 function primitive_set(::Type{T}, seed) where {T}
     rng = Random.Xoshiro(seed)
@@ -283,8 +299,8 @@ end
 # `solution_scale` shares `_sumsq_leaves` with `l2norm` and differs only in the leaf function, and
 # `_manifold_αmax` is the fourth of the folds this release replaced -- the one issue #70's count of
 # three omitted, and the only one on the per-iteration path. Neither was pinned here before.
-_measured_scale(a) = (solution_scale(a); @allocated solution_scale(a))
-_measured_αmax(a, b, c) = (_manifold_αmax(a, b, c); @allocated _manifold_αmax(a, b, c))
+_measured_scale(a) = min_allocated(solution_scale, a)
+_measured_αmax(a, b, c) = min_allocated(_manifold_αmax, a, b, c)
 
 @testset "the other two folds allocate nothing either, $T" for T in REAL_ELTYPES
     for a in (lift(T, 1), flat_container(T, 1), container(T, 1),
@@ -326,24 +342,24 @@ function container_problem(::Type{T}) where {T}
     end
 end
 
-vector_problem(::Type{T}) where {T} = (randn(Random.Xoshiro(3), T, 12), v -> sum(abs2, v))
+function vector_problem(::Type{T}) where {T}
+    (
+        randn(Random.Xoshiro(3), T, 12), v -> sum(abs2, v) + sum(z -> z^4, v))
+end
 
 # The three sites, directly. Going through `update!` instead would be measuring something else: the
-# `γᵀQγ` and both `outer!`s sit inside the `curvature_is_usable` branch, and calling `update!` twice at
-# one iterate -- which is what a `@allocated` needs, one call to compile and one to measure -- leaves
-# `Δg` identically zero, because the cache advances `state.ḡ` itself as soon as it has used it. The
-# branch is then skipped both times and the figure is the cost of not running it. The end-to-end
+# `γᵀQγ` and both `outer!`s sit inside the `curvature_is_usable` branch, and calling `update!`
+# repeatedly at one iterate -- a warm-up call followed by measured calls -- leaves `Δg` identically
+# zero, because the cache advances `state.ḡ` itself as soon as it has used it. The branch is then
+# skipped on every measured call and the figure is the cost of not running it. The end-to-end
 # figure, taken over a whole `solve!` where the branch does fire, is in the CHANGELOG.
 
-_measured_secant!(c) = (_flat_secant(c); @allocated _flat_secant(c))
+_measured_secant!(c) = min_allocated(_flat_secant, c)
 # the first step of the cache's `update!`, which loads `x` and `δ`
-_measured_update!(c, state, x) = (update!(c, state, x); @allocated update!(c, state, x))
-_measured_outer!(m, a, b) = (outer!(m, a, b); @allocated outer!(m, a, b))
-_measured_quad(γ, Q) = (dot(γ, Q, γ); @allocated dot(γ, Q, γ))
-function _measured_mul!(c, A, b, scratch)
-    (_flat_mul!(c, A, b, scratch);
-        @allocated _flat_mul!(c, A, b, scratch))
-end
+_measured_update!(c, state, x) = min_allocated(update!, c, state, x)
+_measured_outer!(m, a, b) = min_allocated(outer!, m, a, b)
+_measured_quad(γ, Q) = min_allocated(dot, γ, Q, γ)
+_measured_mul!(c, A, b, scratch) = min_allocated(_flat_mul!, c, A, b, scratch)
 
 function quasi_newton_points(::Type{T}) where {T}
     (("Vector", vector_problem(T)[1]),
@@ -386,9 +402,9 @@ end
 #
 # The update runs only where `curvature_is_usable` holds, so the secant pair is set by hand to one for
 # which it does, and `_update_inverse_hessian!` reads it without changing it: the branch runs on the
-# warm-up call and on the measured one. `γ = 2δ` and not `γ = δ`, because with `Q = I` the BFGS
-# correction for `γ = δ` is zero, and the assertion that `Q` changed could then not tell a skipped
-# branch from a taken one. `δ` is a constant fill, which is enough for an allocation count.
+# warm-up call and on each of the five measured calls. `γ = 2δ` and not `γ = δ`, because with `Q = I`
+# the BFGS correction for `γ = δ` is zero, and the assertion that `Q` changed could then not tell a
+# skipped branch from a taken one. `δ` is a constant fill, which is enough for an allocation count.
 @testset "the $(nameof(typeof(algorithm))) update of the inverse Hessian allocates nothing, $T" for T in REAL_ELTYPES,
     algorithm in (BFGS(), DFP())
 
@@ -405,7 +421,7 @@ end
         Q₀ = copy(inverse_hessian(state))
         @test _measured4(_update_inverse_hessian!, algorithm, c, state, ΔxΔg) == 0
         # the branch ran: `Q` is not where it started, and the pair it was taken on is unchanged by
-        # the two calls, so the guard held on both
+        # the six calls, so the guard held on every one
         @test inverse_hessian(state) != Q₀
         @test _dot(c.Δx, c.Δg) == ΔxΔg
         @test eltype(inverse_hessian(state)) == T
@@ -418,7 +434,7 @@ end
 
 # The same sites for `LBFGS`, which forms no `Q`: its update pushes the secant pair, and the product
 # with `Q` is the two-loop recursion. The pair is set by hand as above, so the push runs on the
-# warm-up call and on the measured one, and the memory then holds two pairs.
+# warm-up call and on each of the five measured calls, and the memory then holds six pairs.
 @testset "the LBFGS update and the two-loop recursion allocate nothing, $T" for T in REAL_ELTYPES
     algorithm = LBFGS()
     for (name, x) in quasi_newton_points(T)
@@ -436,10 +452,10 @@ end
 
         @test state.npairs == 0
         @test _measured4(_update_inverse_hessian!, algorithm, c, state, ΔxΔg) == 0
-        @test state.npairs == 2
+        @test state.npairs == 6
         @test eltype(state.ρ) == T
 
-        # `H rhs` with two pairs in memory, through the cache's flat buffers
+        # `H rhs` with six pairs in memory, through the cache's flat buffers
         _copyto!(rhs(c), c.Δg)
         _fill!(direction(c), T(NaN))
         @test _measured3(_apply_inverse_hessian!, direction(c), c, state) == 0
@@ -486,22 +502,9 @@ function retraction_fixture(::Type{T}, LT, N, n) where {T}
     (B = B, Λ = GlobalSection(Y), Λ₂ = GlobalSection(Y), ws = retraction_workspace(Y))
 end
 
-# `@allocated` inside the function and the call warmed first, for the reason the head of this file
-# gives.
-function _measured_retraction(ws, R, B)
-    retraction_matrix!(ws, R, B)
-    @allocated retraction_matrix!(ws, R, B)
-end
-
-function _measured_lift_factors(ws, B)
-    lift_factors!(ws, B)
-    @allocated lift_factors!(ws, B)
-end
-
-function _measured_update_section(Λ₂, Λ, B, R, ws)
-    update_section!(Λ₂, Λ, B, R, ws)
-    @allocated update_section!(Λ₂, Λ, B, R, ws)
-end
+_measured_retraction(ws, R, B) = min_allocated(retraction_matrix!, ws, R, B)
+_measured_lift_factors(ws, B) = min_allocated(lift_factors!, ws, B)
+_measured_update_section(Λ₂, Λ, B, R, ws) = min_allocated(update_section!, Λ₂, Λ, B, R, ws)
 
 # The difference across `N` and not an equality, and the tolerance is the part to read: see
 # `test/helpers/allocations.jl` for why a byte count is compared under a tolerance.
@@ -511,7 +514,6 @@ end
 # 9 600; in `Float32` they are half that, 160 000 and 4 800. The gap between those and 1 024 is what
 # makes this a property and not a ceiling -- a ceiling on the absolute figure would have to sit above
 # 3 792 and so could hide an `N × 2n` temporary entirely.
-include("../helpers/allocations.jl")
 
 @testset "the retraction of a $LT does not grow with N, $T" for T in REAL_ELTYPES,
     LT in LIFT_TYPES
@@ -622,27 +624,33 @@ function _step!(x, state, opt)
     f
 end
 
-# The measurement is a one-line function whose arguments are all parameters, and the optimizer is
-# built by the caller below -- the same separation the head of this file insists on, for the same
-# reason and with the same number. A construction inside the measuring function captures into a
-# `Core.Box` that Julia 1.11 does not elide and 1.13 does, which reads as **16 bytes** on the older
-# version and 0 on the newer -- a property of the measurement and not of `src/`. `solver_step!`
-# itself allocates nothing on either version, and neither does `trial_iterate!` with a workspace.
-_measured_step(x, state, opt) = (_step!(x, state, opt); @allocated _step!(x, state, opt))
+# Each of the five warm readings resets `(x, state, opt)` to a fresh copy before the warm-up step
+# and the measured step so calls 2..5 never measure a converged iterate.
+function _measured_step(x, state, opt, n::Int = 5)
+    minimum(1:n) do _
+        min_allocated(1, _step!, deepcopy(x), deepcopy(state), deepcopy(opt))
+    end
+end
 
 function _euclidean_step(x, F, algorithm)
     Random.seed!(1234)
-    opt = Optimizer(x, F; algorithm = algorithm, max_iterations = 10_000)
-    state = OptimizerState(algorithm, x)
+    opt = Optimizer(copy(x), F; algorithm = algorithm, max_iterations = 10_000)
+    state = OptimizerState(algorithm, copy(x))
     initialize_state!(state)
 
-    _measured_step(x, state, opt)
+    bytes = _measured_step(x, state, opt)
+    _step!(x, state, opt)
+    x_after_one = copy(x)
+    _step!(x, state, opt)
+    (bytes = bytes, moved = x != x_after_one)
 end
 
 @testset "a Euclidean iteration of $(nameof(typeof(algorithm))) allocates nothing, $T" for T in REAL_ELTYPES,
     algorithm in (BFGS(), DFP(), LBFGS(), GradientMethod())
 
     x, F = vector_problem(T)
-    @test _euclidean_step(x, F, algorithm) == 0
+    res = _euclidean_step(x, F, algorithm)
+    @test res.moved
+    @test res.bytes == 0
     @test eltype(x) == eltype(F(x)) == T
 end

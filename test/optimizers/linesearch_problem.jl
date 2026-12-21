@@ -45,9 +45,8 @@ end
 
 function _measured_slope(
         gradient_instance, cache, retraction, α, differential, workspace, lift)
-    trial_slope(gradient_instance, cache, retraction, α, differential, workspace, lift)
-    @allocated trial_slope(
-        gradient_instance, cache, retraction, α, differential, workspace, lift)
+    min_allocated(
+        trial_slope, gradient_instance, cache, retraction, α, differential, workspace, lift)
 end
 
 function measured_slope(f, α)
@@ -84,13 +83,11 @@ end
 # `test/helpers/allocations.jl`, so the fixture is at `N = 40`, where one of those `N × N` buffers is
 # 6 400 bytes in `Float32`; at `N = 6` it would be 144, below the tolerance.
 function _measured_derivative(D, α, params)
-    D(α, params)
-    @allocated D(α, params)
+    min_allocated(D, α, params)
 end
 
 function _measured_move(cache, params, α, workspace, scaled)
-    trial_iterate!(cache, params, α, Cayley(), workspace, scaled)
-    @allocated trial_iterate!(cache, params, α, Cayley(), workspace, scaled)
+    min_allocated(trial_iterate!, cache, params, α, Cayley(), workspace, scaled)
 end
 
 measured_move(f, α) = _measured_move(f.cache, f.params, α, f.workspace, f.scaled)
@@ -106,6 +103,7 @@ beyond_move(f, D, α) = _measured_derivative(D, α, f.params) - measured_move(f,
     @test n_independent(beyond_move(f, D, T(0.5)), beyond_move(f, D, zero(T)))
     @test n_independent(_measured_derivative(D, T(0.5), f.params),
         measured_move(f, T(0.5)) + measured_slope(f, T(0.5)))
+    @test min_allocated(retraction_differential, Cayley(), direction(f.cache), T(0.5)) > 0
     @test D(T(0.5), f.params) isa T
 end
 

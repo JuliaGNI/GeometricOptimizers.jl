@@ -265,14 +265,14 @@ end
         # A `GlobalSection` of this point holds an `M × (M - k)` matrix and its `qr` an `M × M` one,
         # 2 MB in `Float64`; the caches, the state and the workspace hold `O(Mk + k²)`, about
         # 16 `M × k` matrices, 128 kB in `Float64`. A quarter of one `M × M` matrix lies between.
-        build(m, Y) = TrainingOptimizer(Y; algorithm = m())
-        build(method, Y)
-        @test (@allocated build(method, Y)) < M^2 * sizeof(T) ÷ 4
-        @test (@allocated OptimizerCache(method(), Y)) < M^2 * sizeof(T) ÷ 4
-        @test (@allocated OptimizerState(method(), Y)) < M^2 * sizeof(T) ÷ 4
+        m = method()
+        build(alg, Y) = TrainingOptimizer(Y; algorithm = alg)
+        @test min_allocated(build, m, Y) < M^2 * sizeof(T) ÷ 4
+        @test min_allocated(OptimizerCache, m, Y) < M^2 * sizeof(T) ÷ 4
+        @test min_allocated(OptimizerState, m, Y) < M^2 * sizeof(T) ÷ 4
     end
     # the control: the bound is below what one `GlobalSection` allocates
-    @test (@allocated GlobalSection(Y)) > M^2 * sizeof(T) ÷ 4
+    @test min_allocated(GlobalSection, Y) > M^2 * sizeof(T) ÷ 4
 end
 
 @testset "another retraction than Cayley is refused, $T" for T in REAL_ELTYPES
@@ -629,9 +629,10 @@ function mixed_gradient(ps, seed)
                 W = randn(rng, eltype(ps.L2.W), 5, 3), b = randn(rng, eltype(ps.L2.b), 5)))))
 end
 
-function step_allocations(x::X, opt::O, dp::D) where {X, O, D}
-    optimization_step!(x, opt, dp)
-    @allocated optimization_step!(x, opt, dp)
+function step_allocations(x::X, opt::O, dp::D, n::Int = 5) where {X, O, D}
+    minimum(1:n) do _
+        min_allocated(1, optimization_step!, deepcopy(x), deepcopy(opt), dp)
+    end
 end
 
 @testset "a CompositeMethod steps a Stiefel leaf with $(nameof(stiefel)), $T" for T in REAL_ELTYPES,

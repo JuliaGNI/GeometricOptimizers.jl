@@ -12,6 +12,7 @@ using GeometricOptimizers: global_section, global_rep
 import Random
 
 include("../helpers/eltypes.jl")
+include("../helpers/allocations.jl")
 
 # `GlobalSection` draws its completion from the global generator
 Random.seed!(1234)
@@ -86,8 +87,6 @@ end
     end
 end
 
-rgrad!_allocations(Δ, S, Y, ∇L) = (rgrad!(Δ, S, Y, ∇L); @allocated rgrad!(Δ, S, Y, ∇L))
-
 # The reference is the out-of-place `rgrad`; the two group the same products, so they agree to
 # round-off. A sign or a transpose slip in `rgrad!` is an `O(1)` difference.
 @testset "rgrad! writes rgrad into its buffers, $T" for T in REAL_ELTYPES
@@ -97,5 +96,6 @@ rgrad!_allocations(Δ, S, Y, ∇L) = (rgrad!(Δ, S, Y, ∇L); @allocated rgrad!(
     Δ, S = zeros(T, 12, 4), zeros(T, 4, 4)
     @test rgrad!(Δ, S, Y, ∇L) === Δ
     @test isapprox(Δ, rgrad(Y, ∇L); rtol = 8eps(T))
-    @test rgrad!_allocations(Δ, S, Y, ∇L) == 0
+    @test min_allocated(rgrad!, Δ, S, Y, ∇L) == 0
+    @test min_allocated(rgrad, Y, ∇L) > 0
 end

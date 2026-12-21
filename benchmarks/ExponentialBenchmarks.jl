@@ -373,20 +373,29 @@ end
     nothing
 end
 
+function _min_allocated(n::Int, scratch, X::AbstractMatrix, kernel::ExponentialKernel,
+        balance::Bool, θ)
+    discard!(scratch, X, kernel, balance, θ)
+    bytes = typemax(Int)
+    for _ in 1:n
+        bytes = min(bytes, @allocated discard!(scratch, X, kernel, balance, θ))
+    end
+    bytes
+end
+
 """
     allocation_rows(; N = 200, n = 10, lift = 6, θ = THETA, variants = VARIANTS, kwargs...)
 
-The bytes one ``\\mathfrak{A}`` allocates in a preallocated scratch, per variant. Deterministic, and
-`0` for every variant that the shipped algorithms use.
+The bytes one ``\\mathfrak{A}`` allocates in a preallocated scratch, per variant, as the minimum
+of 5 warm readings. Deterministic, and `0` for every variant that the shipped algorithms use.
 """
 function allocation_rows(; N::Integer = 200, n::Integer = 10, lift::Integer = 6, θ = THETA,
         variants = VARIANTS, kwargs...)
     X = reduced(lift_sweep(Float64, N, n; kwargs...)[lift])
     scratch = shared_scratch(X)
     map(variants) do (kernel, balance)
-        discard!(scratch, X, kernel, balance, θ)
         (variant = variant_label((kernel, balance)),
-            bytes = @allocated discard!(scratch, X, kernel, balance, θ))
+            bytes = _min_allocated(5, scratch, X, kernel, balance, θ))
     end
 end
 

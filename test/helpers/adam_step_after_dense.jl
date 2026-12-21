@@ -27,6 +27,6 @@ for T in (Float32, Float64), (name, W) in weights(T)
         "nested" => NetworkParameters((L1 = (W = W(), b = randn(Xoshiro(3), T, 16)),)))
         dp = random_gradient(x)
         opt = TrainingOptimizer(x; algorithm = Adam())
-        println("$T $name $shape: ", minimum(step_allocations(x, opt, dp) for _ in 1:3))
+        println("$T $name $shape: ", step_allocations(x, opt, dp))
     end
 end
