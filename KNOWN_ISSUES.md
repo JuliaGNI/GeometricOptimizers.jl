@@ -1216,7 +1216,7 @@ Not a defect in the code; a thing a later reader would otherwise have to redisco
 ### K67 · `test/manifold_optimizers/direct_stiefel_optimizers.jl` duplicates `step_allocations` from `test/helpers/parameter_set_step.jl`
 
 - location: `test/manifold_optimizers/direct_stiefel_optimizers.jl` `function step_allocations(`
-- kind: dead code
+- kind: defect
 - found: 2026-12-21
 - evidence: `test/manifold_optimizers/direct_stiefel_optimizers.jl` defines its own
   `step_allocations(x::X, opt::O, dp::D, n::Int = 5)` with the same body as `step_allocations` in

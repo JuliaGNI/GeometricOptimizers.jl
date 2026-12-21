@@ -219,7 +219,8 @@ _measured_dot(a, b) = min_allocated(_dot, a, b)
     end
     x = ones(Float64, 4)
     # 1 warm-up + 5 readings by default; a spike on the first, an interior, or the final measured
-    # call does not fail the minimum, and required keywords (including `n`) forward to every call
+    # call does not fail the minimum, required keywords forward on every call, and the last sees
+    # `n = 7`
     for spike_on in (2, 3, 6)
         calls[] = 0
         seen_n[] = 0
@@ -227,7 +228,8 @@ _measured_dot(a, b) = min_allocated(_dot, a, b)
         @test calls[] == 6
         @test seen_n[] == 7
     end
-    # custom positional `n`: 1 warm-up + 3 readings; keyword `n` forwards to `spiky` unchanged
+    # custom positional `n`: 1 warm-up + 3 readings; required keywords forward, with `n = 7` on the
+    # last call
     for spike_on in (2, 4)
         calls[] = 0
         seen_n[] = 0
