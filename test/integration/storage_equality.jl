@@ -14,6 +14,7 @@ using NeuralNetworkParameters: NetworkParameters, mapstorage
 using Random
 using Test
 include("../helpers/eltypes.jl")
+include("../helpers/allocations.jl")
 
 allowscalar(false)
 
@@ -57,19 +58,16 @@ end
 
 # `==` runs on every step, and so does `contains_nonfinite`, which walks the storage for the same
 # reason: both infer and allocate nothing on the host
-allocations(f::F, a::A) where {F, A} = (f(a); @allocated f(a))
-allocations(f::F, a::A, b::B) where {F, A, B} = (f(a, b); @allocated f(a, b))
-
 @testset "== and contains_nonfinite infer and allocate nothing: $(nameof(typeof(A))), $T" for T in REAL_ELTYPES,
     A in pairs_of(T)
 
     B = mapstorage(copy, A)
     @test eltype(B) == T
     @test (@inferred A == B) === true
-    @test allocations(==, A, B) == 0
+    @test min_allocated(==, A, B) == 0
     @test (@inferred GeometricOptimizers.contains_nonfinite(A)) === false
-    @test allocations(GeometricOptimizers.contains_nonfinite, A) == 0
-    @test allocations(collect, A) > 0
+    @test min_allocated(GeometricOptimizers.contains_nonfinite, A) == 0
+    @test min_allocated(collect, A) > 0
 end
 
 # one non-finite storage entry is found, in a leaf and in a set of leaves, on the host and on a

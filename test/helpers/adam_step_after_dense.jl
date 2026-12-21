@@ -2,7 +2,7 @@
 # sets of one weight and a bias, a dense weight first, then each vector-storage weight. Whether the walk
 # over the leaves specialises on a function it is handed can depend on what the process compiled
 # before, so the order is fixed here and the process is fresh. Prints one line per set: its name and
-# the bytes of one step after warm-up, behind a function barrier.
+# the minimum bytes of five warm steps from fresh copies, behind a function barrier.
 using GeometricOptimizers
 using NeuralNetworkParameters: NetworkParameters
 using Random: Xoshiro
@@ -27,6 +27,6 @@ for T in (Float32, Float64), (name, W) in weights(T)
         "nested" => NetworkParameters((L1 = (W = W(), b = randn(Xoshiro(3), T, 16)),)))
         dp = random_gradient(x)
         opt = TrainingOptimizer(x; algorithm = Adam())
-        println("$T $name $shape: ", minimum(step_allocations(x, opt, dp) for _ in 1:3))
+        println("$T $name $shape: ", step_allocations(x, opt, dp))
     end
 end

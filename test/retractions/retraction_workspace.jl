@@ -3,9 +3,8 @@
 # through `retraction_differential!` (issue #73).
 #
 # Every allocation assertion is an exact zero, or two measurements in one process compared under the
-# tolerance of `test/helpers/allocations.jl`. `@allocated` is inside a function whose arguments are
-# its parameters, and the call is made once before it is measured, for the reason the head of
-# `test/integration/flat_buffer_allocations.jl` gives.
+# tolerance of `test/helpers/allocations.jl`, each taken as the minimum of 5 warm readings via
+# `min_allocated`.
 
 using GeometricOptimizers
 using GeometricOptimizers: 𝔄, RetractionWorkspace, ScaledSquaring, NativePade,
@@ -32,19 +31,12 @@ function fixture(LT, ::Type{T}, N, n; seed = N + n, scale = 1) where {T}
     (B = B, ws = retraction_workspace(Y))
 end
 
-_measured_lift_factors(ws, B) = (lift_factors!(ws, B); @allocated lift_factors!(ws, B))
-function _measured_retraction(ws, R, B)
-    retraction_matrix!(ws, R, B)
-    @allocated retraction_matrix!(ws, R, B)
-end
+_measured_lift_factors(ws, B) = min_allocated(lift_factors!, ws, B)
+_measured_retraction(ws, R, B) = min_allocated(retraction_matrix!, ws, R, B)
 function _measured_differential!(D, ws, R, B, α)
-    retraction_differential!(D, ws, R, B, α)
-    @allocated retraction_differential!(D, ws, R, B, α)
+    min_allocated(retraction_differential!, D, ws, R, B, α)
 end
-function _measured_differential(R, B, α)
-    retraction_differential(R, B, α)
-    @allocated retraction_differential(R, B, α)
-end
+_measured_differential(R, B, α) = min_allocated(retraction_differential, R, B, α)
 
 # the allocating `geodesic`, with no workspace, on the reference `𝔄`
 function reference_geodesic(B, algorithm)

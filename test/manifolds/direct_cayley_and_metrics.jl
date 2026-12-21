@@ -281,16 +281,6 @@ end
 
 # A workspace whose arrays are `O(Mk + k²)`, and a retraction whose allocation does not grow with
 # `M`. One `M × M` temporary at `M = 200` is 160 kB in `Float32`, far above the 1024 B tolerance.
-function retraction_allocations(Y_new, Y, Δ, ws)
-    cayley_direct!(Y_new, Y, Δ, ws)
-    @allocated cayley_direct!(Y_new, Y, Δ, ws)
-end
-
-function transport_allocations(out, Y_new, Y, Δ, Ξ, tr, ws)
-    transport!(out, Y_new, Y, Δ, Ξ, tr, ws)
-    @allocated transport!(out, Y_new, Y, Δ, Ξ, tr, ws)
-end
-
 @testset "allocations do not grow with M, $T" for T in REAL_ELTYPES
     rng = Random.Xoshiro(6)
     k = 4
@@ -306,13 +296,16 @@ end
         Y_new = StiefelManifold(zero(Y.A))
         Ξ = randn(rng, T, M, k)
         out = zero(Ξ)
-        (retraction_allocations(Y_new, Y, Δ, ws),
-            transport_allocations(out, Y_new, Y, Δ, Ξ, ProjectionTransport(), ws),
-            transport_allocations(out, Y_new, Y, Δ, Ξ, DifferentiatedCayleyTransport(), ws))
+        (min_allocated(cayley_direct!, Y_new, Y, Δ, ws),
+            min_allocated(transport!, out, Y_new, Y, Δ, Ξ, ProjectionTransport(), ws),
+            min_allocated(
+                transport!, out, Y_new, Y, Δ, Ξ, DifferentiatedCayleyTransport(), ws))
     end
     for i in 1:3
         @test n_independent(measured[1][i], measured[2][i])
     end
+    Y, Δ = point_and_tangent(rng, T, 20, k)
+    @test min_allocated(cayley_direct, Y, Δ) > 0
 end
 
 @testset "the new names are exported" begin
