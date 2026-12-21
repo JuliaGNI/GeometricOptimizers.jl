@@ -660,8 +660,10 @@ function _euclidean_step(x, F, algorithm)
 
     x_before = copy(x)
     iter_before = state.iterations
+    Δg_before = copy(cache(opt).Δg)
     bytes = _measured_step(x, state, opt)
-    unchanged = (x == x_before && state.iterations == iter_before)
+    unchanged = (x == x_before && state.iterations == iter_before &&
+                 isequal(cache(opt).Δg, Δg_before))
     _step!(x, state, opt)
     x_after_one = copy(x)
     _step!(x, state, opt)

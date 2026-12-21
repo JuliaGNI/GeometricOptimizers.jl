@@ -684,11 +684,19 @@ end
     bytes = map((200, 800)) do M
         ps = mixed_set(T, M)
         opt = TrainingOptimizer(ps; algorithm = composite, linesearch = T(1e-3))
-        ps_before = copy(ps.L1.weight.A)
-        iter_before = opt.state.L1.weight.iterations
+        ps_L1_before = copy(ps.L1.weight.A)
+        ps_L2_W_before = copy(ps.L2.W)
+        ps_L2_b_before = copy(ps.L2.b)
+        iter_L1_before = opt.state.L1.weight.iterations
+        iter_L2_W_before = opt.state.L2.W.iterations
+        iter_L2_b_before = opt.state.L2.b.iterations
         b = step_allocations(ps, opt, mixed_gradient(ps, 1))
-        @test ps.L1.weight.A == ps_before
-        @test opt.state.L1.weight.iterations == iter_before
+        @test ps.L1.weight.A == ps_L1_before
+        @test ps.L2.W == ps_L2_W_before
+        @test ps.L2.b == ps_L2_b_before
+        @test opt.state.L1.weight.iterations == iter_L1_before
+        @test opt.state.L2.W.iterations == iter_L2_W_before
+        @test opt.state.L2.b.iterations == iter_L2_b_before
         b
     end
     @test n_independent(bytes...)

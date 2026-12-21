@@ -54,6 +54,18 @@ const TWO = [(TaylorKernel(), true), (PadeNewtonSchulz(), false)]
 const HANDWRITTEN = [(label = "first", value = 1.5, pair = (0.25, 4.0)),
     (label = "second", value = -20.0, pair = (1.0, 1.0))]
 
+# A test-local kernel that stores a fresh copy of `X` into a caller-visible `Ref`, so the positive
+# allocation control allocates on every Julia version regardless of escape analysis on views.
+struct _AllocatingControlKernel <: GeometricOptimizers.ExponentialKernel
+    sink::Base.RefValue{Matrix{Float64}}
+end
+GeometricOptimizers._kernel_name(::_AllocatingControlKernel) = "AllocatingControl"
+function GeometricOptimizers._scaled_kernel!(
+        scratch, X::AbstractMatrix, k::_AllocatingControlKernel)
+    k.sink[] = copy(X)
+    GeometricOptimizers._scaled_kernel!(scratch, X, TaylorKernel())
+end
+
 @testset "including the file is quiet and runs nothing" begin
     @test isempty(INCLUDE_LOG)
     @test INCLUDE_DRAWS == REFERENCE_DRAWS
@@ -181,14 +193,18 @@ end
     @test norm(EB.series_𝔄(X) - 𝔄(X, AugmentedPade())) / norm(EB.series_𝔄(X)) < 1e-8
 
     # the shipped combinations allocate nothing in a preallocated scratch, which is the claim the
-    # barrier in `discard!` is there to make measurable; `PadeSimpleLU` allocates, as the control
+    # barrier in `discard!` is there to make measurable; `_AllocatingControlKernel` writes a fresh
+    # copy of `X` into a caller-visible `Ref`, so the control allocates on every Julia version
     portable = [(kernel, balance)
                 for kernel in (TaylorKernel(), PadeNewtonSchulz())
                 for balance in (false, true)]
     @test all(row -> row.bytes == 0,
         EB.allocation_rows(; N = 10, n = 2, lift = 1, scales = (6.0,), variants = portable))
-    @test only(EB.allocation_rows(; N = 10, n = 2, lift = 1, scales = (6.0,),
-        variants = [(PadeSimpleLU(), false)])).bytes > 0
+    control = _AllocatingControlKernel(Ref(Matrix{Float64}(undef, 0, 0)))
+    control_row = only(EB.allocation_rows(; N = 10, n = 2, lift = 1, scales = (6.0,),
+        variants = [(control, false)]))
+    @test control_row.bytes >= sizeof(X)
+    @test size(control.sink[]) == size(X)
 
     # nothing outside `timing_rows` reads a clock, so a repeated call gives the same rows
     @test EB.halving_rows(; N = 10, n = 2, scales = (3.0,)) ==

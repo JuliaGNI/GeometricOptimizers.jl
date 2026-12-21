@@ -51,7 +51,7 @@ function measure()
             dp = random_gradient(x)
             opt = TrainingOptimizer(x; kwargs()...)
             optimization_step!(x, opt, dp)
-            bytes = minimum(step_allocations(x, opt, dp) for _ in 1:5)
+            bytes = step_allocations(x, opt, dp)
             time = minimum(@elapsed(optimization_step!(x, opt, dp)) for _ in 1:200)
             println(rpad(name, 29), rpad(T, 9), rpad(setname, 36), lpad(bytes, 9),
                 " bytes/step   ", lpad(round(time * 1e6; digits = 1), 7), " μs/step")
