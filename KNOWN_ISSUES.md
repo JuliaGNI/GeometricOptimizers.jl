@@ -1189,6 +1189,39 @@ Not a defect in the code; a thing a later reader would otherwise have to redisco
   not, so the file now asserts only that error. A stand-in with a host-borrowed `qr` and `eigen`
   that return device arrays would restore the check.
 
+### K65 · `test/optimizers/iterative_hessians/bfgs/bfgs_state.jl` can still fail `n_independent` under multi-threaded BLAS load with `n = 5`
+
+- location: `test/optimizers/iterative_hessians/bfgs/bfgs_state.jl` `function _measured_update!(`
+- kind: found late
+- found: 2026-12-21; limit of the `n = 5` reading count prescribed by §V
+- evidence: under `BLAS.get_num_threads() = 12` and host load 23–26 on Julia 1.13.5,
+  `_measured_update!` (default `n = 5` readings via `minimum(1:n)` over `min_allocated(1, ...)`)
+  failed once in 96 checks (`n_independent(0, 2160)` on `Grassmann`, `Float32`, `Geodesic`). A
+  40-call sweep at `N = 400` showed 16/40 single readings spiking (`[0, 2160, 5472, 144, 2448]`
+  bytes) at 12 BLAS threads (and the same `2160` B spikes on `Stiefel` and `Grassmann` without
+  `deepcopy`), versus 1/40 (`144` B, zero `2160` B spikes) at `BLAS.set_num_threads(1)`. At a 40%
+  single-reading spike rate, five readings still fail roughly 1% of runs (`0.4^5 ≈ 0.01`).
+
+### K66 · `min_allocated(n, f, args...; kw...)` returns `typemax(Int)` for `n ≤ 0` instead of throwing
+
+- location: `test/helpers/allocations.jl` `function min_allocated(n::Int,`
+- kind: defect
+- found: 2026-12-21; limit of the exact body prescribed by §V
+- evidence: calling `min_allocated(0, sum, [1, 2, 3])` or `min_allocated(-1, sum, [1, 2, 3])` runs
+  one warm-up call, skips the `1:n` loop, and returns `typemax(Int)` (`9223372036854775807` on
+  64-bit Julia 1.13.5) with no `n ≥ 1` guard. By contrast, `step_allocations` in
+  `test/helpers/parameter_set_step.jl` throws `ArgumentError: reducing over an empty collection is
+  not allowed` for `n = 0`.
+
+### K67 · `test/manifold_optimizers/direct_stiefel_optimizers.jl` duplicates `step_allocations` from `test/helpers/parameter_set_step.jl`
+
+- location: `test/manifold_optimizers/direct_stiefel_optimizers.jl` `function step_allocations(`
+- kind: dead code
+- found: 2026-12-21
+- evidence: `test/manifold_optimizers/direct_stiefel_optimizers.jl` defines its own
+  `step_allocations(x::X, opt::O, dp::D, n::Int = 5)` with the same body as `step_allocations` in
+  `test/helpers/parameter_set_step.jl` instead of including that helper.
+
 ## I. This package — performance
 
 ### K35 · A training step on a parameter set with a `StiefelManifold` leaf allocates 6 kB in `Float32` and 11 kB in `Float64`

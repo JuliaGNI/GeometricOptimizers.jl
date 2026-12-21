@@ -684,14 +684,24 @@ end
     bytes = map((200, 800)) do M
         ps = mixed_set(T, M)
         opt = TrainingOptimizer(ps; algorithm = composite, linesearch = T(1e-3))
-        step_allocations(ps, opt, mixed_gradient(ps, 1))
+        ps_before = copy(ps.L1.weight.A)
+        iter_before = opt.state.L1.weight.iterations
+        b = step_allocations(ps, opt, mixed_gradient(ps, 1))
+        @test ps.L1.weight.A == ps_before
+        @test opt.state.L1.weight.iterations == iter_before
+        b
     end
     @test n_independent(bytes...)
     for method in METHODS
         bytes = map((200, 800)) do M
             Y = rand(Random.Xoshiro(10), StiefelManifold{T}, M, 4)
             opt = TrainingOptimizer(Y; algorithm = method(), linesearch = T(1e-3))
-            step_allocations(Y, opt, randn(Random.Xoshiro(11), T, M, 4))
+            Y_before = copy(Y.A)
+            iter_before = opt.state.iterations
+            b = step_allocations(Y, opt, randn(Random.Xoshiro(11), T, M, 4))
+            @test Y.A == Y_before
+            @test opt.state.iterations == iter_before
+            b
         end
         @test n_independent(bytes...)
     end
@@ -699,5 +709,9 @@ end
     # `KNOWN_ISSUES.md` records
     Y = rand(Random.Xoshiro(12), StiefelManifold{T}, 200, 4)
     opt = TrainingOptimizer(Y; algorithm = Adam(), linesearch = T(1e-3))
+    Y_before = copy(Y.A)
+    iter_before = opt.state.iterations
     @test step_allocations(Y, opt, randn(Random.Xoshiro(13), T, 200, 4)) > 0
+    @test Y.A == Y_before
+    @test opt.state.iterations == iter_before
 end

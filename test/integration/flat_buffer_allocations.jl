@@ -205,24 +205,42 @@ _measured_dot(a, b) = min_allocated(_dot, a, b)
 
 @testset "min_allocated takes the minimum of n warm readings" begin
     calls = Ref(0)
-    function spiky(x, spike_on::Int; scale::Float64 = 1.0)
+    seen_n = Ref(0)
+    function spiky(x, spike_on::Int; n::Int, scale::Float64, allocate::Bool = false)
         calls[] += 1
-        if calls[] == spike_on
+        seen_n[] = n
+        if allocate || calls[] == spike_on
             sink = Vector{Float64}(undef, 256)
+            sink[1] = x[1]
+            Base.donotdelete(sink)
             return sink[1] * scale
         end
         return x[1] * scale
     end
     x = ones(Float64, 4)
-    # 1 warm-up + 5 readings by default; a spike on one measured call does not fail the minimum
-    @test min_allocated(spiky, x, 3; scale = 2.0) == 0
-    @test calls[] == 6
-    # custom `n`: 1 warm-up + 3 readings
-    calls[] = 0
-    @test min_allocated(3, spiky, x, 2; scale = 2.0) == 0
-    @test calls[] == 4
-    # persistent allocation is reported
+    # 1 warm-up + 5 readings by default; a spike on the first, an interior, or the final measured
+    # call does not fail the minimum, and required keywords (including `n`) forward to every call
+    for spike_on in (2, 3, 6)
+        calls[] = 0
+        seen_n[] = 0
+        @test min_allocated(spiky, x, spike_on; n = 7, scale = 2.0) == 0
+        @test calls[] == 6
+        @test seen_n[] == 7
+    end
+    # custom positional `n`: 1 warm-up + 3 readings; keyword `n` forwards to `spiky` unchanged
+    for spike_on in (2, 4)
+        calls[] = 0
+        seen_n[] = 0
+        @test min_allocated(3, spiky, x, spike_on; n = 7, scale = 2.0) == 0
+        @test calls[] == 4
+        @test seen_n[] == 7
+    end
+    # keyword-controlled and persistent allocations are reported
+    @test min_allocated(spiky, x, 0; n = 7, scale = 2.0, allocate = true) > 0
     @test min_allocated(collect, x) > 0
+    # bare `DataType` argument through a closure over locals adds zero bytes
+    f_dt(::Type{T}, v) where {T} = convert(T, v[1])
+    @test min_allocated(() -> f_dt(Float32, x)) == 0
 end
 
 @testset "_dot allocates nothing, $T" for T in REAL_ELTYPES
@@ -638,11 +656,14 @@ function _euclidean_step(x, F, algorithm)
     state = OptimizerState(algorithm, copy(x))
     initialize_state!(state)
 
+    x_before = copy(x)
+    iter_before = state.iterations
     bytes = _measured_step(x, state, opt)
+    unchanged = (x == x_before && state.iterations == iter_before)
     _step!(x, state, opt)
     x_after_one = copy(x)
     _step!(x, state, opt)
-    (bytes = bytes, moved = x != x_after_one)
+    (bytes = bytes, moved = x != x_after_one, unchanged = unchanged)
 end
 
 @testset "a Euclidean iteration of $(nameof(typeof(algorithm))) allocates nothing, $T" for T in REAL_ELTYPES,
@@ -650,6 +671,7 @@ end
 
     x, F = vector_problem(T)
     res = _euclidean_step(x, F, algorithm)
+    @test res.unchanged
     @test res.moved
     @test res.bytes == 0
     @test eltype(x) == eltype(F(x)) == T

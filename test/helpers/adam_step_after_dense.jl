@@ -2,7 +2,7 @@
 # sets of one weight and a bias, a dense weight first, then each vector-storage weight. Whether the walk
 # over the leaves specialises on a function it is handed can depend on what the process compiled
 # before, so the order is fixed here and the process is fresh. Prints one line per set: its name and
-# the bytes of one step after warm-up, behind a function barrier.
+# the minimum bytes of five warm steps from fresh copies, behind a function barrier.
 using GeometricOptimizers
 using NeuralNetworkParameters: NetworkParameters
 using Random: Xoshiro

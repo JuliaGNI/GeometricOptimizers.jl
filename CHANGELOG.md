@@ -34,8 +34,9 @@ breaking release).
   (`test/helpers/parameter_set_step.jl:step_allocations`,
   `test/manifold_optimizers/direct_stiefel_optimizers.jl`,
   `test/optimizers/iterative_hessians/bfgs/bfgs_state.jl`, and the Euclidean step test of
-  `test/integration/flat_buffer_allocations.jl`) reset iterates and state between readings so calls
-  2–5 perform full work. No source file under `src/` changes.
+  `test/integration/flat_buffer_allocations.jl`, whose `vector_problem` adds a quartic term so
+  step 2 moves) reset iterates and state between readings so calls 2–5 perform full work. No source
+  file under `src/` changes.
 
 ## [0.10.3] — 2026-12-13
 
