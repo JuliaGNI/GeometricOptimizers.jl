@@ -40,6 +40,15 @@ breaking release).
   symmetric differs from it. The positive-definiteness testsets also show that `δᵀγ < 0` leaves `Q`
   unchanged. No source file changes.
 
+### Changed
+
+- **Standardised ExplicitImports quality checks for `GeometricOptimizers` and
+  `AbstractNeuralNetworksExt`.** `test/quality/explicit_imports.jl` enables `no_implicit_imports`,
+  replaces `all_explicit_imports_are_public = false` and
+  `all_qualified_accesses_are_public = false` with explicit non-public ignore lists naming each
+  symbol's owner, and checks `AbstractNeuralNetworksExt` through `test_explicit_imports`. No source
+  file changes.
+
 ## [0.10.3] — 2026-12-13
 
 ### Changed
