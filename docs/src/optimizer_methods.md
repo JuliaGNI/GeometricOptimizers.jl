@@ -322,7 +322,11 @@ The Adam optimizer with decay is similar to the standard Adam optimizer with the
 
 There is no new method here and no schedule of its own: [`AdamOptimizerWithDecay`](@ref) is
 [`Adam`](@ref) paired with a [`DecayingStatic`](@ref) line search, returned as a `NamedTuple` to
-splat into an [`Optimizer`](@ref). In this example one batch is the whole data set.
+splat into an [`Optimizer`](@ref) or a [`TrainingOptimizer`](@ref). A training loop that passes the
+epoch index to [`optimization_step!`](@ref)`(x, opt, dp, epoch)` advances the schedule once per
+epoch, holds the step size constant across the minibatches of an epoch, and reaches ``\eta_2`` at
+epoch `n_epochs`, while Adam's bias correction still counts minibatch steps. [`solve!`](@ref) and a
+direct 3-argument `optimization_step!(x, opt, dp)` advance the schedule once per step.
 
 ```@example optimizer_methods
 const η₁ = 1e-2

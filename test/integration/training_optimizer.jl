@@ -337,6 +337,8 @@ end
     @test Base.ispublic(GeometricOptimizers, :PrecomputedGradient)
     @test Base.ispublic(GeometricOptimizers, :default_step_size)
     @test Base.ispublic(GeometricOptimizers, :step_size)
+    @test Base.ispublic(GeometricOptimizers, :epoch_number)
+    @test !Base.isexported(GeometricOptimizers, :epoch_number)
 end
 
 @testset "the training step reports its retraction to the observer, and only that" begin

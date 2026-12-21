@@ -66,8 +66,8 @@ The optimizer of a training loop: one step per minibatch, with [`optimization_st
 
 It holds the first-order `algorithm`, converted once to the element type of `x` with
 `change_precision`, its cache and its state over the whole of `x`, the step-size schedule, the
-retraction, the buffers the retraction works in, and those the Riemannian gradient of a Stiefel or
-a Grassmann leaf is written into.
+retraction, the buffers the retraction works in, those the Riemannian gradient of a Stiefel or
+a Grassmann leaf is written into, and the stored epoch index read by [`epoch_number`](@ref).
 
 `algorithm` is a [`GradientMethod`](@ref), a [`MomentumMethod`](@ref), a [`DirectMomentum`](@ref)
 or a member of the [`AdamFamily`](@ref); [`ScalarMomentAdam`](@ref), [`DirectMomentum`](@ref),
@@ -123,6 +123,14 @@ struct TrainingOptimizer{MT <: Union{FirstOrderMethod, CompositeMethod}, CT, ST,
     # the `RiemannianGradientBuffer`s of `PrecomputedGradient`, a tree of the shape of `workspace`
     gradient_buffer::BT
     observer::OT
+    # last epoch index passed to `optimization_step!`, `0` before any epoch-indexed step succeeds
+    epoch::Base.RefValue{Int}
+end
+
+function TrainingOptimizer(method, cache, state, linesearch, retraction, workspace,
+        gradient_buffer, observer)
+    TrainingOptimizer(method, cache, state, linesearch, retraction, workspace,
+        gradient_buffer, observer, Ref(0))
 end
 
 function TrainingOptimizer(x::OptimizerSolution{T};
@@ -140,7 +148,8 @@ function _training_optimizer(x, method::FirstOrderMethod, linesearch, retraction
     cache = OptimizerCache(method, x)
     state = OptimizerState(method, x)
     TrainingOptimizer(method, cache, state, linesearch, retraction,
-        _training_workspace(x, method, retraction), _gradient_buffer(x, method), observer)
+        _training_workspace(x, method, retraction), _gradient_buffer(x, method), observer,
+        Ref(0))
 end
 
 # The buffers of the retraction and of the Riemannian gradient of a leaf `x` under `method`. A
@@ -162,7 +171,20 @@ _gradient_buffer(::StiefelManifold, ::DirectStiefelMethod) = NoWorkspace()
 step_observer(opt::TrainingOptimizer) = opt.observer
 
 @doc raw"""
-    optimization_step!(x, opt::TrainingOptimizer, dp)
+    epoch_number(opt::TrainingOptimizer)
+
+Return the stored epoch index of `opt`: `0` before any epoch-indexed [`optimization_step!`](@ref)
+has succeeded, and otherwise the last epoch index passed to it.
+
+A training loop reads `epoch_number(opt)` when it starts, so a second training call on the same
+`opt` resumes at `epoch_number(opt) + 1` rather than restarting the schedule. The stored index
+advances on the first successful step of an epoch (at the start of the epoch) and stays unchanged
+when a step is refused or called without a schedule index.
+"""
+epoch_number(opt::TrainingOptimizer) = opt.epoch[]
+
+@doc raw"""
+    optimization_step!(x, opt::TrainingOptimizer, dp[, epoch])
 
 Take one step of the training optimizer `opt` with the Euclidean gradient `dp` of the loss at `x`,
 and write the new parameters into `x`, which it returns.
@@ -172,28 +194,42 @@ from the point `opt.state` carries, which is `x` after the previous step. `dp` h
 element type of `x`. An `x` or a `dp` of another element type than `opt` is an `ArgumentError`. A
 `dp` with arrays of other sizes is a `DimensionMismatch`, and a parameter set with other keys or
 another number of leaves is an `ArgumentError`, and so is a `dp` with an entry that is not finite
-for a [`GeometricOptimizers.DirectStiefelMethod`](@ref). Each is raised before the iteration number
-moves.
+for a [`GeometricOptimizers.DirectStiefelMethod`](@ref). An explicit `epoch` that is not a positive
+integer (or is a `Bool`) is an `ArgumentError`. Each is raised before the iteration number or the
+stored epoch index moves.
 
 The step increments the iteration number `t` of `opt.state`, reads the step size
-[`step_size`](@ref)`(opt.linesearch, t)`, forms the direction of `opt.method` from the
+[`step_size`](@ref)`(opt.linesearch, s)`, forms the direction of `opt.method` from the
 [`PrecomputedGradient`](@ref) of `dp`, scales it, retracts it with `opt.retraction` and copies the
-result into `x`. [`advance_state!`](@ref) then carries the state over to the new parameters. A
+result into `x`. [`advance_state!`](@ref) then carries the state over to the new parameters.
+Without `epoch` (or with `epoch = nothing`), `s` is the iteration number `t` and the stored epoch
+index is untouched. With a positive integer `epoch`, `s` is `epoch` while the iteration number `t`
+still counts steps (so Adam's bias correction continues to count steps), and [`epoch_number`](@ref)`(opt)`
+stores `epoch` once the step succeeds. A
 [`GeometricOptimizers.DirectStiefelMethod`](@ref) forms the Riemannian gradient of `dp` in its
 cache instead, retracts with [`cayley_direct!`](@ref) and transports its first moment to the new
 point with the `transport` of the method. A
 [`CompositeMethod`](@ref) takes this step on every leaf, with the method, the cache and the state of
-that leaf.
+that leaf, and updates the stored epoch index once after every leaf succeeds.
 
 For a parameter set, `dp` is a [`NeuralNetworkParameters.NetworkParameters`](@extref) of the same
 shape as `x`. See [`TrainingOptimizer`](@ref) for why this is not [`solve!`](@ref).
 """
 function optimization_step!(x::OptimizerSolution{T},
         opt::TrainingOptimizer{<:FirstOrderMethod, <:OptimizerCache, <:OptimizerState{T}},
-        dp::Union{AbstractArray{T}, NetworkParameters{T}}) where {T}
+        dp::Union{AbstractArray{T}, NetworkParameters{T}},
+        epoch::Union{Nothing, Integer} = nothing) where {T}
     _check_shape(x, dp)
+    _check_epoch(epoch)
+    _step_first_order!(x, opt, dp, epoch)
+    isnothing(epoch) || (opt.epoch[] = Int(epoch))
+    x
+end
+
+function _step_first_order!(x, opt, dp, epoch)
     increase_iteration_number!(opt.state)
-    α = step_size(opt.linesearch, iteration_number(opt.state))
+    t = isnothing(epoch) ? iteration_number(opt.state) : epoch
+    α = step_size(opt.linesearch, t)
     update!(opt.cache, opt.state,
         PrecomputedGradient(x, dp, opt.gradient_buffer), opt.method, x)
     _rmul!(direction(opt.cache), α)
@@ -217,11 +253,20 @@ end
 function optimization_step!(x::StiefelManifold{T},
         opt::TrainingOptimizer{
             <:DirectStiefelMethod, <:OptimizerCache, <:OptimizerState{T}},
-        dp::AbstractMatrix{T}) where {T}
+        dp::AbstractMatrix{T},
+        epoch::Union{Nothing, Integer} = nothing) where {T}
     _check_shape(x, dp)
+    _check_epoch(epoch)
+    _check_gradient(opt.method, dp)
+    _step_direct!(x, opt, dp, epoch)
+    isnothing(epoch) || (opt.epoch[] = Int(epoch))
+    x
+end
+
+function _step_direct!(x, opt, dp, epoch)
     (; method, cache, state, workspace) = opt
-    _check_gradient(method, dp)
-    α = step_size(opt.linesearch, iteration_number(state) + 1)
+    t = isnothing(epoch) ? iteration_number(state) + 1 : epoch
+    α = step_size(opt.linesearch, t)
     Y, Y_new = solution(cache), solution(state)
     copyto!(Y.A, Y_new.A)
     _direct_gradient!(cache, Y, dp, method.metric, workspace)
@@ -233,6 +278,27 @@ function optimization_step!(x::StiefelManifold{T},
         copyto!(x.A, Y_new.A)
     end
     x
+end
+
+# Leaf dispatch for `CompositeMethod`: keeps the stored epoch update atomic at the top level.
+function _step_leaf!(x::StiefelManifold{T},
+        opt::TrainingOptimizer{
+            <:DirectStiefelMethod, <:OptimizerCache, <:OptimizerState{T}},
+        dp::AbstractMatrix{T}, epoch) where {T}
+    _step_direct!(x, opt, dp, epoch)
+end
+function _step_leaf!(x::OptimizerSolution{T},
+        opt::TrainingOptimizer{<:FirstOrderMethod, <:OptimizerCache, <:OptimizerState{T}},
+        dp::Union{AbstractArray{T}, NetworkParameters{T}}, epoch) where {T}
+    _step_first_order!(x, opt, dp, epoch)
+end
+
+_check_epoch(::Nothing) = nothing
+function _check_epoch(epoch::Integer)
+    if epoch isa Bool || epoch < 1
+        throw(ArgumentError("the schedule index has to be a positive integer, got $(epoch)"))
+    end
+    nothing
 end
 
 # A non-finite entry of the gradient of a direct Stiefel method enters its moments, and the
@@ -258,7 +324,8 @@ end
 _same_shape(_, _) = false
 
 # The element-type check is dispatch, so the step above pays nothing for it.
-function optimization_step!(x::OptimizerSolution, opt::TrainingOptimizer, dp)
+function optimization_step!(x::OptimizerSolution, opt::TrainingOptimizer, dp,
+        ::Union{Nothing, Integer} = nothing)
     throw(ArgumentError("the gradient is a $(typeof(dp)), the parameters are a $(typeof(x)) and " *
                         "the optimizer state is a $(typeof(opt.state)): a training step takes " *
                         "parameters and a gradient of the element type `opt` was built for."))
