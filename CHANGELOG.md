@@ -21,7 +21,9 @@ breaking release).
   `TrainingOptimizer` stores the epoch index, read by `public epoch_number(opt)`: it starts at `0`,
   advances on the first successful epoch-indexed step of an epoch, and stays unchanged on refused
   steps or 3-argument calls, so a second training loop on the same optimizer resumes at
-  `epoch_number(opt) + 1`. Omitting `epoch` (or passing `nothing`) preserves direct step-based
+  `epoch_number(opt) + 1`. Both 8-argument positional `TrainingOptimizer` constructors
+  (unparameterized and parameterized) remain available and initialize the stored epoch index to
+  `0`. Omitting `epoch` (or passing `nothing`) preserves direct step-based
   behavior and iterates, and `solve!` is unchanged; trained results will change once a training
   loop (such as `GeometricMachineLearning.train!`) passes `epoch` rather than letting
   `DecayingStatic` advance per minibatch. This closes **K49** (removed from `KNOWN_ISSUES.md`):
