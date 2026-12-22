@@ -53,6 +53,15 @@ breaking release).
 
 ### Fixed
 
+- **Version-independent positive allocation control in `test/integration/exponential_benchmarks.jl`
+  and allocation-test follow-up.** `test/integration/exponential_benchmarks.jl` replaces the
+  `PadeSimpleLU()` positive control—whose `@views` column views Julia 1.14-rc1 and nightly elide
+  to `0` bytes—with a test-local `_AllocatingControlKernel` that stores a fresh copy of `X` into a
+  caller-visible `Ref`. The non-mutation guards in `test/integration/flat_buffer_allocations.jl`
+  (`_euclidean_step`) and `test/manifold_optimizers/direct_stiefel_optimizers.jl`
+  (`CompositeMethod`) now also verify `cache(opt).Δg` and the `L2` parameter/state leaves, and
+  `scripts/parameter_set_step_cost.jl` drops its redundant outer `minimum(... for _ in 1:5)` around
+  `step_allocations`. No source file under `src/` changes.
 - **Allocation assertions take the minimum of five warm readings (closes K34).**
   `test/helpers/allocations.jl` defines `min_allocated(n, f, args...; kw...)` (default `n = 5`)
   beside `n_independent`, and all 16 test files with allocation checks plus
