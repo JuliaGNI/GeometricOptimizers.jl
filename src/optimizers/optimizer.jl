@@ -322,7 +322,7 @@ to the element type of `x`, so `Optimizer(Float32[1, 2, 3], F; algorithm = Adam(
     `_optimizer` and the inner constructor. Nested levels of `kwargs...` splatting, with the
     construction and a [`solve!`](@ref) call in one inferred body, make the compile time
     superlinear on some Julia releases, and neither a barrier nor `@nospecialize` prevents it.
-    `KNOWN_ISSUES.md` records the measurements.
+    `scripts/nested_kwargs_cost.jl` records the measurements.
 """
 function Optimizer(x::VT, F::Function; (∇F!) = nothing, mode = nothing,
         algorithm::OptimizerMethod = BFGS(),

@@ -23,7 +23,7 @@
 # what 1.11's inference does with that one composition.
 #
 # That shape — cheap parts, expensive composition, and one Julia version far worse than the others — is
-# open issue **D1**'s.
+# **D1**'s, which `scripts/nested_kwargs_cost.jl` records.
 #
 # ## It is fixed, and this file is what measured the fix
 #
