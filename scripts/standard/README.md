@@ -1,8 +1,9 @@
 # The standard test set
 
 `test/verification/standard.jl` runs eleven problems with known minimum values under nine columns, a
-method with its line search, in `Float32` and `Float64`: 190 cells. It compares each cell with the
-reference table `test/verification/standard_reference.csv`. The problems are in
+method with its line search, in `Float32` and `Float64`. `Newton` runs on the seven problems on a
+`Vector` only, so there are 190 cells. The test compares each cell with the reference table
+`test/verification/standard_reference.csv`. The problems are in
 `test/helpers/standard_problems.jl`, and the columns, the runner and the comparison in
 `test/helpers/standard_cells.jl`.
 
@@ -20,7 +21,8 @@ julia --project=test scripts/standard/update_reference.jl
 The script runs each cell once, and eight more times from a perturbed start. It writes the table and
 prints a summary, the cells that converge away from the minimum, and each cell that differs from the
 old table. After a change of the fields of the table, delete the old table first: the script reads it,
-and refuses another header.
+and refuses another header. The script then has no `platform` flag to keep and no cell to compare
+with: set each flag and its comment again by hand, and compare the cells through `git diff`.
 
 **A pull request that changes a cell regenerates the table in the same branch and lists each changed
 cell with its cause.** The list is the last part of the script's output.
@@ -47,7 +49,8 @@ A cell with a code `G`, `F` or `X` and `solved = false` reports convergence away
   from a point with each entry moved by one unit in the last place, and an entry 0 by `eps(T)`.
 - **`unstable_counts`**: rounding decides the evaluation counts. The script sets it where one of the
   same eight runs changes `f_evals`, `f_repeated`, `f_dual` or `g_evals` by more than the mean
-  evaluations of one iteration. It does not depend on `unstable`.
+  evaluations of one iteration: the count of the unperturbed run divided by `iterations + 1`, rounded
+  up. It does not depend on `unstable`.
 - **`perturbed_solved`**: all eight perturbed runs are `solved`. The script sets it.
 - **`platform`**: the cell differs on another machine in a value that neither other flag exempts. Set
   it by hand, and write the values of the other machine into `comment`. The script keeps the flag and

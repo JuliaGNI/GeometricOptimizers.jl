@@ -62,8 +62,8 @@ floating-point numbers, `repeated` for those of them at a point that an earlier 
 entry by entry, and `dual` for a call with dual numbers, which counts nowhere else.
 
 The field `f` is typed `Function`, so that all problems share one type and the solver is not
-compiled again for each problem on the same kind of iterate. A solve reuses its buffers, so a point is kept as a
-copy of its entries.
+compiled again for each problem on the same kind of iterate. A solve reuses its buffers, so a point
+is kept as a copy of its entries.
 """
 mutable struct CountedObjective <: Function
     f::Function

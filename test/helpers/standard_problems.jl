@@ -18,8 +18,8 @@ include(joinpath(@__DIR__, "eltypes.jl"))
 """
     StandardProblem(name, raw, point, f, g, fmin; residual, heldout, remark)
 
-One problem of the standard test set. Each of the functions `x₀`, `f`, `g`, `fmin`, `fscale` and
-`residual` takes the element type `T` first:
+One problem of the standard test set. Each of the functions `raw`, `x₀`, `f`, `g`, `fmin`, `fscale`
+and `residual` takes the element type `T` first:
 
 - `raw(T)`: the start as a flat vector, before a manifold block is orthonormalised;
 - `point(v)`: the iterate that a flat vector `v` gives, with its manifold blocks orthonormalised;
