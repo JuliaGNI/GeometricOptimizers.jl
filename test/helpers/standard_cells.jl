@@ -187,7 +187,7 @@ function run_cell(p::StandardProblem, column::StandardColumn, ::Type{T}; raw = p
         # `p.f(T)` and not `F`: this evaluation is the runner's, not the solve's
         fx = p.f(T)(v)
         fscale = p.fscale(T)
-        solved = isfinite(fx) && fx - p.fmin(T) ≤ sqrt(eps(T)) * fscale
+        solved = isfinite(fx) && abs(fx - p.fmin(T)) ≤ sqrt(eps(T)) * fscale
         return cell(code; solved, iterations, ferror = (fx - p.fmin(T)) / fscale,
             gnorm = g_residual(s), heldout = p.heldout === nothing ? missing : p.heldout(v),
             comment = is_converged_code(code) && !solved ? p.remark(v) : "")
@@ -354,8 +354,9 @@ Read a table that [`write_table`](@ref) wrote. The comment is the last field, so
 """
 function read_table(io::IO)
     lines = readlines(io)
-    first(lines) == STANDARD_HEADER ||
-        throw(ArgumentError("the header is not that of the reference table: $(first(lines))"))
+    header = isempty(lines) ? "" : first(lines)
+    header == STANDARD_HEADER ||
+        throw(ArgumentError("the header is not that of the reference table: $header"))
     types = fieldtypes(StandardCell)
     map(lines[2:end]) do line
         StandardCell(map(parse_entry, types, split(line, ","; limit = length(types)))...)

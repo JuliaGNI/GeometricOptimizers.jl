@@ -244,17 +244,19 @@ const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(T), 200, fa
     end
 
     @testset "The tolerance of solved" begin
-        # The solve starts at the minimiser of value 0, and `fmin` moves around the tolerance.
-        for T in REAL_ELTYPES, (factor, solved) in ((1 // 2, true), (2, false))
-
+        # The solve starts at the minimiser of value 0, and `fmin` moves around the tolerance on
+        # both sides.
+        for T in REAL_ELTYPES, (factor, solved) in ((1 // 2, true), (2, false)),
+            sign in (-1, 1)
             p = synthetic_problem("tolerance", [0.0], v -> sum(abs2, v) / 2, copy;
-                fmin = -factor * sqrt(eps(T)))
+                fmin = sign * factor * sqrt(eps(T)))
             @test run_cell(p, BFGS_COLUMN, T).solved == solved
         end
         # The objective at the start is 4, so the tolerance is 4 √eps.
-        for (factor, solved) in ((3, true), (5, false))
+        for (factor, solved) in ((3, true), (5, false)), sign in (-1, 1)
+
             p = synthetic_problem("scaled_tolerance", [2.0], v -> sum(abs2, v), v -> 2 * v;
-                fmin = -factor * sqrt(eps()))
+                fmin = sign * factor * sqrt(eps()))
             @test run_cell(p, BFGS_COLUMN, Float64).solved == solved
         end
     end
@@ -417,6 +419,7 @@ end
     @test table_entry(2.819e-23) == "2.819e-23"
     @test table_entry.([NaN, Inf, -Inf]) == ["NaN", "Inf", "-Inf"]
     @test_throws r"^ArgumentError: the header is not that" read_table(IOBuffer("a,b\n"))
+    @test_throws r"^ArgumentError: the header is not that" read_table(IOBuffer(""))
 end
 
 @testset "The comparison" begin
