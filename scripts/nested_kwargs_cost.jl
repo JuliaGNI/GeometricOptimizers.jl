@@ -1,13 +1,15 @@
 # What nested `kwargs...` splatting costs to compile when its result feeds a large call tree in the
-# same inferred body. Open issue **D1**.
+# same inferred body. This file calls that cost **D1**. It was measured on Julia 1.12, which is below
+# the `[compat]` floor of the package, and Julia 1.13 does not show it.
 #
 #     julia --project=. scripts/nested_kwargs_cost.jl              # the four controls
 #     julia --project=. scripts/nested_kwargs_cost.jl --levels 5   # deeper splatting
 #     julia --project=. scripts/nested_kwargs_cost.jl --width 400  # a bigger call tree
 #     julia --project=. scripts/nested_kwargs_cost.jl --with-package  # the real Optimizer + solve!
 #
-# **Run this on 1.12 and 1.13 at least.** The whole point of D1 is that the two disagree by two orders
-# of magnitude, so a figure without its neighbour says nothing.
+# **A figure of 1.13 needs its neighbour of 1.12.** The whole point of D1 is that the two disagree by
+# two orders of magnitude. The four controls use `Base` alone, so they run on 1.12 without `--project`;
+# `--with-package` needs a version that the package supports.
 #
 # ## What D1 recorded, and why this file exists
 #
@@ -21,16 +23,16 @@
 #
 # That is four controls, and between them they rule out the two obvious explanations — so they are worth
 # reporting together or not at all. **The reproducer they were measured with lived in `/tmp` and is
-# gone.** D1's own text says that is the case for writing it down somewhere durable this time, and this
-# is that. It is also the precondition for reporting the thing upstream: a bug report has to reduce to
-# something that does not depend on this package, which is what everything below is written not to.
+# gone**, and this file is its reconstruction. A reproducer is also the precondition for reporting the
+# thing upstream: a bug report has to reduce to something that does not depend on this package, which is
+# why the default controls below use `Base` alone.
 #
 # ## Nothing here imports GeometricOptimizers
 #
 # Deliberately, and it is the file's main design constraint. `Base` only, so that a figure from it can
 # go into a JuliaLang issue as it stands.
 #
-# ## As written, it does not reproduce D1 — and that is the current state of the issue
+# ## As written, it does not reproduce D1
 #
 # Measured, four controls, one process each, `--levels 3`:
 #
@@ -60,13 +62,13 @@
 #   |---|---|---|---|
 #   | flat (one level)              | 3.44 | 3.13 | 3.36 |
 #   | nested (three levels)         | 3.44 | 3.12 | 3.39 |
-#   | nested, three algorithm types | —    | 5.05 | —    |
-#   | flat, three algorithm types   | —    | 5.05 | —    |
+#   | nested, three algorithm types | —    | 5.05 | 5.37 |
+#   | flat, three algorithm types   | —    | 5.05 | 5.34 |
 #
-# **Not a trace of it**, on either 1.12 patch, and the nested and flat columns are equal to the
-# hundredth of a second. D1 recorded 4.35 s against **940.86 s** for these two on 1.12.6. The 1.13
-# figures agree with D1's 4.35 s to within a cold measurement's spread, so the harness is measuring the
-# right thing; it is the 940 that will not come back.
+# **Not a trace of it**, on either 1.12 patch, and the nested and flat rows agree to 0.03 s. D1 recorded
+# **940.86 s** for the nested row on 1.12.6, against 4.35 s on 1.13.0-rc2. The 1.13 figures agree with
+# D1's 4.35 s to within a cold measurement's spread, so the harness is measuring the right thing; it is
+# the 940 that will not come back.
 #
 # ## So four reconstructions are negative and D1 is not reportable
 #
@@ -94,9 +96,9 @@
 #     shape but a smaller `N`, and inference cost may follow the objective's own tree rather than the
 #     construction's.
 #   * Something in this package changed between PR #35 and now that removed the sensitivity, in which
-#     case D1 is *closeable* and the interesting artefact is whichever commit did it. This is the
-#     hypothesis the table above most supports and the hardest to test: it means bisecting #35..HEAD
-#     with the nested shape reinstated at each step.
+#     case the interesting artefact is whichever commit did it. This is the hypothesis the table above
+#     most supports and the hardest to test: it means bisecting #35..HEAD with the nested shape
+#     reinstated at each step.
 #
 # What is *ruled out* is the patch-release explanation, which was the cheap hypothesis and the one worth
 # eliminating first: 1.12.6 and 1.12.7 agree to within 0.3 s on every control.

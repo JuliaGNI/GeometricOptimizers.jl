@@ -418,7 +418,7 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID. IDs a
   stops the same way in `Float32` after 2 iterations, 172 to 370 `√eps` from the minimiser, on 3 of
   the starts tried (not the test's), with `LINESEARCH_FLOOR` at `φ(0) = 3.001769` and `φ(1) = 3.0`.
 
-### K28 · In `Float32`, a fixed-step `Adam` solve stops on `f_converged` far from the minimiser and reports convergence
+### K28 · In `Float32`, a fixed-step `Adam` or `MomentumMethod` solve stops on `f_converged` far from the minimiser and reports convergence
 
 - location: `src/optimizers/optimizer_status.jl`, `convergence_measures` (`f_relchange ≤ f_suctol`)
 - kind: defect
@@ -429,6 +429,12 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID. IDs a
   orbit agree in `f` to one ulp, and `f_converged` fires on that. `Float64` runs the same orbit down
   to 8.8 `√eps(Float64)`. The two distance assertions of that case in `Float32` are `@test_broken`
   with this ID and issue #154.
+
+  `MomentumMethod` stops the same way. With `Static(1e-3)` on the problem `quadratic` of
+  `test/helpers/standard_problems.jl` in `Float32`, it reports convergence on `f_converged` after 857
+  iterations, with the objective 0.115 above the minimum value −932.7. This is the cell
+  `quadratic,MomentumMethod Static,Float32` of `test/verification/standard_reference.csv`, with the
+  code `F` and `solved = false`.
 
 ### K29 · The default gradient gate `f_reltol = √eps(T)` of `g_converged` is out of reach in `Float32` on a problem whose gradient at the round-off floor of `f` is of the order of `√eps(T)`
 
@@ -676,7 +682,6 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID. IDs a
   - **the Rosenbrock iteration counts** that `ROSENBROCK_MAX_ITERATIONS` is set against.
   - **the `Adam` cross-version statistic**, quoted in `svd_optim.jl` as a 1.06× spread over three Julia
     versions and reproducible only by running three Julia versions.
-  - **the 1.12 compile-time reproducer** (D1), which no longer exists at all.
   - **the MNIST run**: the 6 h 53 min RTX 4090 figures, the
     ``\sqrt{1.8} \approx 1.342`` plateau and the per-configuration losses are
     still quoted here, while `distill_mnist_results.jl` and the five scripts that produced them are now
@@ -917,75 +922,6 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID. IDs a
   A test for it needs the same higher-precision reference the script sums.
 
 ## D. Upstream
-
-### D1 · Julia 1.12: nested `kwargs...` feeding a call in the same inferred body
-
-- location: `scripts/nested_kwargs_cost.jl`
-- kind: upstream
-- found: 2026-08-14
-- evidence:
-
-  **Root-caused and worked around in this package by PR #35, but the behaviour is upstream.**
-
-  Constructing an `Optimizer` through three nested levels of `kwargs...` splatting and calling `solve!`
-  on it *in the same inferred function body* cost **940.86 s** of compile time on 1.12.6 against
-  **4.35 s** on 1.13.0-rc2. Neither half is slow alone (0.99 s for the constructor, 2.35 s for
-  `solve!`). Flattening to one level: 6.53 s, and the `Optimizer(x, F)` that splats `kwargs...` once
-  and passes `Options` positionally: 6.71 s (4.15 s on 1.13). A `@noinline` barrier around the
-  construction does not help (925.27 s), and neither does `@nospecialize` on the enclosing function
-  (965 s).
-
-  Effect on this project before the fix: the CI suite took 31–42 minutes on 1.12 on all three
-  operating systems, against 3–5 minutes on 1.10, 1.13 and nightly, with a single test file accounting
-  for the whole difference.
-
-  1.13 and nightly are unaffected, so this needs an upstream report only if 1.12 is still receiving
-  backports; if it is not, the value is documentation rather than a fix: the warning on
-  `Optimizer(x, F)` carries the rule, and this entry the measurements.
-
-  **The reproducer is written down now — `scripts/nested_kwargs_cost.jl` — and it does not reproduce.**
-  That was the outstanding action here ("the reproducer this was measured with lived in `/tmp` and is
-  gone; it has to be rewritten, which is the case for writing it into `test/` or `scripts/` this time"),
-  and doing it produced a negative rather than a bug report. Four reconstructions, on both 1.12 patch
-  releases:
-
-  | | 1.12.6 | 1.12.7 | 1.13.0-rc3 |
-  |---|---|---|---|
-  | real `Optimizer`, one level | 3.44 | 3.13 | 3.36 |
-  | real `Optimizer`, three levels | 3.44 | 3.12 | 3.39 |
-  | real `Optimizer`, three levels, 3 algorithms × 2 retractions | — | 5.05 | 5.37 |
-  | real `Optimizer`, one level, same breadth | — | 5.05 | 5.34 |
-  | `Base`-only synthetic, 800-deep tree, three levels | — | 0.21 | 0.19 |
-  | `Base`-only synthetic, one level | — | 0.21 | 0.19 |
-
-  Against the 4.35 s / **940.86 s** this entry records for the first two rows. The nested and flat
-  columns are equal to the hundredth of a second everywhere, and the 1.13 figures agree with the
-  recorded 4.35 s to within a cold measurement's spread — so the harness is measuring the right thing;
-  it is the 940 that will not come back.
-
-  **So the description above is not sufficient**, four ways: "a constructor reached through N nested
-  `kwargs...` levels whose result is passed to a second function with a large call tree, both in one
-  inferred body" does not by itself produce the cliff. That is what anyone would work from, so knowing
-  it is incomplete is the useful part of this. The patch-release explanation is *ruled out* — 1.12.6 and
-  1.12.7 agree to within 0.3 s on every control — which was the cheap hypothesis and worth eliminating
-  first.
-
-  **What to do**, in order:
-
-  1. Nothing goes to JuliaLang yet. A bug report needs a reproducer and four negatives are not one.
-  2. Try the two ingredients none of the four varies: `Options(T; options_kwargs...)`, whose keyword
-     defaults are computed from other keywords so inference has a dependency order to resolve, and the
-     objective's own call tree (the SVD closure over a captured `A`, at the original's problem size
-     rather than the harness's `St(20, 3)`).
-  3. If those are also negative, the remaining hypothesis is that something in this package between
-     PR #35 and now removed the sensitivity — in which case **D1 is closeable** and the artefact worth
-     having is whichever commit did it. Testing that means bisecting `#35..HEAD` with the nested shape
-     reinstated at each step, which `scripts/nested_kwargs_cost.jl --with-package` is written to make
-     mechanical.
-
-  The warning on `Optimizer(x, F)` stays either way: it states the rule that a measurement set, and
-  nothing here shows the flattening is safe to undo — only that the cost it avoids cannot currently be
-  demonstrated.
 
 ### D2 · SimpleSolvers 0.12: three `Options` fields that nothing reads
 

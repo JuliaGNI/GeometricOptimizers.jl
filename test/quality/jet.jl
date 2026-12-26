@@ -150,7 +150,7 @@ function kernel_body_dynamic_calls(kernel, ndrange, args...)
 end
 
 @testset "JET" begin
-    if isdefined(JET, :JET_AVAILABLE) ? JET.JET_AVAILABLE : JET.JET_LOADABLE
+    if JET.JET_AVAILABLE
         # the functions under `min_allocated` in test/integration/flat_buffer_allocations.jl
         @test isempty(JET.get_reports(JET.report_opt(_dot, (Lift64, Lift64); target_modules = GO_FOLD)))
         @test isempty(JET.get_reports(JET.report_opt(_dot, (Wide32, Wide32); target_modules = GO_FOLD)))
