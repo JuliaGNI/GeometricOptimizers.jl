@@ -32,7 +32,7 @@
 # Deliberately, and it is the file's main design constraint. `Base` only, so that a figure from it can
 # go into a JuliaLang issue as it stands.
 #
-# ## As written, it does not reproduce D1 — and that is the current state of the issue
+# ## As written, it does not reproduce D1
 #
 # Measured, four controls, one process each, `--levels 3`:
 #
