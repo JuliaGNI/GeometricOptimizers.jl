@@ -8,6 +8,7 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: g_residual, iteration_number, status
+using Printf: @sprintf
 using Random: Xoshiro, seed!
 using SimpleSolvers: Backtracking, Bisection, Static, StrongWolfe
 
@@ -21,10 +22,10 @@ const STANDARD_REFERENCE = joinpath(@__DIR__, "..", "verification", "standard_re
 One column of the standard test set. `linesearch(T)` builds the line search in the element type of
 the iterate, and gives `nothing` for the default of the method.
 """
-struct StandardColumn
+struct StandardColumn{A <: OptimizerMethod, L}
     name::String
-    algorithm::OptimizerMethod
-    linesearch::Function
+    algorithm::A
+    linesearch::L
     max_iterations::Int
     vector_only::Bool
 end
@@ -61,12 +62,10 @@ An objective on the flat storage of an iterate that counts its calls: `primal` f
 floating-point numbers, `repeated` for those of them at a point that an earlier call had, compared
 entry by entry, and `dual` for a call with dual numbers, which counts nowhere else.
 
-The field `f` is typed `Function`, so that all problems share one type and the solver is not
-compiled again for each problem on the same kind of iterate. A solve reuses its buffers, so a point
-is kept as a copy of its entries.
+A solve reuses its buffers, so a point is kept as a copy of its entries.
 """
-mutable struct CountedObjective <: Function
-    f::Function
+mutable struct CountedObjective{F} <: Function
+    f::F
     primal::Int
     repeated::Int
     dual::Int
@@ -93,8 +92,8 @@ end
 
 A gradient `∇F!(h, v)` on flat vectors that counts its calls.
 """
-mutable struct CountedGradient <: Function
-    g::Function
+mutable struct CountedGradient{G} <: Function
+    g::G
     calls::Int
 end
 
@@ -214,13 +213,64 @@ function perturb(v::AbstractVector{T}, seed) where {T}
 end
 
 """
+    nudge(a, r)
+
+The value `a` moved by one unit in the last place, down for `r = 0` and up for `r = 2`, and `a` itself
+for `r = 1`. A value that is zero or not finite, or whose moved value is not finite, stays as it is.
+"""
+function nudge(a::AbstractFloat, r)
+    b = r == 0 ? prevfloat(a) : r == 2 ? nextfloat(a) : a
+    # `prevfloat(Inf)` is finite, so `a` itself is tested too
+    iszero(a) || !isfinite(a) || !isfinite(b) ? a : b
+end
+
+"""
+    noisy(p, seed)
+
+The problem `p` with rounding noise: [`nudge`](@ref) moves each value of the objective and each entry
+of the gradient down, not at all or up, with equal probability. The move is a function of `seed` and
+of the point, so a repeated call at a point returns the same value. A call with dual numbers is exact.
+"""
+function noisy(p::StandardProblem, seed)
+    is_primal(v) = eltype(v) <: AbstractFloat
+    # the sum gives a negative zero the hash of a positive one
+    point_hash(v, stream) = hash(Float64.(v) .+ 0.0, hash(stream))
+    function f(T)
+        exact = p.f(T)
+        v -> is_primal(v) ? nudge(exact(v), mod(point_hash(v, seed), 3)) : exact(v)
+    end
+    function g(T)
+        exact = p.g(T)
+        function (v)
+            is_primal(v) || return exact(v)
+            # a stream apart from those of the objective, whose seeds are below 1000
+            rng = Xoshiro(point_hash(v, seed + 1000))
+            map(a -> nudge(a, rand(rng, 0:2)), exact(v))
+        end
+    end
+    StandardProblem(p.name, p.raw, p.point, p.x₀, f, g, p.fmin, p.fscale, p.residual,
+        p.heldout, p.remark)
+end
+
+# The eight runs of a cell from the start moved by `perturb`, on a manifold before the
+# orthonormalisation.
+function start_runs(p::StandardProblem, column::StandardColumn, ::Type{T}) where {T}
+    [run_cell(p, column, T; raw = perturb(p.raw(T), seed)) for seed in 1:8]
+end
+
+# The 64 runs of a cell from its own start with the rounding noise of `noisy`.
+function noise_runs(p::StandardProblem, column::StandardColumn, ::Type{T}) where {T}
+    [run_cell(noisy(p, seed), column, T) for seed in 1:64]
+end
+
+"""
     perturbed_runs(p, column, T)
 
-The eight perturbed runs of a cell: from the start moved by [`perturb`](@ref) with the seeds 1 to 8,
-on a manifold before the orthonormalisation.
+The 72 perturbed runs of a cell: eight from a start moved by [`perturb`](@ref), and 64 from its own
+start with the rounding noise of [`noisy`](@ref) in the objective and the gradient.
 """
 function perturbed_runs(p::StandardProblem, column::StandardColumn, ::Type{T}) where {T}
-    [run_cell(p, column, T; raw = perturb(p.raw(T), seed)) for seed in 1:8]
+    vcat(start_runs(p, column, T), noise_runs(p, column, T))
 end
 
 """
@@ -276,7 +326,7 @@ function run_standard_cells(; problems = STANDARD_PROBLEMS, columns = STANDARD_C
 end
 
 table_entry(a) = string(a)
-table_entry(a::Float64) = string(round(a; sigdigits = 4))
+table_entry(a::Float64) = @sprintf("%.4g", a)
 table_entry(::Missing) = ""
 
 """
@@ -313,15 +363,18 @@ function read_table(io::IO)
 end
 read_table(path::AbstractString) = open(read_table, path)
 
+# The code of the cell `c` as a difference prints it, with the name of the exception.
+code_text(c::StandardCell) = c.code == "ERROR" ? "ERROR ($(c.comment))" : c.code
+
 # What differs in the run `c` from the reference `r`, or an empty string.
 function cell_difference(r::StandardCell, c::StandardCell)
     if r.unstable || r.platform
-        c.code == "ERROR" && return "code ERROR, reference $(r.code) (flagged)"
+        c.code == "ERROR" && return "code $(code_text(c)), reference $(r.code) (flagged)"
         r.solved && r.perturbed_solved && !c.solved && return "no longer solved (flagged)"
         return ""
     end
     parts = String[]
-    c.code == r.code || push!(parts, "code $(c.code), reference $(r.code)")
+    c.code == r.code || push!(parts, "code $(code_text(c)), reference $(r.code)")
     c.solved == r.solved || push!(parts, "solved $(c.solved), reference $(r.solved)")
     abs(c.iterations - r.iterations) ≤ 1 ||
         push!(parts, "iterations $(c.iterations), reference $(r.iterations)")
@@ -333,25 +386,40 @@ function cell_difference(r::StandardCell, c::StandardCell)
     join(parts, "; ")
 end
 
-"""
-    compare_tables(reference, run)
+# Each compared value of the run `c` that differs at all from the reference `r`, whatever the flags of
+# `r`, or an empty string.
+function exact_difference(r::StandardCell, c::StandardCell)
+    parts = String[]
+    c.code == r.code || push!(parts, "code $(code_text(c)), reference $(r.code)")
+    for n in (:solved, :iterations, :f_evals, :f_repeated, :f_dual, :g_evals)
+        a, b = getfield(c, n), getfield(r, n)
+        a == b || push!(parts, "$n $a, reference $b")
+    end
+    join(parts, "; ")
+end
 
-The cells of `run` that differ from `reference`, one line each; empty where the two agree.
+"""
+    compare_tables(reference, run, difference = cell_difference)
+
+The cells of `run` that differ from `reference`, one line each; empty where the two agree. A cell
+that only one of the tables holds differs. `difference(r, c)` says what differs in the run `c` from the
+reference `r`: the default follows the flags, as below, and `exact_difference` names every difference
+in the code, `solved`, the iterations and the four evaluation counts, whatever the flags.
 
 A cell that the reference flags neither `unstable` nor `platform` differs where its code or `solved`
 differs, where its iterations differ by more than one, or, unless the reference flags it
 `unstable_counts`, where [`moved_counts`](@ref) names a count. A cell flagged `unstable` or `platform`
 differs only where the run has the code `ERROR`, or where the reference and all its perturbed runs are
-`solved` and the run is not. A cell that only one of the tables holds differs too.
+`solved` and the run is not.
 """
-function compare_tables(reference, run)
+function compare_tables(reference, run, difference = cell_difference)
     differences = String[]
     ref = Dict(cell_key(c) => c for c in reference)
     got = Set(cell_key(c) for c in run)
     for c in run
         r = get(ref, cell_key(c), nothing)
-        difference = r === nothing ? "not in the reference" : cell_difference(r, c)
-        isempty(difference) || push!(differences, "$(join(cell_key(c), " ")): $difference")
+        text = r === nothing ? "not in the reference" : difference(r, c)
+        isempty(text) || push!(differences, "$(join(cell_key(c), " ")): $text")
     end
     for r in reference
         cell_key(r) in got ||
@@ -404,9 +472,10 @@ end
 """
     update_reference(io, path; kw...)
 
-Run every cell with its perturbed runs, write the table to `path`, and print to `io` the summary and
-each cell that differs from the table that `path` held. The flag `platform` and its comment are carried
-over from that table. The keywords are those of [`run_standard_cells`](@ref).
+Run every cell with its perturbed runs, write the table to `path`, and print to `io` the summary, each
+cell that differs from the table that `path` held by the rule of [`compare_tables`](@ref), and each
+cell with any difference in a compared value, whatever its flags. The flag `platform` and its comment
+are carried over from that table. The keywords are those of [`run_standard_cells`](@ref).
 """
 function update_reference(io::IO, path::AbstractString; kw...)
     old = isfile(path) ? read_table(path) : StandardCell[]
@@ -421,5 +490,8 @@ function update_reference(io::IO, path::AbstractString; kw...)
     differences = compare_tables(old, cells)
     println(io, "Cells that differ from the old table: ", length(differences))
     foreach(d -> println(io, "  ", d), differences)
+    exact = compare_tables(old, cells, exact_difference)
+    println(io, "Cells with any difference, whatever their flags: ", length(exact))
+    foreach(d -> println(io, "  ", d), exact)
     cells
 end

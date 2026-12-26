@@ -418,7 +418,7 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID. IDs a
   stops the same way in `Float32` after 2 iterations, 172 to 370 `√eps` from the minimiser, on 3 of
   the starts tried (not the test's), with `LINESEARCH_FLOOR` at `φ(0) = 3.001769` and `φ(1) = 3.0`.
 
-### K28 · In `Float32`, a fixed-step `Adam` solve stops on `f_converged` far from the minimiser and reports convergence
+### K28 · In `Float32`, a fixed-step `Adam` or `MomentumMethod` solve stops on `f_converged` far from the minimiser and reports convergence
 
 - location: `src/optimizers/optimizer_status.jl`, `convergence_measures` (`f_relchange ≤ f_suctol`)
 - kind: defect

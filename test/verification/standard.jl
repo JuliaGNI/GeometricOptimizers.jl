@@ -176,7 +176,7 @@ function synthetic_problem(name, start, f, g; fmin = 0)
     StandardProblem(name, T -> T.(start), identity, T -> f, T -> g, T -> T(fmin))
 end
 
-const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(), 200, false)
+const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(T), 200, false)
 
 @testset "The cell runner" begin
     @testset "The counts of $(column.name)" for column in (
@@ -199,6 +199,8 @@ const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(), 200, fal
         q = StandardProblem("counted", p.raw, p.point, f, g, p.fmin)
         c = run_cell(q, column, Float64)
         own = first(points)
+        # one evaluation by the runner at the last iterate and one at the start, and neither counts
+        @test length.(points) == [c.f_evals, 1, 1]
         @test c.code == "G" && c.solved
         @test c.iterations > 1
         @test c.f_evals == length(own) > c.iterations
@@ -265,12 +267,41 @@ const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(), 200, fal
         fixed(α, n) = StandardColumn("fixed", GradientMethod(), T -> Static(T(α)), n, false)
         c = run_cell(half, fixed(1e-3, 3), Float64)
         @test (c.code, c.iterations, c.solved) == ("MAXITERS", 3, false)
+        # A solve that converges in its last iteration has the code of its convergence.
+        c = run_cell(half, StandardColumn("one", BFGS(), T -> Backtracking(T), 1, false), Float64)
+        @test (c.code, c.iterations) == ("G", 1)
         # An objective of value about 1e8 whose change per step is below its last place.
         flat = synthetic_problem("flat", [1.0], v -> v[1] + 1e8, v -> ones(1))
         @test run_cell(flat, fixed(1e-10, 50), Float64).code == "F"
         # A step of two units in the last place on a slope of 1e6 changes the objective by 4e-10.
         steep = synthetic_problem("steep", [1.0], v -> 1 + 1e6 * (v[1] - 1), v -> [1e6])
         @test run_cell(steep, fixed(2 * eps() / 1e6, 50), Float64).code == "X"
+    end
+
+    @testset "The measures at the last iterate" begin
+        # The second function that the problem builds is the runner's own, and it sees the last iterate.
+        p = standard_problem("network")
+        points = Vector{Vector{Float64}}[]
+        function f(T)
+            F, own = p.f(T), Vector{Float64}[]
+            push!(points, own)
+            v -> (push!(own, copy(v)); F(v))
+        end
+        q = StandardProblem("network", p.raw, p.point, f, p.g, p.fmin; heldout = p.heldout)
+        for T in REAL_ELTYPES
+            empty!(points)
+            c = run_cell(q, BFGS_COLUMN, T)
+            last_iterate = only(points[2])
+            @test c.heldout == network_heldout(last_iterate)
+            @test c.heldout != network_heldout(NETWORK_START)
+            @test c.gnorm≈norm(p.g(T)(T.(last_iterate))) rtol=sqrt(eps(T))
+        end
+        # Three steps of 1/1000 along the gradient `v` of a start of norm 5.
+        half = synthetic_problem("half", [3.0, 4.0], v -> sum(abs2, v) / 2, copy)
+        column = StandardColumn("fixed", GradientMethod(), T -> Static(T(1e-3)), 3, false)
+        for T in REAL_ELTYPES
+            @test run_cell(half, column, T).gnorm≈5 * 0.999^3 rtol=100 * eps(T)
+        end
     end
 
     @testset "An exception and an interrupt" begin
@@ -382,6 +413,9 @@ end
         [getfield(c, n) for c in cells, n in fieldnames(StandardCell)])
     @test first(split(text, '\n')) == STANDARD_HEADER
     @test table_entry(2 / 3) == "0.6667"
+    # `round(a; sigdigits = 4)` can leave a tail of digits at a small value
+    @test table_entry(2.819e-23) == "2.819e-23"
+    @test table_entry.([NaN, Inf, -Inf]) == ["NaN", "Inf", "-Inf"]
     @test_throws r"^ArgumentError: the header is not that" read_table(IOBuffer("a,b\n"))
 end
 
@@ -445,9 +479,95 @@ end
         @test !differs(counts, cell(; iterations = 9 + sign))
         @test differs(counts, cell(; iterations = 9 + 2 * sign))
     end
+    # A difference names the exception of a run that throws.
+    thrown = cell(; code = "ERROR", comment = "DomainError")
+    @test only(compare_tables([cell()], [thrown])) ==
+          "p c Float64: code ERROR (DomainError), reference G"
+    @test only(compare_tables([cell(; unstable = true)], [thrown])) ==
+          "p c Float64: code ERROR (DomainError), reference G (flagged)"
+
+    # The exact list names each compared value that differs at all, whatever the flags.
+    exact(r, c) = compare_tables([r], [c], exact_difference)
+    for flags in ((;), (; unstable = true), (; unstable_counts = true), (; platform = true))
+        r = cell(; flags...)
+        @test exact(r, cell(; ferror = 1.0, gnorm = 1.0, heldout = 1.0)) == String[]
+        @test only(exact(r, cell(; code = "F"))) == "p c Float64: code F, reference G"
+        @test only(exact(r, cell(; solved = false))) ==
+              "p c Float64: solved false, reference true"
+        @test only(exact(r, thrown)) == "p c Float64: code ERROR (DomainError), reference G"
+        for field in (:iterations, :f_evals, :f_repeated, :f_dual, :g_evals),
+            sign in (-1, 1)
+
+            value = getfield(r, field)
+            @test only(exact(r, cell(; (field => value + sign,)...))) ==
+                  "p c Float64: $field $(value + sign), reference $value"
+        end
+    end
 end
 
 @testset "The marker" begin
+    @testset "The rounding noise, $T" for T in REAL_ELTYPES
+        points = [T.(randn(Xoshiro(i), 10)) for i in 1:100]
+        # the moves of the values `b` from the exact values `a`: −1, 0 and 1 unit in the last place
+        function moves(a, b)
+            @test all(zip(a, b)) do (x, y)
+                y isa T && y in (prevfloat(x), x, nextfloat(x))
+            end
+            sign.(b .- a)
+        end
+        # each move has the share 1/3 to within 1/12, five standard deviations of 800 draws
+        shares(m) = all(s -> abs(count(==(s), m) / length(m) - 1 / 3) < 1 / 12, (-1, 0, 1))
+        p = standard_problem("rosenbrock10")
+        objectives(q) = q.f(T).(points)
+        entries(q) = reduce(vcat, q.g(T).(points))
+        @test shares(reduce(
+            vcat, moves(objectives(p), objectives(noisy(p, seed))) for seed in 1:8))
+        @test shares(moves(entries(p), entries(noisy(p, 1))))
+        @test objectives(noisy(p, 1)) != objectives(noisy(p, 2))
+        @test entries(noisy(p, 1)) != entries(noisy(p, 2))
+        # the entries of one gradient move each on its own
+        @test any(v -> !allequal(moves(p.g(T)(v), noisy(p, 1).g(T)(v))), points)
+        # a second call at an equal point, also of a second function, returns an equal value
+        f, g = noisy(p, 1).f(T), noisy(p, 1).g(T)
+        for v in points
+            @test f(v) === f(copy(v)) === noisy(p, 1).f(T)(v)
+            @test g(v) == g(copy(v)) == noisy(p, 1).g(T)(v)
+            v[1] = 0
+            w = copy(v)
+            w[1] = -zero(T)
+            @test f(v) === f(w)
+        end
+
+        # The values that do not move, or in one direction only.
+        listed = [(a, a, a) for a in T[0, -0.0, NaN, Inf, -Inf]]
+        push!(listed, (prevfloat(floatmax(T)), floatmax(T), floatmax(T)),
+            (-floatmax(T), -floatmax(T), nextfloat(-floatmax(T))),
+            (zero(T), nextfloat(zero(T)), nextfloat(zero(T), 2)))
+        append!(listed, [(prevfloat(a), a, nextfloat(a)) for a in T[1e-8, 1e8]])
+        for (down, a, up) in listed
+            @test nudge(a, 0) === down
+            @test nudge(a, 1) === a
+            @test nudge(a, 2) === up
+            q = noisy(
+                StandardProblem("constant", T -> zeros(T, 3), identity, T -> (v -> a),
+                    T -> (v -> fill(a, 3)), T -> zero(T)),
+                1)
+            @test Set(q.f(T).(points)) == Set((down, a, up))
+            @test Set(reduce(vcat, q.g(T).(points))) == Set((down, a, up))
+        end
+
+        # A call with dual numbers is exact.
+        p = standard_problem("quadratic")
+        q = noisy(p, 1)
+        for v in points[1:10]
+            @test ForwardDiff.gradient(q.f(T), v) == ForwardDiff.gradient(p.f(T), v)
+            @test ForwardDiff.jacobian(q.g(T), v) == ForwardDiff.jacobian(p.g(T), v)
+            dual = ForwardDiff.Dual.(v, one(T))
+            @test ForwardDiff.value(q.f(T)(dual)) === ForwardDiff.value(p.f(T)(dual))
+            @test ForwardDiff.value.(q.g(T)(dual)) == ForwardDiff.value.(p.g(T)(dual))
+        end
+    end
+
     for T in REAL_ELTYPES
         v = T[-1.2, 1, 0, 300]
         w = perturb(v, 1)
@@ -473,13 +593,34 @@ end
         last_bit_gradient, T -> zero(T))
     column = StandardColumn("fixed", GradientMethod(), T -> Static(T(0.5)), 500, false)
     c = run_cell(p, column, Float64)
-    runs = perturbed_runs(p, column, Float64)
+    # The start runs alone, because a noise run could flag the cell too.
+    runs = start_runs(p, column, Float64)
     @test length(runs) == 8
     @test c.solved && all(r -> r.solved, runs)
     @test mark(c, runs).unstable
+    @test length(perturbed_runs(p, column, Float64)) == 72
     @test only(run_standard_cells(;
         problems = (p,), columns = (column,), eltypes = (Float64,),
         marked = true)).unstable
+
+    # A cell that only the rounding inside the solve moves. The iterate ignores the raw start, and the
+    # second point is exactly half the start unless the gradient there carries noise; the second point
+    # decides a factor of every later gradient.
+    function second_point_gradient(T)
+        factor = Ref(zero(T))
+        function (v)
+            v == T[1, 2] && return copy(v)
+            iszero(factor[]) && (factor[] = v == T[1, 2] ./ 2 ? one(T) : T(1 // 4))
+            factor[] .* v
+        end
+    end
+    p = StandardProblem("second_point", T -> T[1, 2], v -> eltype(v)[1, 2],
+        T -> (v -> sum(abs2, v) / 2), second_point_gradient, T -> zero(T))
+    for T in REAL_ELTYPES
+        c = run_cell(p, column, T)
+        @test !mark(c, start_runs(p, column, T)).unstable
+        @test mark(c, perturbed_runs(p, column, T)).unstable
+    end
 
     for T in REAL_ELTYPES
         q = standard_problem("quadratic")
@@ -531,7 +672,24 @@ end
         @test occursin("Cells that differ from the old table: 4\n", update())
         first_table = read_table(path)
         @test length(first_table) == 4
-        @test occursin("Cells that differ from the old table: 0\n", update())
+        no_difference = "Cells that differ from the old table: 0\n"
+        exact_heading = "Cells with any difference, whatever their flags: "
+        @test endswith(update(), no_difference * exact_heading * "0\n")
+
+        # One more evaluation is within the allowance, and a flag exempts a cell from the comparison.
+        # The exact list holds both cells all the same.
+        i = findfirst(c -> !c.unstable && !c.unstable_counts && c.f_evals > 1, first_table)
+        j = mod1(i + 1, 4)
+        edited = map(eachindex(first_table), first_table) do k, c
+            k == i ? with_fields(c; f_evals = c.f_evals + 1) :
+            k == j ? with_fields(c; f_evals = c.f_evals + 1, unstable = true) : c
+        end
+        open(io -> write_table(io, edited), path, "w")
+        lines = map(sort([i, j])) do k
+            c = first_table[k]
+            "  $(join(cell_key(c), " ")): f_evals $(c.f_evals), reference $(c.f_evals + 1)\n"
+        end
+        @test endswith(update(), no_difference * exact_heading * "2\n" * join(lines))
 
         # A flag set by hand, on a cell with other values, survives the regeneration.
         i = findfirst(c -> !c.unstable && !c.unstable_counts, first_table)

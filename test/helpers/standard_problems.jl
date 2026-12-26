@@ -31,18 +31,18 @@ and `residual` takes the element type `T` first:
 - `heldout(v)`: the relative error on held-out data in `Float64`, or `nothing`;
 - `remark(v)`: what a comment says about a converged solve that ends at `v` away from the minimum.
 """
-struct StandardProblem
+struct StandardProblem{R, P, X, F, G, M, S, RT, H, K}
     name::String
-    raw::Function
-    point::Function
-    x₀::Function
-    f::Function
-    g::Function
-    fmin::Function
-    fscale::Function
-    residual::Union{Function, Nothing}
-    heldout::Union{Function, Nothing}
-    remark::Function
+    raw::R
+    point::P
+    x₀::X
+    f::F
+    g::G
+    fmin::M
+    fscale::S
+    residual::RT
+    heldout::H
+    remark::K
 end
 
 function StandardProblem(name, raw, point, f, g, fmin;
