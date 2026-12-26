@@ -525,6 +525,10 @@ end
         @test shares(moves(entries(p), entries(noisy(p, 1))))
         @test objectives(noisy(p, 1)) != objectives(noisy(p, 2))
         @test entries(noisy(p, 1)) != entries(noisy(p, 2))
+        # no two of the 64 seeds give the same noise, and none gives the exact values
+        for values in (objectives, entries)
+            @test allunique([[values(p)]; [values(noisy(p, seed)) for seed in 1:64]])
+        end
         # the entries of one gradient move each on its own
         @test any(v -> !allequal(moves(p.g(T)(v), noisy(p, 1).g(T)(v))), points)
         # a second call at an equal point, also of a second function, returns an equal value
@@ -621,6 +625,25 @@ end
         @test !mark(c, start_runs(p, column, T)).unstable
         @test mark(c, perturbed_runs(p, column, T)).unstable
     end
+    # The table is marked with the noise runs too, not with the start runs alone.
+    @test only(run_standard_cells(;
+        problems = (p,), columns = (column,), eltypes = (Float64,),
+        marked = true)).unstable
+
+    # Each start run has its own moved start and the exact functions. Each noise run has its own
+    # noise and the unmoved start.
+    let p = standard_problem("rosenbrock10"),
+        column = standard_column("GradientMethod Backtracking")
+
+        for T in REAL_ELTYPES
+            starts = [run_cell(p, column, T; raw = perturb(p.raw(T), seed)) for seed in 1:8]
+            noise = [run_cell(noisy(p, seed), column, T) for seed in 1:64]
+            @test length(unique(c.gnorm for c in noise)) > 48
+            @test start_runs(p, column, T) == starts
+            @test noise_runs(p, column, T) == noise
+            @test perturbed_runs(p, column, T) == vcat(starts, noise)
+        end
+    end
 
     for T in REAL_ELTYPES
         q = standard_problem("quadratic")
@@ -714,5 +737,22 @@ end
         log = update()
         @test occursin("Cells that differ from the old table: 1\n", log)
         @test occursin("  $(join(cell_key(table[i]), " ")): iterations", log)
+
+        # Both lists name the exception of a `platform` cell that throws, and the table keeps the
+        # comment set by hand.
+        throwing = synthetic_problem("throws", [1.0], v -> throw(DomainError(-1.0)), copy)
+        by_hand = StandardCell(; problem = "throws", column = "BFGS", eltype = "Float64",
+            code = "G", platform = true, comment = "Ubuntu: F, 7")
+        open(io -> write_table(io, [by_hand]), path, "w")
+        log = sprint() do io
+            update_reference(io, path; problems = (throwing,), columns = (BFGS_COLUMN,),
+                eltypes = (Float64,))
+        end
+        thrown = "  throws BFGS Float64: code ERROR (DomainError), reference G"
+        @test occursin(
+            "Cells that differ from the old table: 1\n$thrown (flagged)\n", log)
+        @test occursin(exact_heading * "1\n$thrown; f_evals", log)
+        c = only(read_table(path))
+        @test c.code == "ERROR" && c.platform && c.comment == "Ubuntu: F, 7"
     end
 end

@@ -479,7 +479,9 @@ are carried over from that table. The keywords are those of [`run_standard_cells
 """
 function update_reference(io::IO, path::AbstractString; kw...)
     old = isfile(path) ? read_table(path) : StandardCell[]
-    cells = keep_platform(old, run_standard_cells(; marked = true, kw...))
+    # The comparisons read `run`, where the comment of a cell that throws names its exception.
+    run = run_standard_cells(; marked = true, kw...)
+    cells = keep_platform(old, run)
     open(file -> write_table(file, cells), path, "w")
     print_summary(io, cells)
     println(io, "Cells flagged unstable: ",
@@ -487,10 +489,10 @@ function update_reference(io::IO, path::AbstractString; kw...)
     println(io, "Cells flagged unstable_counts: ", count(c -> c.unstable_counts, cells),
         ", of them not unstable: ", count(c -> c.unstable_counts && !c.unstable, cells))
     println(io, "Cells flagged platform: ", count(c -> c.platform, cells))
-    differences = compare_tables(old, cells)
+    differences = compare_tables(old, run)
     println(io, "Cells that differ from the old table: ", length(differences))
     foreach(d -> println(io, "  ", d), differences)
-    exact = compare_tables(old, cells, exact_difference)
+    exact = compare_tables(old, run, exact_difference)
     println(io, "Cells with any difference, whatever their flags: ", length(exact))
     foreach(d -> println(io, "  ", d), exact)
     cells
