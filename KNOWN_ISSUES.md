@@ -430,6 +430,12 @@ file when its fix merges, and the CHANGELOG entry of the fix names its ID. IDs a
   to 8.8 `√eps(Float64)`. The two distance assertions of that case in `Float32` are `@test_broken`
   with this ID and issue #154.
 
+  `MomentumMethod` stops the same way. With `Static(1e-3)` on the problem `quadratic` of
+  `test/helpers/standard_problems.jl` in `Float32`, it reports convergence on `f_converged` after 857
+  iterations, with the objective 0.115 above the minimum value −932.7. This is the cell
+  `quadratic,MomentumMethod Static,Float32` of `test/verification/standard_reference.csv`, with the
+  code `F` and `solved = false`.
+
 ### K29 · The default gradient gate `f_reltol = √eps(T)` of `g_converged` is out of reach in `Float32` on a problem whose gradient at the round-off floor of `f` is of the order of `√eps(T)`
 
 - location: `src/optimizers/optimizer_status.jl`, `convergence_measures` (`g_converged`)

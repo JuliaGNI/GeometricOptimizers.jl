@@ -1,0 +1,525 @@
+# The standard test set: eleven problems with known minimum values × nine columns of a method and its
+# line search × the element types of `REAL_ELTYPES`, compared with the reference table
+# `test/verification/standard_reference.csv`.
+#
+# The table records what the code does, right or wrong. `scripts/standard/update_reference.jl`
+# regenerates it, and `scripts/standard/README.md` says what its flags mean and what a pull request
+# that changes a cell lists.
+
+using ForwardDiff
+using GeometricOptimizers
+using LinearAlgebra: I, eigen, norm, svd
+using NeuralNetworkParameters: NetworkParameters
+using Random: Random, Xoshiro
+using SimpleSolvers: Backtracking, Static
+using Test
+
+include("../helpers/standard_cells.jl")
+
+@testset "The problems" begin
+    @test [p.name for p in STANDARD_PROBLEMS] ==
+          [
+        "quadratic", "rosenbrock2", "rosenbrock10", "beale", "powell_singular", "offset",
+        "network", "rayleigh_stiefel", "procrustes_stiefel", "rayleigh_grassmann", "tree"]
+    @testset "$T" for T in REAL_ELTYPES
+        for (name, n) in (("quadratic", 10), ("rosenbrock2", 2), ("rosenbrock10", 10),
+            ("beale", 2), ("powell_singular", 4), ("offset", 2), ("network", 9))
+            x = standard_problem(name).x₀(T)
+            @test x isa Vector{T}
+            @test length(x) == n
+        end
+        for (name, M) in (("rayleigh_stiefel", StiefelManifold),
+            ("procrustes_stiefel", StiefelManifold), (
+            "rayleigh_grassmann", GrassmannManifold))
+            x = standard_problem(name).x₀(T)
+            @test x isa M{T}
+            @test size(x) == (20, 3)
+        end
+        x = standard_problem("tree").x₀(T)
+        @test x isa NetworkParameters
+        @test x.Y isa StiefelManifold{T} && size(x.Y) == (20, 3)
+        @test x.W isa Matrix{T} && size(x.W) == (8, 3)
+        @test x.v isa Vector{T} && length(x.v) == 4
+        for p in STANDARD_PROBLEMS
+            @test p.fscale(T) isa T
+            @test p.fscale(T) == max(1, abs(p.f(T)(flat_storage(p.x₀(T)))))
+        end
+        @test standard_problem("quadratic").fscale(T) == 1
+        @test standard_problem("rosenbrock2").fscale(T) ≈ T(24.2)
+    end
+end
+
+@testset "The network problem" begin
+    p = standard_problem("network")
+    @test all(q -> q.residual === nothing && q.heldout === nothing,
+        filter(q -> q.name != "network", STANDARD_PROBLEMS))
+    @testset "$T" for T in REAL_ELTYPES
+        x = p.x₀(T)
+        r = p.residual(T)(x)
+        @test r isa Vector{T} && length(r) == 21
+        @test sum(abs2, r) / 2≈p.f(T)(x) rtol=100*eps(T)
+        @test round(p.f(T)(x); digits = 3) == T(13.174)
+        # the data are the values of the network at its own parameters, computed in `Float64`
+        @test norm(p.residual(T)(T.(NETWORK_TEACHER))) ≤ 100 * eps(T)
+        @test p.heldout(x) isa Float64
+        @test round(p.heldout(x); digits = 4) == 0.5043
+    end
+    @test p.heldout(NETWORK_TEACHER) == 0
+    @test round(network_heldout(NETWORK_START, NETWORK_TRAINING_POINTS); digits = 4) ==
+          0.5164
+    @test length(NETWORK_TRAINING_POINTS) == 21
+    @test length(NETWORK_HELDOUT_POINTS) == 30
+    @test isdisjoint(NETWORK_TRAINING_POINTS, NETWORK_HELDOUT_POINTS)
+end
+
+@testset "The minimum values" begin
+    # Each minimiser is built from the decomposition of the matrix of its problem.
+    V = eigen(STANDARD_M).vectors[:, 20:-1:18]
+    C, B = svd(STANDARD_C), svd(STANDARD_B)
+    minimisers = Dict("quadratic" => ones(10), "rosenbrock2" => ones(2),
+        "rosenbrock10" => ones(10), "beale" => [3.0, 0.5], "powell_singular" => zeros(4),
+        "offset" => ones(2), "network" => NETWORK_TEACHER, "rayleigh_stiefel" => vec(V),
+        "procrustes_stiefel" => vec(C.U * C.Vt), "rayleigh_grassmann" => vec(V),
+        "tree" => vcat(vec(B.U[:, 1:3]), vec(STANDARD_B' * B.U[:, 1:3]), zeros(4)))
+    for p in STANDARD_PROBLEMS
+        @testset "$(p.name)" begin
+            @test p.f(Float64)(minimisers[p.name])≈p.fmin(Float64) atol=1000 *
+                                                                        eps(Float64) *
+                                                                        p.fscale(Float64)
+            @test all(T -> p.fmin(T) isa T, REAL_ELTYPES)
+        end
+    end
+    @test eigen(STANDARD_M).values ≈ 1:20
+    @test C.S ≈ [3, 2, 1]
+    @test B.S ≈ 8:-1:1
+end
+
+@testset "The gradients" begin
+    gradient_error(g, h) = norm(g - h) / norm(h)
+    for p in STANDARD_PROBLEMS
+        @testset "$(p.name)" begin
+            x = flat_storage(p.x₀(Float64))
+            for v in (x, x .+ randn(Xoshiro(7), length(x)) ./ 10)
+                h = ForwardDiff.gradient(p.f(Float64), v)
+                @test gradient_error(p.g(Float64)(v), h) ≤ 1e-12
+                # a wrong factor is found
+                @test gradient_error(p.g(Float64)(v) ./ 2, h) > 1e-12
+            end
+        end
+    end
+end
+
+# Each floating-point literal of the expression `ex` that stands outside a call `T(…)` or `T.(…)`,
+# except in the definitions of the data of `network` and of its held-out error.
+function float_literals_outside_T(ex, inside = false, found = AbstractFloat[])
+    if ex isa AbstractFloat
+        inside || push!(found, ex)
+    elseif ex isa Expr && !is_network_data(ex)
+        inside = inside || (ex.head in (:call, :.) && first(ex.args) === :T)
+        foreach(a -> float_literals_outside_T(a, inside, found), ex.args)
+    end
+    found
+end
+function is_network_data(ex)
+    ex.head in (:(=), :function) || return false
+    name = ex.args[1]
+    name isa Expr && name.head === :call && return name.args[1] === :network_heldout
+    name isa Symbol && startswith(string(name), "NETWORK_")
+end
+
+@testset "The element types" begin
+    # The checker finds a bare literal, and accepts one inside `T(…)` or in the exempt definitions.
+    @test float_literals_outside_T(Meta.parse("f(x) = 1.5 - x")) == [1.5]
+    @test isempty(float_literals_outside_T(Meta.parse("f(x) = T(1.5) - T.([0.5, 2])")))
+    @test isempty(float_literals_outside_T(Meta.parse("const NETWORK_A = [1.5]")))
+    @test float_literals_outside_T(Meta.parse("const A = [1.5]")) == [1.5]
+    @test isempty(float_literals_outside_T(Meta.parse("network_heldout(v) = 1.5 * v")))
+    @test float_literals_outside_T(Meta.parse("network(v) = 1.5 * v")) == [1.5]
+
+    source = read(joinpath(@__DIR__, "..", "helpers", "standard_problems.jl"), String)
+    @test isempty(float_literals_outside_T(Meta.parseall(source)))
+
+    for p in STANDARD_PROBLEMS, T in REAL_ELTYPES
+
+        v = flat_storage(p.x₀(T))
+        @test p.f(T)(v) isa T
+        @test eltype(p.g(T)(v)) === T
+        @test length(p.g(T)(v)) == length(v)
+    end
+end
+
+@testset "The starts" begin
+    for p in STANDARD_PROBLEMS
+        @testset "$(p.name)" begin
+            for T in REAL_ELTYPES
+                Random.seed!(1)
+                a = flat_storage(p.x₀(T))
+                Random.seed!(2)
+                @test flat_storage(p.x₀(T)) == a
+            end
+            @test p.raw(Float32) == Float32.(p.raw(Float64))
+            a, b = flat_storage(p.x₀(Float32)), flat_storage(p.x₀(Float64))
+            # `qr` in `Float32` against `qr` in `Float64` of one well-conditioned matrix
+            @test norm(a - b) ≤ 100 * eps(Float32) * norm(b)
+        end
+    end
+    for T in REAL_ELTYPES, name in ("rayleigh_stiefel", "rayleigh_grassmann")
+
+        Y = parent(standard_problem(name).x₀(T))
+        @test norm(Y' * Y - I) ≤ 100 * eps(T)
+    end
+end
+
+# A problem on a vector with the objective `f` and the gradient `g` for every element type.
+function synthetic_problem(name, start, f, g; fmin = 0)
+    StandardProblem(name, T -> T.(start), identity, T -> f, T -> g, T -> T(fmin))
+end
+
+const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(), 200, false)
+
+@testset "The cell runner" begin
+    @testset "The counts of $(column.name)" for column in (
+        BFGS_COLUMN, standard_column("Newton default"))
+        # Counters inside the user's own functions. The solve runs on the first function that the
+        # problem builds; the runner evaluates the objective for itself on later ones.
+        p = standard_problem("rosenbrock2")
+        points, duals, gradients = Vector{Vector{Float64}}[], Ref{Int}[], Ref{Int}[]
+        function f(T)
+            F, own, dual = p.f(T), Vector{Float64}[], Ref(0)
+            push!(points, own)
+            push!(duals, dual)
+            v -> (eltype(v) <: AbstractFloat ? push!(own, copy(v)) : (dual[] += 1); F(v))
+        end
+        function g(T)
+            G, calls = p.g(T), Ref(0)
+            push!(gradients, calls)
+            v -> (calls[] += 1; G(v))
+        end
+        q = StandardProblem("counted", p.raw, p.point, f, g, p.fmin)
+        c = run_cell(q, column, Float64)
+        own = first(points)
+        @test c.code == "G" && c.solved
+        @test c.iterations > 1
+        @test c.f_evals == length(own) > c.iterations
+        @test c.f_repeated ==
+              count(i -> any(j -> own[j] == own[i], 1:(i - 1)), eachindex(own)) > 0
+        @test c.f_dual == first(duals)[]
+        @test (c.f_dual > 0) == (column.name == "Newton default")
+        @test c.g_evals == first(gradients)[] > c.iterations
+        @test (c.problem, c.column, c.eltype) == ("counted", column.name, "Float64")
+        @test ismissing(c.heldout)
+        # the counting wrappers do not change the solve
+        r = run_cell(p, column, Float64)
+        @test (r.code, r.iterations, r.f_evals) == (c.code, c.iterations, c.f_evals)
+    end
+
+    @testset "Repeated points" begin
+        F = CountedObjective(sum)
+        v = [0.0, 1.0]
+        F(v)
+        v[2] = 2
+        F(v)          # the same buffer with another entry is another point
+        @test (F.primal, F.repeated, F.dual) == (2, 0, 0)
+        F([-0.0, 2.0])  # a negative zero is equal to a positive one
+        @test (F.primal, F.repeated, F.dual) == (3, 1, 0)
+        F(ForwardDiff.Dual.([0.0, 1.0], 1.0))
+        @test (F.primal, F.repeated, F.dual) == (3, 1, 1)
+    end
+
+    @testset "A false report of convergence" begin
+        # the minimum is 1, and the problem states 0
+        p = synthetic_problem("false_minimum", [1.0, 2.0], v -> sum(abs2, v) / 2 + 1, copy)
+        for T in REAL_ELTYPES
+            c = run_cell(p, BFGS_COLUMN, T)
+            @test is_converged_code(c.code)
+            @test !c.solved
+            @test c.ferror≈1 / 3.5 rtol=sqrt(eps(T))
+            heading, line = split(sprint(print_summary, [c]), '\n')[(end - 2):(end - 1)]
+            @test heading == "Converged but not solved: 1"
+            @test startswith(line, "  false_minimum BFGS $T: code $(c.code)")
+        end
+    end
+
+    @testset "The tolerance of solved" begin
+        # The solve starts at the minimiser of value 0, and `fmin` moves around the tolerance.
+        for T in REAL_ELTYPES, (factor, solved) in ((1 // 2, true), (2, false))
+
+            p = synthetic_problem("tolerance", [0.0], v -> sum(abs2, v) / 2, copy;
+                fmin = -factor * sqrt(eps(T)))
+            @test run_cell(p, BFGS_COLUMN, T).solved == solved
+        end
+        # The objective at the start is 4, so the tolerance is 4 √eps.
+        for (factor, solved) in ((3, true), (5, false))
+            p = synthetic_problem("scaled_tolerance", [2.0], v -> sum(abs2, v), v -> 2 * v;
+                fmin = -factor * sqrt(eps()))
+            @test run_cell(p, BFGS_COLUMN, Float64).solved == solved
+        end
+    end
+
+    @testset "The codes" begin
+        @test filter(is_converged_code, ["ERROR", "G", "F", "X", "MAXITERS", "STOPPED"]) ==
+              ["G", "F", "X"]
+        half = synthetic_problem("half", [1.0, 2.0], v -> sum(abs2, v) / 2, copy)
+        @test run_cell(half, BFGS_COLUMN, Float64).code == "G"
+        fixed(α, n) = StandardColumn("fixed", GradientMethod(), T -> Static(T(α)), n, false)
+        c = run_cell(half, fixed(1e-3, 3), Float64)
+        @test (c.code, c.iterations, c.solved) == ("MAXITERS", 3, false)
+        # An objective of value about 1e8 whose change per step is below its last place.
+        flat = synthetic_problem("flat", [1.0], v -> v[1] + 1e8, v -> ones(1))
+        @test run_cell(flat, fixed(1e-10, 50), Float64).code == "F"
+        # A step of two units in the last place on a slope of 1e6 changes the objective by 4e-10.
+        steep = synthetic_problem("steep", [1.0], v -> 1 + 1e6 * (v[1] - 1), v -> [1e6])
+        @test run_cell(steep, fixed(2 * eps() / 1e6, 50), Float64).code == "X"
+    end
+
+    @testset "An exception and an interrupt" begin
+        failing(e) = synthetic_problem("throws", [1.0], v -> throw(e), v -> 2 * v)
+        c = run_cell(failing(DomainError(-1.0)), BFGS_COLUMN, Float64)
+        @test (c.code, c.comment, c.solved, c.iterations) ==
+              ("ERROR", "DomainError", false, 0)
+        @test c.f_evals == 1
+        @test_throws r"^InterruptException:$" run_cell(
+            failing(InterruptException()), BFGS_COLUMN, Float64)
+    end
+
+    @testset "Non-finite values" begin
+        # The gradient is not zero after one unit step, which would be the code `G`.
+        always = synthetic_problem("nan", [1.0, 2.0], v -> oftype(v[1], NaN), v -> 3 * v)
+        # The first trial of the solve, the unit step along −g from the start, is −2 x₀.
+        reached = Ref(0)
+        at_unit_step = synthetic_problem("inf", [1.0, 2.0],
+            v -> v == [-2, -4] ? (reached[] += 1; oftype(v[1], Inf)) : 3 * sum(abs2, v) / 2,
+            v -> 3 * v)
+        for T in REAL_ELTYPES
+            cells = @test_logs (:error,) match_mode=:any run_standard_cells(;
+                problems = (always, at_unit_step, standard_problem("quadratic")),
+                columns = (BFGS_COLUMN,), eltypes = (T,))
+            @test [c.problem for c in cells] == ["nan", "inf", "quadratic"]
+            @test (cells[1].code, cells[1].solved) == ("STOPPED", false)
+            @test cells[2].code != "ERROR" && cells[2].solved
+            @test cells[3].solved
+        end
+        @test reached[] ≥ 2
+        # `−Inf` is below every minimum value and solves nothing
+        below = synthetic_problem("below", [1.0, 2.0], v -> oftype(v[1], -Inf), v -> 3 * v)
+        c = @test_logs (:error,) match_mode=:any run_cell(below, BFGS_COLUMN, Float64)
+        @test (c.code, c.solved) == ("STOPPED", false)
+    end
+
+    @testset "The global generator" begin
+        # The path of `Adam` on a manifold depends on the section, which the generator completes.
+        p, column = standard_problem("rayleigh_stiefel"), standard_column("Adam Static")
+        function error_after(seed)
+            Random.seed!(seed)
+            run_cell(p, column, Float64).ferror
+        end
+        @test error_after(1) == error_after(2)
+    end
+
+    @testset "The comment of a second local minimum" begin
+        p = standard_problem("rosenbrock10")
+        # A Newton iteration on the gradient from near the second minimum of the chained function.
+        x = [-0.993; 0.997; 0.998; 0.999; 0.999; 0.999; 0.998; 0.997; 0.994; 0.988]
+        for _ in 1:20
+            x -= ForwardDiff.hessian(p.f(Float64), x) \ p.g(Float64)(x)
+        end
+        @test norm(p.g(Float64)(x)) < 1e-10
+        @test p.f(Float64)(x)≈3.99 atol=0.01
+        at_second = StandardProblem("rosenbrock10", T -> T.(x), identity, p.f, p.g, p.fmin;
+            remark = p.remark)
+        c = run_cell(at_second, BFGS_COLUMN, Float64)
+        @test is_converged_code(c.code) && !c.solved
+        @test c.comment == "second local minimum near x₁ = −0.993"
+        @test isempty(p.remark(ones(10)))
+    end
+end
+
+# The one run of the whole set that the testsets below read.
+const CELLS = run_standard_cells()
+const REFERENCE = read_table(STANDARD_REFERENCE)
+
+@testset "The table" begin
+    @test [(c.name, c.max_iterations, c.vector_only) for c in STANDARD_COLUMNS] == [
+        ("GradientMethod Backtracking", 200, false), ("BFGS Backtracking", 200, false),
+        ("DFP Backtracking", 200, false), ("LBFGS Backtracking", 200, false),
+        ("BFGS StrongWolfe", 200, false), ("BFGS Bisection", 200, false),
+        ("MomentumMethod Static", 1000, false), ("Adam Static", 1000, false),
+        ("Newton default", 200, true)]
+    for T in REAL_ELTYPES
+        for name in ("GradientMethod", "BFGS", "DFP", "LBFGS")
+            ls = standard_column("$name Backtracking").linesearch(T)
+            @test ls isa Backtracking{T} && ls.expand
+        end
+        for name in ("MomentumMethod", "Adam")
+            @test standard_column("$name Static").linesearch(T) === Static(T(1e-3))
+        end
+    end
+    for cells in (CELLS, REFERENCE)
+        @test length(cells) == (11 * 8 + 7) * 2 == 190
+        @test allunique(cell_key.(cells))
+        @test !any(c -> c.code == "ERROR", cells)
+        @test count(c -> !ismissing(c.heldout), cells) == 18
+        @test all(c -> ismissing(c.heldout) == (c.problem != "network"), cells)
+    end
+    @test compare_tables(REFERENCE, CELLS) == String[]
+end
+
+@testset "Reading and writing" begin
+    cells = [
+        StandardCell(; problem = "a", column = "b", eltype = "Float32", code = "G",
+            solved = true, iterations = 3, f_evals = 4, f_repeated = 1, f_dual = 2, g_evals = 5,
+            ferror = 0.125, gnorm = 1e-9, unstable = true, perturbed_solved = false,
+            platform = true, comment = "commas, and = signs"),
+        StandardCell(; problem = "network", column = "b", eltype = "Float64", code = "X",
+            ferror = -0.5, gnorm = 2.0, heldout = 0.25)]
+    text = sprint(write_table, cells)
+    @test isequal(
+        [getfield(c, n) for c in read_table(IOBuffer(text)), n in fieldnames(StandardCell)],
+        [getfield(c, n) for c in cells, n in fieldnames(StandardCell)])
+    @test first(split(text, '\n')) == STANDARD_HEADER
+    @test table_entry(2 / 3) == "0.6667"
+    @test_throws r"^ArgumentError: the header is not that" read_table(IOBuffer("a,b\n"))
+end
+
+@testset "The comparison" begin
+    replaced(cells, i, c) = [j == i ? c : cells[j] for j in eachindex(cells)]
+    reports(difference, c) = startswith(difference, join(cell_key(c), " ") * ":")
+    @test compare_tables(REFERENCE, REFERENCE) == String[]
+    unflagged = findall(c -> !c.unstable && !c.platform, REFERENCE)
+    @test length(unflagged) > 95
+    for i in unflagged
+        c = REFERENCE[i]
+        other = c.code == "G" ? "F" : "G"
+        for changed in (with_fields(c; code = other), with_fields(c; f_evals = 2 *
+                                                                               c.f_evals))
+            @test reports(only(compare_tables(REFERENCE, replaced(REFERENCE, i, changed))), c)
+        end
+    end
+    c = REFERENCE[1]
+    @test reports(only(compare_tables(REFERENCE, REFERENCE[2:end])), c)
+    @test reports(only(compare_tables(REFERENCE[2:end], REFERENCE)), c)
+
+    cell(; kw...) = StandardCell(;
+        problem = "p", column = "c", eltype = "Float64", code = "G",
+        solved = true, iterations = 9, f_evals = 41, f_repeated = 20, f_dual = 10,
+        g_evals = 19, ferror = 0.0, gnorm = 0.0, kw...)
+    differs(r, c) = !isempty(compare_tables([r], [c]))
+    # One iteration, and the evaluations of one: 41, 20, 10 and 19 over ten give 5, 2, 1 and 2.
+    for (field, allowed) in (
+        (:iterations, 1), (:f_evals, 5), (:f_repeated, 2), (:f_dual, 1), (:g_evals, 2))
+        value = getfield(cell(), field)
+        for sign in (-1, 1)
+            @test !differs(cell(), cell(; (field => value + sign * allowed,)...))
+            @test differs(cell(), cell(; (field => value + sign * (allowed + 1),)...))
+        end
+    end
+    @test differs(cell(), cell(; solved = false))
+    @test !differs(cell(), cell(; ferror = 1.0, gnorm = 1.0, heldout = 1.0))
+    # A flagged cell differs where the run throws, or where it loses a solution that the reference
+    # and all its perturbed runs have.
+    for flag in (:unstable, :platform)
+        flagged(; kw...) = cell(; flag => true, kw...)
+        @test !differs(flagged(), cell(; code = "X", iterations = 50, f_evals = 500))
+        @test differs(flagged(), cell(; code = "ERROR"))
+        @test differs(flagged(), cell(; solved = false))
+        @test !differs(flagged(; perturbed_solved = false), cell(; solved = false))
+        @test !differs(flagged(; solved = false, perturbed_solved = true), cell(;
+            solved = false))
+    end
+end
+
+@testset "The marker" begin
+    for T in REAL_ELTYPES
+        v = T[-1.2, 1, 0, 300]
+        w = perturb(v, 1)
+        @test w isa Vector{T}
+        @test all(abs.(w .- v) .≤ [eps(T(1.2)), eps(T), eps(T), eps(T(300))])
+        @test all(w .!= v)
+        @test perturb(v, 1) == w
+        @test length(unique(perturb(v, seed) for seed in 1:8)) > 4
+        @test abs(w[3]) == eps(T)
+    end
+
+    # The last bit of the start decides a factor of the gradient, and with it the speed of a
+    # fixed-step solve. Each perturbed start has the other last bit.
+    function last_bit_gradient(T)
+        factor = Ref(0.0)
+        function (v)
+            iszero(factor[]) &&
+                (factor[] = iseven(reinterpret(UInt64, v[1])) ? 1.0 : 0.25)
+            factor[] .* v
+        end
+    end
+    p = StandardProblem("last_bit", T -> T[1, 2], identity, T -> (v -> sum(abs2, v) / 2),
+        last_bit_gradient, T -> zero(T))
+    column = StandardColumn("fixed", GradientMethod(), T -> Static(T(0.5)), 500, false)
+    c = run_cell(p, column, Float64)
+    runs = perturbed_runs(p, column, Float64)
+    @test length(runs) == 8
+    @test c.solved && all(r -> r.solved, runs)
+    @test mark(c, runs).unstable
+    @test only(run_standard_cells(;
+        problems = (p,), columns = (column,), eltypes = (Float64,),
+        marked = true)).unstable
+
+    for T in REAL_ELTYPES
+        q = standard_problem("quadratic")
+        newton = standard_column("Newton default")
+        @test !mark(run_cell(q, newton, T), perturbed_runs(q, newton, T)).unstable
+        # On a manifold the start moves before the orthonormalisation, so it stays on the manifold.
+        r = standard_problem("rayleigh_stiefel")
+        Y = parent(r.point(perturb(r.raw(T), 1)))
+        @test Y != parent(r.x₀(T))
+        @test norm(Y' * Y - I) ≤ 100 * eps(T)
+    end
+
+    # The rule: another code, another `solved`, or more than one iteration of difference.
+    cell(; kw...) = StandardCell(;
+        problem = "p", column = "c", eltype = "Float64", code = "G",
+        solved = true, iterations = 9, kw...)
+    @test !mark(cell(), [cell(), cell(; iterations = 8), cell(; iterations = 10)]).unstable
+    for r in (cell(; code = "F"), cell(; solved = false), cell(; iterations = 7),
+        cell(; iterations = 11))
+        @test mark(cell(), [cell(), r]).unstable
+        @test mark(cell(), [cell(), r]).perturbed_solved == r.solved
+    end
+end
+
+@testset "The update of the reference" begin
+    problems = (standard_problem("quadratic"), standard_problem("beale"))
+    columns = (standard_column("Newton default"), BFGS_COLUMN)
+    mktempdir() do dir
+        path = joinpath(dir, "reference.csv")
+        update() = sprint() do io
+            update_reference(io, path; problems, columns, eltypes = (Float64,))
+        end
+        @test occursin("Cells that differ from the old table: 4\n", update())
+        first_table = read_table(path)
+        @test length(first_table) == 4
+        @test occursin("Cells that differ from the old table: 0\n", update())
+
+        # A flag set by hand, on a cell with other values, survives the regeneration.
+        i = findfirst(c -> !c.unstable, first_table)
+        by_hand = with_fields(first_table[i]; platform = true, comment = "Ubuntu: F, 7",
+            iterations = 100)
+        first_table[i] = by_hand
+        open(io -> write_table(io, first_table), path, "w")
+        log = update()
+        @test occursin("Cells flagged platform: 1\n", log)
+        @test occursin("Cells that differ from the old table: 0\n", log)
+        table = read_table(path)
+        @test table[i].platform && table[i].comment == "Ubuntu: F, 7"
+        @test table[i].iterations != 100
+        @test count(c -> c.platform, table) == 1
+        elsewhere = [j == i ? with_fields(c; code = "X", iterations = 50) : c
+                     for (j, c) in enumerate(table)]
+        @test compare_tables(table, elsewhere) == String[]
+
+        # A cell that differs is printed.
+        table[i] = with_fields(table[i]; platform = false, iterations = 100)
+        open(io -> write_table(io, table), path, "w")
+        log = update()
+        @test occursin("Cells that differ from the old table: 1\n", log)
+        @test occursin("  $(join(cell_key(table[i]), " ")): iterations", log)
+    end
+end

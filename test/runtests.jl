@@ -92,7 +92,8 @@ const TESTS = [
         "Biorthogonal Optimizers      " => "integration/biorthogonal_optimizer_tests.jl"
     ],
     "verification" => [
-        "Optimizer Convergence        " => "verification/svd_optim.jl"
+        "Optimizer Convergence        " => "verification/svd_optim.jl",
+        "Standard test set            " => "verification/standard.jl"
     ],
     "slow" => [
         "Own-vs-own ambiguities       " => "ambiguities.jl"
