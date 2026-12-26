@@ -23,9 +23,9 @@
 #
 # That is four controls, and between them they rule out the two obvious explanations — so they are worth
 # reporting together or not at all. **The reproducer they were measured with lived in `/tmp` and is
-# gone**, and this file is the durable copy. It is also the precondition for reporting the thing
-# upstream: a bug report has to reduce to something that does not depend on this package, which is what
-# everything below is written not to.
+# gone**, and this file is its reconstruction. A reproducer is also the precondition for reporting the
+# thing upstream: a bug report has to reduce to something that does not depend on this package, which is
+# why the default controls below use `Base` alone.
 #
 # ## Nothing here imports GeometricOptimizers
 #
@@ -65,10 +65,10 @@
 #   | nested, three algorithm types | —    | 5.05 | 5.37 |
 #   | flat, three algorithm types   | —    | 5.05 | 5.34 |
 #
-# **Not a trace of it**, on either 1.12 patch, and the nested and flat columns are equal to the
-# hundredth of a second. D1 recorded 4.35 s against **940.86 s** for these two on 1.12.6. The 1.13
-# figures agree with D1's 4.35 s to within a cold measurement's spread, so the harness is measuring the
-# right thing; it is the 940 that will not come back.
+# **Not a trace of it**, on either 1.12 patch, and the nested and flat rows agree to 0.03 s. D1 recorded
+# **940.86 s** for the nested row on 1.12.6, against 4.35 s on 1.13.0-rc2. The 1.13 figures agree with
+# D1's 4.35 s to within a cold measurement's spread, so the harness is measuring the right thing; it is
+# the 940 that will not come back.
 #
 # ## So four reconstructions are negative and D1 is not reportable
 #
