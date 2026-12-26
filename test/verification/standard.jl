@@ -278,7 +278,9 @@ const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(), 200, fal
         @test (c.code, c.comment, c.solved, c.iterations) ==
               ("ERROR", "DomainError", false, 0)
         @test c.f_evals == 1
-        @test_throws r"^InterruptException:$" run_cell(
+        # `@test_throws` with a pattern rethrows an interrupt, so only the type form can hold it
+        # ast-grep-ignore: test-throws-bare-type
+        @test_throws InterruptException run_cell(
             failing(InterruptException()), BFGS_COLUMN, Float64)
     end
 
