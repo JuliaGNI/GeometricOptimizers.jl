@@ -9,8 +9,8 @@
 # without a usable device, and inside a sandbox, where `Metal.devices()` is empty although the
 # hardware is present. Metal precompiles there too, so the file loads and records its skip.
 # The skip does not fail the run, so `.github/workflows/Metal.yml` keeps the guarantee instead: a
-# step before the tests fails that job where Metal is not functional, so it cannot pass without
-# having run the sweeps.
+# step before the tests fails that job where Metal is not functional, so the workflow cannot pass
+# without having run the sweeps.
 #
 # Metal supplies the `lu` that `JLArrays` lacks, so the two `cayley` rows that are gaps in
 # `device_products.jl` pass here and every row is asserted to pass.
