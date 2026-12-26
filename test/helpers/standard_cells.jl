@@ -1,6 +1,6 @@
 # The cells of the standard test set: the columns, the counted objective and gradient, the runner of
-# one cell, the perturbed runs that mark a cell whose outcome the rounding decides, and the reading,
-# writing and comparison of the reference table.
+# one cell, the perturbed runs that mark a cell whose outcome or counts the rounding decides, and the
+# reading, writing and comparison of the reference table.
 #
 # A cell is one problem of `standard_problems.jl` × one column × one element type.
 # `test/verification/standard.jl` runs every cell and compares it with the reference table, and
@@ -61,8 +61,8 @@ An objective on the flat storage of an iterate that counts its calls: `primal` f
 floating-point numbers, `repeated` for those of them at a point that an earlier call had, compared
 entry by entry, and `dual` for a call with dual numbers, which counts nowhere else.
 
-The field `f` is typed `Function`, so that all problems share one type and the solver is compiled
-once per kind of iterate and not once per problem. A solve reuses its buffers, so a point is kept as a
+The field `f` is typed `Function`, so that all problems share one type and the solver is not
+compiled again for each problem on the same kind of iterate. A solve reuses its buffers, so a point is kept as a
 copy of its entries.
 """
 mutable struct CountedObjective <: Function
@@ -118,9 +118,11 @@ One row of the reference table: the outcome and the cost of one solve.
   point, those with dual numbers, and the calls of the gradient.
 - `ferror` is `(f(x) − fmin) / fscale`, `gnorm` the norm of the Riemannian gradient, and `heldout` the
   held-out error of `network`, `missing` for every other problem. The comparison reads none of them.
-- `unstable` marks a cell whose outcome a perturbed run changes, see [`moved`](@ref), and
-  `perturbed_solved` says whether all its perturbed runs are `solved`.
-- `platform` is set by hand for a cell that differs on another machine, with a `comment`.
+- `unstable` marks a cell whose outcome a perturbed run changes, see [`moved`](@ref),
+  `unstable_counts` one whose evaluation counts a perturbed run changes, see
+  [`moved_counts`](@ref), and `perturbed_solved` says whether all its perturbed runs are `solved`.
+- `platform` is set by hand, with a `comment`, for a cell that differs on another machine in a value
+  that neither other flag exempts.
 """
 Base.@kwdef struct StandardCell
     problem::String
@@ -137,6 +139,7 @@ Base.@kwdef struct StandardCell
     gnorm::Float64 = NaN
     heldout::Union{Float64, Missing} = missing
     unstable::Bool = false
+    unstable_counts::Bool = false
     perturbed_solved::Bool = solved
     platform::Bool = false
     comment::String = ""
@@ -230,9 +233,27 @@ function moved(c::StandardCell, c′::StandardCell)
     c.code != c′.code || c.solved != c′.solved || abs(c.iterations - c′.iterations) > 1
 end
 
-# The cell `c` with the two fields that its perturbed runs decide.
+# The mean evaluations of one iteration of the cell `c`, rounded up. The start counts as an iteration,
+# so that the allowance stays below the count of a solve of one iteration.
+one_iteration(c::StandardCell, count) = cld(count, c.iterations + 1)
+
+"""
+    moved_counts(c, c′)
+
+The evaluation counts in which the run `c′` of a cell departs from the run `c`: those that differ by
+more than the mean evaluations of one iteration of `c`. The marker and the comparison both use it.
+"""
+function moved_counts(c::StandardCell, c′::StandardCell)
+    filter((:f_evals, :f_repeated, :f_dual, :g_evals)) do n
+        count = getfield(c, n)
+        abs(getfield(c′, n) - count) > one_iteration(c, count)
+    end
+end
+
+# The cell `c` with the three fields that its perturbed runs decide.
 function mark(c::StandardCell, runs)
     with_fields(c; unstable = any(r -> moved(c, r), runs),
+        unstable_counts = any(r -> !isempty(moved_counts(c, r)), runs),
         perturbed_solved = all(r -> r.solved, runs))
 end
 
@@ -241,7 +262,7 @@ end
 
 Run every problem × column × element type, the columns with `vector_only` on the problems on a
 `Vector` only, and return the cells. With `marked = true`, each cell also runs its
-[`perturbed_runs`](@ref) and carries their two fields.
+[`perturbed_runs`](@ref) and carries the three fields that they decide.
 """
 function run_standard_cells(; problems = STANDARD_PROBLEMS, columns = STANDARD_COLUMNS,
         eltypes = REAL_ELTYPES, marked = false)
@@ -292,10 +313,6 @@ function read_table(io::IO)
 end
 read_table(path::AbstractString) = open(read_table, path)
 
-# The mean evaluations of one iteration of the cell `r`, rounded up. The start counts as an iteration,
-# so that the allowance stays below the count of a solve of one iteration.
-one_iteration(r::StandardCell, count) = cld(count, r.iterations + 1)
-
 # What differs in the run `c` from the reference `r`, or an empty string.
 function cell_difference(r::StandardCell, c::StandardCell)
     if r.unstable || r.platform
@@ -308,9 +325,10 @@ function cell_difference(r::StandardCell, c::StandardCell)
     c.solved == r.solved || push!(parts, "solved $(c.solved), reference $(r.solved)")
     abs(c.iterations - r.iterations) ≤ 1 ||
         push!(parts, "iterations $(c.iterations), reference $(r.iterations)")
-    for n in (:f_evals, :f_repeated, :f_dual, :g_evals)
-        a, b = getfield(c, n), getfield(r, n)
-        abs(a - b) ≤ one_iteration(r, b) || push!(parts, "$n $a, reference $b")
+    if !r.unstable_counts
+        for n in moved_counts(r, c)
+            push!(parts, "$n $(getfield(c, n)), reference $(getfield(r, n))")
+        end
     end
     join(parts, "; ")
 end
@@ -320,10 +338,11 @@ end
 
 The cells of `run` that differ from `reference`, one line each; empty where the two agree.
 
-A cell without a flag differs where its code, `solved` or a count differs, with an allowance of one
-iteration and of the mean evaluations of one iteration. A cell that the reference flags `unstable` or
-`platform` differs only where the run has the code `ERROR`, or where the reference and all its
-perturbed runs are `solved` and the run is not. A cell that only one of the tables holds differs too.
+A cell that the reference flags neither `unstable` nor `platform` differs where its code or `solved`
+differs, where its iterations differ by more than one, or, unless the reference flags it
+`unstable_counts`, where [`moved_counts`](@ref) names a count. A cell flagged `unstable` or `platform`
+differs only where the run has the code `ERROR`, or where the reference and all its perturbed runs are
+`solved` and the run is not. A cell that only one of the tables holds differs too.
 """
 function compare_tables(reference, run)
     differences = String[]
@@ -396,6 +415,8 @@ function update_reference(io::IO, path::AbstractString; kw...)
     print_summary(io, cells)
     println(io, "Cells flagged unstable: ",
         count(c -> c.unstable, cells), " of ", length(cells))
+    println(io, "Cells flagged unstable_counts: ", count(c -> c.unstable_counts, cells),
+        ", of them not unstable: ", count(c -> c.unstable_counts && !c.unstable, cells))
     println(io, "Cells flagged platform: ", count(c -> c.platform, cells))
     differences = compare_tables(old, cells)
     println(io, "Cells that differ from the old table: ", length(differences))

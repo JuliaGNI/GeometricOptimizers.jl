@@ -73,7 +73,8 @@ end
 end
 
 @testset "The minimum values" begin
-    # Each minimiser is built from the decomposition of the matrix of its problem.
+    # The minimiser of a problem on a matrix is built from the eigenvectors or the singular vectors of
+    # that matrix.
     V = eigen(STANDARD_M).vectors[:, 20:-1:18]
     C, B = svd(STANDARD_C), svd(STANDARD_B)
     minimisers = Dict("quadratic" => ones(10), "rosenbrock2" => ones(2),
@@ -159,7 +160,7 @@ end
             end
             @test p.raw(Float32) == Float32.(p.raw(Float64))
             a, b = flat_storage(p.x₀(Float32)), flat_storage(p.x₀(Float64))
-            # `qr` in `Float32` against `qr` in `Float64` of one well-conditioned matrix
+            # on a manifold, `qr` in `Float32` against `qr` in `Float64` of one well-conditioned matrix
             @test norm(a - b) ≤ 100 * eps(Float32) * norm(b)
         end
     end
@@ -285,7 +286,8 @@ const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(), 200, fal
     end
 
     @testset "Non-finite values" begin
-        # The gradient is not zero after one unit step, which would be the code `G`.
+        # With the gradient `v`, one unit step ends at a zero gradient, and the code is `G`; with
+        # `3v` it does not.
         always = synthetic_problem("nan", [1.0, 2.0], v -> oftype(v[1], NaN), v -> 3 * v)
         # The first trial of the solve, the unit step along −g from the start, is −2 x₀.
         reached = Ref(0)
@@ -373,7 +375,7 @@ end
             ferror = 0.125, gnorm = 1e-9, unstable = true, perturbed_solved = false,
             platform = true, comment = "commas, and = signs"),
         StandardCell(; problem = "network", column = "b", eltype = "Float64", code = "X",
-            ferror = -0.5, gnorm = 2.0, heldout = 0.25)]
+            ferror = -0.5, gnorm = 2.0, heldout = 0.25, unstable_counts = true)]
     text = sprint(write_table, cells)
     @test isequal(
         [getfield(c, n) for c in read_table(IOBuffer(text)), n in fieldnames(StandardCell)],
@@ -387,7 +389,7 @@ end
     replaced(cells, i, c) = [j == i ? c : cells[j] for j in eachindex(cells)]
     reports(difference, c) = startswith(difference, join(cell_key(c), " ") * ":")
     @test compare_tables(REFERENCE, REFERENCE) == String[]
-    unflagged = findall(c -> !c.unstable && !c.platform, REFERENCE)
+    unflagged = findall(c -> !c.unstable && !c.unstable_counts && !c.platform, REFERENCE)
     @test length(unflagged) > 95
     for i in unflagged
         c = REFERENCE[i]
@@ -427,6 +429,21 @@ end
         @test !differs(flagged(; perturbed_solved = false), cell(; solved = false))
         @test !differs(flagged(; solved = false, perturbed_solved = true), cell(;
             solved = false))
+        # the flag for the counts changes none of this
+        both = flagged(; unstable_counts = true)
+        @test !differs(both, cell(; code = "X", iterations = 50, f_evals = 500))
+        @test differs(both, cell(; code = "ERROR"))
+    end
+    # A cell flagged for its counts alone differs in everything but the counts.
+    counts = cell(; unstable_counts = true)
+    @test !differs(
+        counts, cell(; f_evals = 4100, f_repeated = 2000, f_dual = 1000, g_evals = 1900))
+    @test !differs(counts, cell(; f_evals = 0, f_repeated = 0, f_dual = 0, g_evals = 0))
+    @test differs(counts, cell(; code = "F"))
+    @test differs(counts, cell(; solved = false))
+    for sign in (-1, 1)
+        @test !differs(counts, cell(; iterations = 9 + sign))
+        @test differs(counts, cell(; iterations = 9 + 2 * sign))
     end
 end
 
@@ -467,7 +484,8 @@ end
     for T in REAL_ELTYPES
         q = standard_problem("quadratic")
         newton = standard_column("Newton default")
-        @test !mark(run_cell(q, newton, T), perturbed_runs(q, newton, T)).unstable
+        steady = mark(run_cell(q, newton, T), perturbed_runs(q, newton, T))
+        @test !steady.unstable && !steady.unstable_counts
         # On a manifold the start moves before the orthonormalisation, so it stays on the manifold.
         r = standard_problem("rayleigh_stiefel")
         Y = parent(r.point(perturb(r.raw(T), 1)))
@@ -478,13 +496,28 @@ end
     # The rule: another code, another `solved`, or more than one iteration of difference.
     cell(; kw...) = StandardCell(;
         problem = "p", column = "c", eltype = "Float64", code = "G",
-        solved = true, iterations = 9, kw...)
+        solved = true, iterations = 9, f_evals = 41, f_repeated = 20, f_dual = 10,
+        g_evals = 19, kw...)
     @test !mark(cell(), [cell(), cell(; iterations = 8), cell(; iterations = 10)]).unstable
     for r in (cell(; code = "F"), cell(; solved = false), cell(; iterations = 7),
         cell(; iterations = 11))
-        @test mark(cell(), [cell(), r]).unstable
-        @test mark(cell(), [cell(), r]).perturbed_solved == r.solved
+        c = mark(cell(), [cell(), r])
+        @test c.unstable && !c.unstable_counts
+        @test c.perturbed_solved == r.solved
     end
+    # Counts: 41, 20, 10 and 19 over the start and nine iterations allow 5, 2, 1 and 2.
+    for (field, allowed) in ((:f_evals, 5), (:f_repeated, 2), (:f_dual, 1), (:g_evals, 2)),
+        sign in (-1, 1)
+
+        value = getfield(cell(), field)
+        at = mark(cell(), [cell(), cell(; (field => value + sign * allowed,)...)])
+        beyond = mark(cell(), [cell(), cell(; (field => value + sign * (allowed + 1),)...)])
+        @test !at.unstable_counts && beyond.unstable_counts
+        @test !at.unstable && !beyond.unstable
+    end
+    # each flag is set by its own rule
+    c = mark(cell(), [cell(; code = "F"), cell(; f_evals = 100)])
+    @test c.unstable && c.unstable_counts
 end
 
 @testset "The update of the reference" begin
@@ -501,7 +534,7 @@ end
         @test occursin("Cells that differ from the old table: 0\n", update())
 
         # A flag set by hand, on a cell with other values, survives the regeneration.
-        i = findfirst(c -> !c.unstable, first_table)
+        i = findfirst(c -> !c.unstable && !c.unstable_counts, first_table)
         by_hand = with_fields(first_table[i]; platform = true, comment = "Ubuntu: F, 7",
             iterations = 100)
         first_table[i] = by_hand
