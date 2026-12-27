@@ -296,6 +296,30 @@ end
     @test length(opt.merit_record.steps) == known
 end
 
+# The user's function may throw inside a step, here at the trial at `α = 1/2`. The search by hand after
+# it evaluates every point, as after a step that ends.
+@testset "The line search by hand after a step that throws, $T" for T in REAL_ELTYPES
+    calls, limit = Ref(0), Ref(2)
+    function f(v)
+        calls[] += 1
+        calls[] > limit[] && error("the limit of calls")
+        sum(abs2, v)
+    end
+    x = T[1, 2]
+    opt = Optimizer(x, f; ∇F! = (h, v) -> (h .= 2 .* v), algorithm = GradientMethod(),
+        linesearch = Backtracking(T), verbosity = 0)
+    state = OptimizerState(GradientMethod(), x)
+    calls[] = 0
+    @test_throws r"^the limit of calls" solver_step!(x, state, opt)
+    @test x == T[1, 2]
+    calls[], limit[] = 0, 10
+    φ = linesearch(opt).problem
+    @test φ.F(zero(T), (x = x, state = state)) === T(5)
+    @test φ.F(one(T), (x = x, state = state)) === T(5)
+    @test calls[] == 2
+    @test solver_step!(x, state, opt) == zeros(T, 2)
+end
+
 # An objective of another type than the iterate: a fixed step reads no value, so it is taken, and the
 # record converts no value, so it holds none. `solve!` needs the value and has no method for its type.
 @testset "A value of another type, $T" for T in REAL_ELTYPES

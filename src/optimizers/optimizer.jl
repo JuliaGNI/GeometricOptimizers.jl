@@ -464,13 +464,23 @@ function solver_step!(x::OptimizerSolution{T}, state::OptimizerState{T},
 end
 
 # `solver_step!` with the objective `φ₀` at `x`, or `nothing` where it is not known. It returns the
-# objective at the new iterate where the step evaluated it, and `nothing` elsewhere.
+# objective at the new iterate where the step evaluated it, and `nothing` elsewhere. The record is
+# closed also where the objective or the gradient throws.
 function _solver_step!(
         x::OptimizerSolution{T}, state::OptimizerState{T}, opt::Optimizer{T},
         φ₀) where {T}
-    record = opt.merit_record
-    open_record!(record, φ₀)
+    open_record!(opt.merit_record, φ₀)
+    try
+        _recorded_step!(x, state, opt, opt.merit_record)
+    finally
+        close_record!(opt.merit_record)
+    end
+end
 
+# The step of `_solver_step!`, with its open `record`.
+function _recorded_step!(
+        x::OptimizerSolution{T}, state::OptimizerState{T}, opt::Optimizer{T},
+        record::MeritRecord{T}) where {T}
     # update cache
     # solve H δx = - ∇f
     # rhs is -g
@@ -575,9 +585,7 @@ function _solver_step!(
 
     # The value at the step that is taken, which is not always that of the last trial, nor the one
     # that `ls_status` holds.
-    φ = recorded_value(record, α)
-    close_record!(record)
-    φ
+    recorded_value(record, α)
 end
 
 """

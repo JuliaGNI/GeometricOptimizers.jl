@@ -142,7 +142,8 @@ per iteration; subtract that for the cost of the search itself. The figures are 
 GeometricOptimizers 0.2.0 with SimpleSolvers 0.12, and `scripts/retraction_accuracy.jl` makes them
 again. That script does not make the two `StrongWolfe (c₂ = 0.9)` cells, and the `DFP` cells of
 `Backtracking` (shrink only) and `BierlaireQuadratic`; these come from an earlier measurement, before
-SimpleSolvers 0.12.
+SimpleSolvers 0.12. The script counts fewer evaluations than this table, because a step evaluates the
+objective once per step length: about 12 per iteration with `Backtracking(expand = true)`.
 
 | search | evals/iteration | `BFGS`: iters / evals | `DFP`: iters / evals |
 |---|---|---|---|
