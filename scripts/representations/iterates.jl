@@ -8,12 +8,13 @@
 # order in the step size that two neighbouring rows give. `LBFGS` runs with the transport that keeps
 # the inner product alone.
 #
-# A transport that corresponds to the lift gives a difference of round-off at every step size. A
-# transport that differs gives one that falls with the step size.
+# A transport that corresponds to the lift gives a difference of round-off at every step size. `LBFGS`
+# amplifies round-off: two runs in the lift from different sections of the start differ by a similar
+# amount. A transport that differs from the lift's gives a difference that falls with the step size.
 #
-# The second table is one transport: the vector `ξ` along the step `αξ`, for the momentum of the first
-# step. It gives the relative difference of each transport to the lift's, and how much each changes the
-# canonical norm.
+# The second table is one transport from the start: a vector `ξ` along the step `αδ`, where `δ` is the
+# Riemannian gradient of the Brockett function and `ξ` that of another Euclidean gradient. It gives the
+# relative difference of each transport to the lift's, and how much each changes the canonical norm.
 
 using GeometricOptimizers
 using LinearAlgebra: norm

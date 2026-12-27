@@ -3,7 +3,8 @@
 #     julia --startup-file=no --project=test scripts/representations/checks.jl [set …]
 #
 # runs the named sets, or all of them: `bodies`, `present`, `reference`, `representations`,
-# `sections`, `slope`, `edges`. The points are on `St(4, 20)`, in `Float32` and `Float64`.
+# `sections`, `slope`, `edges`. The points are on `St(4, 20)`, in `Float32` and `Float64`; `slope` runs
+# in `Float64` alone.
 
 using GeometricOptimizers
 using LinearAlgebra: norm
@@ -106,7 +107,8 @@ SETS["representations"] = function ()
         a, b = run_pair(
             p, MomentumMethod(), (Lift(), projected), MOMENTUM_STEP, MOMENTUM_STEPS)
         @info "momentum, $T, projection transport" difference=path_difference(a, b)
-        # `1e6 eps(Float32)` is above every relative difference, so this holds in `Float64`
+        # the difference is about `8e-6` in both element types; `1e6 eps(Float32)` is 0.12, so only
+        # `Float64` resolves it
         T === Float64 && @test path_difference(a, b) > 1.0e6 * eps(T)
         @test_throws ArgumentError init(LBFGS(), projected, p.start)
     end

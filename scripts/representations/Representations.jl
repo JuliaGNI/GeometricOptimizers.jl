@@ -20,10 +20,10 @@ using GeometricOptimizers: AbstractVectorTransport, CanonicalMetric, Cayley,
                            CURVATURE_TOLERANCE,
                            DifferentiatedCayleyTransport, DirectCayleyWorkspace,
                            EuclideanMetric,
-                           LBFGS, MomentumMethod, ProjectionTransport, RetractionWorkspace,
+                           LBFGS, MomentumMethod, RetractionWorkspace,
                            SkewSymMatrix, StiefelLieAlgHorMatrix, StiefelMetric
 using KernelAbstractions: KernelAbstractions, get_backend
-using LinearAlgebra: LinearAlgebra, I, dot, ldiv!, mul!, norm
+using LinearAlgebra: I, dot, ldiv!, mul!, norm
 
 const GO = GeometricOptimizers
 

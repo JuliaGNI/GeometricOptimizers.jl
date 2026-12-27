@@ -64,7 +64,8 @@ axpby!!(a, ξ, b, η) = (storage(η) .= a .* storage(ξ) .+ b .* storage(η); η
 scale!!(b, η) = (storage(η) .*= b; η)
 copy!!(η, ξ) = (copyto!(storage(η), storage(ξ)); η)
 
-# 2π / ‖ξ‖, the bound of `step_αmax` for a Stiefel lift, from `inner` alone.
+# 2π / ‖ξ‖ in the norm of `inner`. With the canonical metric it is `step_αmax(1, B)` for the lift `B`
+# of `ξ`.
 function αmax(geo, x, ξ)
     n = sqrt(inner(geo, x, ξ, ξ))
     isfinite(n) && n > 0 ? 2 * oftype(n, π) / n : oftype(n, Inf)

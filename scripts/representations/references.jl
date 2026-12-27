@@ -42,8 +42,8 @@ gradient(p::Brockett, Y) = -(p.A * Y.A * p.D)
 """
     PresentStep
 
-The training step `optimization_step!` of a present first-order method, with a copy of its state at
-the start. `present_step(method, Y, η)` makes one.
+The training step `optimization_step!` of a present first-order method, with a copy of the section or
+the point of its state at the start. `present_step(method, Y, η)` makes one.
 """
 struct PresentStep{OT, XT}
     opt::OT
@@ -73,7 +73,8 @@ end
 
 One step of the present `LBFGS` with a given gradient and a fixed step size, from the functions of
 the package and with one retraction: what a training step of `LBFGS` would run if the package had
-one. `solver_step!` retracts three times in a step, so this is the shorter of the two.
+one. A step of `solve!` retracts three times, two of them in `solver_step!` and one in the update of
+the state, so this is the shorter of the two.
 """
 struct PresentLBFGS{M, CT, ST, WT, BT, OT, GT, T}
     method::M
@@ -133,11 +134,11 @@ end
 advance!(Y, r::PrototypeStep, G) = step!!(Y, r.run, G, r.η)
 restart!!(r::PrototypeStep) = (restart!!(r.run, r.start); r)
 
-# --- the comparisons of the spec -------------------------------------------------------------------
+# --- the comparisons -------------------------------------------------------------------------------
 
 const MOMENTUM_STEP = 0.1
-# without a line search, a step of 0.5 leaves the range of a normal run at `N = 50`: the direction
-# grows to `3e12` in ten steps
+# without a line search, a step of 0.5 leaves the range of a normal run at `N = 50`: the norm of the
+# scaled direction is `3e12` at step 11 in `Float64`
 lbfgs_step(Y) = size(Y, 1) < 200 ? 0.25 : 0.5
 
 const COMPARISONS = (
