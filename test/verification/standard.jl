@@ -205,7 +205,7 @@ const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(T), 200, fa
         @test c.iterations > 1
         @test c.f_evals == length(own) > c.iterations
         @test c.f_repeated ==
-              count(i -> any(j -> own[j] == own[i], 1:(i - 1)), eachindex(own)) > 0
+              count(i -> any(j -> own[j] == own[i], 1:(i - 1)), eachindex(own))
         @test c.f_dual == first(duals)[]
         @test (c.f_dual > 0) == (column.name == "Newton default")
         @test c.g_evals == first(gradients)[] > c.iterations
@@ -397,6 +397,14 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         @test !any(c -> c.code == "ERROR", cells)
         @test count(c -> !ismissing(c.heldout), cells) == 18
         @test all(c -> ismissing(c.heldout) == (c.problem != "network"), cells)
+        # `StrongWolfe` can try two step lengths near the round-off floor that round to one point
+        @test [cell_key(c)
+               for c in cells
+               if c.f_repeated != 0 && c.column != "BFGS StrongWolfe"] == []
+        @test [cell_key(c)
+               for c in cells
+               if endswith(c.column, r"Backtracking|Static") &&
+            c.g_evals != c.iterations + 1] == []
     end
     @test compare_tables(REFERENCE, CELLS) == String[]
 end

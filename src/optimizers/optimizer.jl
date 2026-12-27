@@ -132,6 +132,9 @@ struct Optimizer{T,
     retraction_workspace::WT
     step_ceiling::T
     observer::OT
+    # The objective values that a step knows along its direction. The closures of the line search
+    # problem hold the same object.
+    merit_record::MeritRecord{T}
 
     # Every argument is positional, the built `Options` too. See the implementation note of
     # `Optimizer(x, F)`.
@@ -142,14 +145,16 @@ struct Optimizer{T,
             observer = NoStepObserver()) where {T}
         observed_gradient = _observed_gradient(gradient, observer)
         workspace = retraction_workspace(cache.x, retraction)
+        record = MeritRecord{T}()
         ls_problem = linesearch_problem(
-            problem, observed_gradient, cache, retraction, observer, workspace)
+            problem, observed_gradient, cache, retraction, observer,
+            workspace, record, algorithm)
         ls = Linesearch(ls_problem, linesearch)
         new{T, typeof(algorithm), typeof(problem), typeof(observed_gradient),
             typeof(hessian), typeof(cache), typeof(ls), typeof(retraction), typeof(workspace),
             typeof(observer)}(
             algorithm, problem, observed_gradient, hessian, config,
-            cache, ls, retraction, workspace, T(step_ceiling), observer)
+            cache, ls, retraction, workspace, T(step_ceiling), observer, record)
     end
 end
 
@@ -396,6 +401,15 @@ Compute a full iterate for an [`Optimizer`](@ref).
 !!! info
     This also performs a line search.
 
+# Evaluations
+
+The objective is evaluated once per step length along one direction, and the slope at the start of
+the search comes from the gradient that the cache holds. The gradient is evaluated at the new
+iterate, and at `x` where the last step did not end there. A step uses no objective value of an
+earlier call, so a caller with a loop of its own may change the objective between two steps. The
+gradient at the end of the last step is used again where `x` did not change, also where the objective
+did; see [`store_gradient!`](@ref).
+
 # Examples
 
 ```jldoctest; setup = :(using GeometricOptimizers; using GeometricOptimizers: gradient, solver_step!, NewtonState)
@@ -443,6 +457,18 @@ julia> solver_step!(x, state, opt)
 """
 function solver_step!(x::OptimizerSolution{T}, state::OptimizerState{T},
         opt::Optimizer{T}) where {T}
+    _solver_step!(x, state, opt, nothing)
+    x
+end
+
+# `solver_step!` with the objective `φ₀` at `x`, or `nothing` where it is not known. It returns the
+# objective at the new iterate where the step evaluated it, and `nothing` elsewhere.
+function _solver_step!(
+        x::OptimizerSolution{T}, state::OptimizerState{T}, opt::Optimizer{T},
+        φ₀) where {T}
+    record = opt.merit_record
+    open_record!(record, φ₀)
+
     # update cache
     # solve H δx = - ∇f
     # rhs is -g
@@ -463,6 +489,8 @@ function solver_step!(x::OptimizerSolution{T}, state::OptimizerState{T},
              @warn "NaN or Inf detected in optimizer. Reducing length of direction vector.")
             _rmul!(direction(cache(opt)), T(config(opt).nan_factor))
         else
+            # the trial at `α = 1` of the search below
+            record_value!(record, one(T), f)
             break
         end
     end
@@ -503,7 +531,11 @@ function solver_step!(x::OptimizerSolution{T}, state::OptimizerState{T},
         config(opt).verbosity ≥ 2 &&
             @warn "the line search returned $(outcome(ls_status)), i.e. no step along the $(algorithm(opt)) direction decreased the merit; restarting the inverse Hessian and searching along the steepest-descent direction instead." maxlog = 1
         restart!(state)
+        rejected = _copy(direction(cache(opt)))
         steepest_descent!(cache(opt), state)
+        # Along another direction only `φ(0)` still holds. Where the rejected direction was the
+        # steepest descent already, every value does.
+        direction(cache(opt)) == rejected || keep_start!(record)
         observe_optimizer_phase(step_observer(opt), :retraction_application) do
             update_section!(section(cache(opt)), section(state), direction(cache(opt)),
                 opt.retraction, retraction_workspace(opt))
@@ -539,13 +571,28 @@ function solver_step!(x::OptimizerSolution{T}, state::OptimizerState{T},
     # evaluation per iteration.
     refresh_latest_gradient!(cache(opt), gradient(opt), opt.algorithm)
 
-    x
+    # The value at the step that is taken, which is not always that of the last trial, nor the one
+    # that `ls_status` holds.
+    φ = recorded_value(record, α)
+    close_record!(record)
+    φ
 end
 
 """
     solve!(x, state, opt)
 
 Solve the optimization problem described by `opt::`[`Optimizer`](@ref) and store the result in `x`.
+
+# Evaluations
+
+A solve treats the objective as a function of its argument: it evaluates the objective at most once
+per step length along one direction from one iterate, and not again at an iterate whose value it
+knows. An objective with a state or a random part therefore gives a value that the solve uses more
+than once. With `Backtracking` or `Static`, a solve of `k` iterations evaluates the gradient `k + 1`
+times, and `k + 2` times with [`Newton`](@ref GeometricOptimizers.Newton), whose initialisation takes
+one more. A line search that reads slopes away from the start of the step, such as `StrongWolfe` or
+`Bisection`, adds one gradient per slope, and [`ScalarMomentAdam`](@ref) with `ambient_norm = true`
+adds one per iteration.
 
 # Examples
 
@@ -604,12 +651,16 @@ function solve!(x::OptimizerSolution{T}, state::OptimizerState, opt::Optimizer{T
 
     while true
         increase_iteration_number!(state)
-        solver_step!(x, state, opt)
-        # One objective evaluation per iterate, reused for the state update, the status and the trace
-        # entry: all three read the same `x`, and with an observer installed a second call would also
-        # emit a second `:objective` pair for a step that only ever evaluated once.
-        f = observe_optimizer_phase(observer, :objective) do
-            value(problem(opt), x)
+        # The step gets the value at `x` and returns the one at the new `x` where it evaluated it. A
+        # step length that no trial had, such as that of `Static`, costs an evaluation here. The state
+        # update, the status and the trace entry all read this one value.
+        known = _solver_step!(x, state, opt, f)
+        f = if known === nothing
+            observe_optimizer_phase(observer, :objective) do
+                value(problem(opt), x)
+            end
+        else
+            known
         end
         # The state advances *before* the stop check, so that the state `solve!` returns holds the
         # iterate it returns, and the status reads `f` against the objective one step back,
@@ -621,13 +672,9 @@ function solve!(x::OptimizerSolution{T}, state::OptimizerState, opt::Optimizer{T
         meets_stopping_criteria(status, opt, state) && break
     end
 
-    f = observe_optimizer_phase(observer, :objective) do
-        value(problem(opt), x)
-    end
+    # `f` is the value at the final iterate
     status = OptimizerStatus(state, cache(opt), f; config = config(opt))
     warn_iteration_number(state, config(opt))
-    # `warn_iteration_number` does not touch `x`, so the value above is still the one at the final
-    # iterate and the result reuses it rather than evaluating the objective a second time.
     OptimizerResult(status, x, f, _trace)
 end
 

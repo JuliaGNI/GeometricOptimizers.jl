@@ -125,6 +125,21 @@ function gradient_rep!(D, λY, Δ, ::Union{GradientMethod, MomentumMethod, Adam}
     global_rep!(D, λY, Δ)
 end
 
+# The derivative of the objective along `direction(cache)` at the start of a step, from the gradient
+# that `cache` holds there. The held gradient has the form of `method`, and the pairing `_dot` needs
+# the form `gradient_rep!(D, λY, Δ)`, so for the methods that hold `global_rep` of the gradient
+# `_metric_apply!` writes that form into `lift`. On a vector the forms are the same, and `lift` is
+# `nothing`. `λY` is the section at the start of the step.
+function _held_slope(cache::OptimizerCache, λY, lift, method::OptimizerMethod)
+    _dot(
+        _paired_gradient!(lift, λY, gradient_array(cache), method), direction(cache))
+end
+
+_paired_gradient!(lift, λY, g, ::OptimizerMethod) = g
+function _paired_gradient!(lift, λY, g, ::Union{GradientMethod, MomentumMethod, Adam})
+    lift === nothing ? g : _metric_apply!(lift, λY, g)
+end
+
 @doc raw"""
     latest_gradient_is_current(cache, state, x)
 
