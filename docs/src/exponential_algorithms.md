@@ -5,8 +5,8 @@ CurrentModule = GeometricOptimizers
 # Exponential Algorithms
 
 [`Geodesic`](@ref) is the exponential map, and evaluating a matrix exponential is a numerical
-problem rather than a formula one writes down. Since 0.2.0 the retraction therefore carries an
-*algorithm* saying how that exponential is evaluated, and there are five of them. They compute the
+problem rather than a formula one writes down. The retraction therefore carries an *algorithm*
+saying how that exponential is evaluated, and there are five of them. They compute the
 same map. They differ in accuracy at a large step, in cost, and in which backends they run on.
 
 This page addresses that numerical problem: why the exponential needs an algorithm at all, the two

@@ -8,8 +8,8 @@ A retraction is how every step in this package is taken. An [`OptimizerMethod`](
 direction in the horizontal component ``\mathfrak{g}^\mathrm{hor}`` of the Lie algebra, and the
 retraction turns that direction back into a point of the manifold. Two of them ship with the
 package — [`Cayley`](@ref), the Cayley transform, and [`Geodesic`](@ref), the exponential map — and
-since 0.2.0 [`Geodesic`](@ref) additionally carries an *algorithm* that says how the exponential is
-evaluated. There are five of those, and the choice between them is a numerical one: they compute the
+[`Geodesic`](@ref) carries an *algorithm* that says how the exponential is evaluated. There are five
+of those, and the choice between them is a numerical one: they compute the
 same map and differ in accuracy at a large step, in cost, and in which backends they run on.
 
 This page is the retractions themselves: what a retraction is, how the two of them are derived on a
