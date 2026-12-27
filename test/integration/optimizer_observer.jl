@@ -46,23 +46,33 @@ end
           EXPECTED_STEP_EVENTS
 end
 
-@testset "default backtracking observes its slope evaluation" begin
+# The slope at `α = 0` is the pairing of the direction with the gradient that the cache holds, so the
+# search evaluates no gradient. A search that reads a slope at a trial nests its gradient.
+@testset "a step with Backtracking takes its slope from the held gradient" begin
+    trial_events = [
+        (:retraction_application, :enter), (:retraction_application, :exit),
+        (:objective, :enter), (:objective, :exit)
+    ]
+    for method in (GradientMethod(), BFGS())
+        events = observed_step_events(
+            [1.0, -2.0], x -> sum(abs2, x), method; linesearch = Backtracking())
+        gradients = findall(==((:gradient, :enter)), events)
+        # the gradient of the direction and the one at the new iterate
+        @test length(gradients) == 2
+        between = events[(gradients[1] + 2):(gradients[2] - 1)]
+        @test !any(e -> e[1] === :gradient, between)
+        # The unit step of the non-finite check, `φ(0)`, the trial at `1/2`, and the accepted step. The
+        # search does not evaluate the unit step again.
+        @test between == [repeat(trial_events, 3); trial_events[1:2]]
+    end
+
     events = observed_step_events(
-        [1.0, -2.0], x -> sum(abs2, x), GradientMethod(); linesearch = Backtracking())
-    anchor_events = [
-        (:retraction_application, :enter),
-        (:retraction_application, :exit),
-        (:objective, :enter),
-        (:objective, :exit),
-        (:retraction_application, :enter),
-        (:retraction_application, :exit),
-        (:retraction_application, :enter),
-        (:gradient, :enter),
-        (:gradient, :exit),
+        [1.0, -2.0], x -> sum(abs2, x), BFGS(); linesearch = StrongWolfe(Float64))
+    slope_events = [
+        (:retraction_application, :enter), (:gradient, :enter), (:gradient, :exit),
         (:retraction_application, :exit)
     ]
-
-    @test any(==(anchor_events), (events[i:(i + 9)] for i in 1:(length(events) - 9)))
+    @test any(==(slope_events), (events[i:(i + 3)] for i in 1:(length(events) - 3)))
 end
 
 @testset "second-order methods observe their state update" begin
@@ -109,10 +119,11 @@ end
 end
 
 @testset "solve! evaluates the objective once per iterate, $T" for T in REAL_ELTYPES
-    # One evaluation at the start, two per step — the NaN guard's trial point and the iterate the
-    # step returns — and one after the loop: the state update reuses the loop's value at the same
-    # iterate. The automatic differentiation calls the objective with dual numbers; those are not
-    # counted. The value the state records is the objective at the iterate it records.
+    # One evaluation at the start and two per step: the trial of the NaN guard at the unit step, and the
+    # iterate the step returns, whose step length no trial had. The state update, the status and the
+    # result read the value at the same iterate. The automatic differentiation calls the objective with
+    # dual numbers; those are not counted. The value the state records is the objective at the iterate
+    # it records.
     function counted_solve(x, objective, method)
         objective_calls = Ref(0)
         counted = x -> (eltype(x) === T && (objective_calls[] += 1); objective(x))
@@ -131,7 +142,7 @@ end
         calls, n, recorded, f = counted_solve(T[1.1, -2.3], x -> sum(abs2, x), method)
         @test eltype(f) == T
         @test n == 3
-        @test calls == 2n + 2
+        @test calls == 2n + 1
         @test recorded
     end
 
@@ -139,7 +150,7 @@ end
     calls, n, recorded, f = counted_solve(Y, Y -> sum(abs2, Y.A .- 1), ScalarMomentAdam())
     @test eltype(f) == T
     @test n == 3
-    @test calls == 2n + 2
+    @test calls == 2n + 1
     @test recorded
 end
 

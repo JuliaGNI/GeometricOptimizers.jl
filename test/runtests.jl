@@ -86,6 +86,7 @@ const TESTS = [
     ],
     "optimizers" => [
         "Optimizers                   " => "integration/optimizer_tests.jl",
+        "Evaluations of a solve       " => "optimizers/evaluation_reuse.jl",
         "Manifold Line Search         " => "integration/manifold_linesearch_tests.jl",
         "Grassmann Optimizers         " => "integration/grassmann_optimizer_tests.jl",
         "Symplectic Optimizers        " => "integration/symplectic_optimizer_tests.jl",

@@ -130,11 +130,11 @@ itself as the cause.
 The remedy is the expansion phase of SimpleSolvers: `Backtracking(T; expand = true)` lengthens an
 accepted *first* trial step for at most `nexpand = 3` rounds of at most a factor `q = 10` each,
 while every longer trial still satisfies sufficient decrease
-and strictly improves the merit. It is close to free — under 4% more objective evaluations per
-iteration, and *exactly* nothing on a well-scaled problem, because the extrapolation reuses
-``\varphi(0)``, ``\varphi'(0)`` and ``\varphi(\alpha)``, all of which are known once the trial step
-has been accepted. That is why it is the default here for every method except [`Adam`](@ref); see
-[`default_linesearch`](@ref) for the per-method choices.
+and strictly improves the merit. It is close to free — on the problem below, on average
+about one more objective evaluation per iteration or less, and *exactly* nothing on a well-scaled
+problem, because the extrapolation reuses ``\varphi(0)``, ``\varphi'(0)`` and ``\varphi(\alpha)``,
+all of which are known once the trial step has been accepted. That is why it is the default here for
+every method except [`Adam`](@ref); see [`default_linesearch`](@ref) for the per-method choices.
 
 The table gives the objective evaluations on the SVD problem of `test/verification/svd_optim.jl`,
 with `Geodesic`, on the starting point that the test suite uses. `Static` needs about 4 evaluations
@@ -142,7 +142,10 @@ per iteration; subtract that for the cost of the search itself. The figures are 
 GeometricOptimizers 0.2.0 with SimpleSolvers 0.12, and `scripts/retraction_accuracy.jl` makes them
 again. That script does not make the two `StrongWolfe (c₂ = 0.9)` cells, and the `DFP` cells of
 `Backtracking` (shrink only) and `BierlaireQuadratic`; these come from an earlier measurement, before
-SimpleSolvers 0.12.
+SimpleSolvers 0.12. The script counts fewer evaluations than this table: about 12 per iteration with
+`Backtracking(expand = true)`. Ten of them are the gradient at the new iterate, by automatic
+differentiation. The slope at the start of a search costs no second gradient, and a step evaluates
+the objective once per step length.
 
 | search | evals/iteration | `BFGS`: iters / evals | `DFP`: iters / evals |
 |---|---|---|---|

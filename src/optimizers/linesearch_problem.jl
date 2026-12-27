@@ -256,8 +256,9 @@ is and [`Cayley`](@ref) is not; under `Cayley` the generator of the curve's velo
 step, and the differential supplies it. The slope agrees with a central difference of the merit for
 both retractions at every ``\alpha``.
 
-At `α = 0` the differential is `B`, copied into `differential`, so the `Backtracking` default pays a
-copy and no solve for it.
+At `α = 0` the differential is `B`, copied into `differential`, so a slope there costs a copy and no
+solve. The search of a [`solver_step!`](@ref) does not call this function at `α = 0`: it pairs the
+direction with the gradient that `cache` holds, see [`linesearch_problem`](@ref).
 """
 trial_slope(
     gradient_instance::Gradient, cache::OptimizerCache, retraction, α, differential,
@@ -273,8 +274,8 @@ trial_slope(
 # `update!(::MomentumState, ...)` runs `p ← αp + ∇f(xₖ)` from `gradient_array(cache)` *after* the
 # search, so the momentum would take the gradient at the last trial step of the search. On the
 # quasi-Newton caches a shared array would make `rg` a statement about the last point that the line
-# search probed, not about the iterate that the solve returns. `Backtracking` evaluates `φ'` once, at
-# `α = 0`, where the trial gradient *is* `∇f(xₖ)`, so it is exact either way.
+# search probed, not about the iterate that the solve returns. `Backtracking` reads `φ'` at `α = 0`
+# only, which a step takes from the held gradient, so it is exact either way.
 function _trial_slope(::AbstractVector, gradient_instance::Gradient,
         cache::OptimizerCache, ::AbstractRetraction, α, _, _, _)
     gradient_instance(latest_gradient(cache), solution(cache))
@@ -296,14 +297,77 @@ _direction_buffer(::AbstractVector, direction) = nothing
 _direction_buffer(::Union{Manifold, NetworkParameters}, direction) = _similar(direction)
 
 @doc raw"""
+    MeritRecord{T}()
+
+The values of the objective that a step knows along its present direction: `values[i]` is
+``\varphi(\alpha)`` at ``\alpha`` = `steps[i]`.
+
+[`solver_step!`](@ref) opens the record at the start of a step and closes it at the end. A closed
+record gives no value and takes none, so a line search that runs outside a step evaluates every
+point. The key is the step length, so the record holds for one direction from one iterate:
+`keep_start!` drops every value but ``\varphi(0)`` when the direction changes.
+
+A value of another type than `T` is not recorded.
+"""
+mutable struct MeritRecord{T}
+    is_open::Bool
+    const steps::Vector{T}
+    const values::Vector{T}
+end
+
+MeritRecord{T}() where {T} = MeritRecord{T}(false, T[], T[])
+
+# A `linesearch_problem` built by hand has no record, which is `nothing`.
+_is_open(::Nothing) = false
+_is_open(record::MeritRecord) = record.is_open
+
+# Open the record for a new step, where `φ₀` is the objective at the iterate, or `nothing` where it is
+# not known.
+function open_record!(record::MeritRecord{T}, φ₀) where {T}
+    empty!(record.steps)
+    empty!(record.values)
+    record.is_open = true
+    record_value!(record, zero(T), φ₀)
+end
+
+close_record!(record::MeritRecord) = (record.is_open = false; nothing)
+
+# The recorded `φ(α)`, or `nothing`.
+recorded_value(::Nothing, α) = nothing
+function recorded_value(record::MeritRecord, α)
+    _is_open(record) || return nothing
+    i = findfirst(==(α), record.steps)
+    i === nothing ? nothing : record.values[i]
+end
+
+record_value!(record, α, φ) = nothing
+function record_value!(record::MeritRecord{T}, α::T, φ::T) where {T}
+    _is_open(record) || return nothing
+    push!(record.steps, α)
+    push!(record.values, φ)
+    nothing
+end
+
+# After a change of the direction, `φ(0)` is the one value that still holds.
+function keep_start!(record::MeritRecord{T}) where {T}
+    open_record!(record, recorded_value(record, zero(T)))
+end
+
+@doc raw"""
     linesearch_problem(problem, gradient, cache, retraction, observer = NoStepObserver(),
-        workspace = nothing)
+        workspace = nothing, record = nothing, method = nothing)
 
 Create a [`SimpleSolvers.LinesearchProblem`](@extref) for the linesearch algorithm.
 
 The variable on which this problem depends is ``\alpha``. The trial iterate is built by
 [`trial_iterate!`](@ref), which is what makes this work for manifold parameters and not only for
 `AbstractVector`s.
+
+Without a `record`, each call of ``\varphi`` evaluates the objective and each call of ``\varphi'``
+the gradient. The [`Optimizer`](@ref) passes its [`GeometricOptimizers.MeritRecord`](@ref) and its
+`method`. During a [`solver_step!`](@ref), ``\varphi`` then evaluates the objective once per step
+length along one direction, and ``\varphi'(0)`` is the pairing of the direction with the gradient
+that `cache` holds, without an evaluation.
 
 # Example
 
@@ -345,22 +409,29 @@ julia> ls_obj.D(0., params)
 """
 function linesearch_problem(problem::OptimizerProblem{T}, gradient_instance::Gradient,
         cache::OptimizerCache{T}, retraction::AbstractRetraction,
-        observer = NoStepObserver(), workspace = nothing) where {T}
+        observer = NoStepObserver(), workspace = nothing, record = nothing,
+        method = nothing) where {T}
     # built once per problem, and `nothing` for a vector-space problem
     scaled = _direction_buffer(solution(cache), direction(cache))
     lift = _direction_buffer(solution(cache), direction(cache))
     differential = _direction_buffer(solution(cache), direction(cache))
 
     function f(α, params)
+        known = recorded_value(record, α)
+        known === nothing || return known
         observe_optimizer_phase(observer, :retraction_application) do
             trial_iterate!(cache, params, α, retraction, workspace, scaled)
         end
-        observe_optimizer_phase(observer, :objective) do
+        φ = observe_optimizer_phase(observer, :objective) do
             value(problem, solution(cache))
         end
+        record_value!(record, α, φ)
+        φ
     end
 
     function d(α, params)
+        _is_open(record) && iszero(α) &&
+            return _held_slope(cache, section(params.state), lift, method)
         observe_optimizer_phase(observer, :retraction_application) do
             trial_iterate!(cache, params, α, retraction, workspace, scaled)
         end

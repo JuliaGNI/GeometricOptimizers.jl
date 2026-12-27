@@ -511,9 +511,9 @@ end
 #
 # That measurement became JuliaGNI/SimpleSolvers.jl#174 and, in SimpleSolvers 0.11, the `expand` key
 # that `default_linesearch` now switches on: an accepted *first* trial step is lengthened while each
-# longer trial still satisfies sufficient decrease and strictly improves the merit. It costs under 4%
-# per iteration, and it takes `DFP` from no practical convergence to 702 and 1_366 iterations on the
-# seed used here.
+# longer trial still satisfies sufficient decrease and strictly improves the merit. It costs on average
+# about one more objective evaluation per iteration or less, and it takes `DFP` from no practical
+# convergence to 702 and 1_366 iterations on the seed used here.
 #
 # That pair is run, over the eight seeds, in the sweep testset at the end of this file. Its
 # iteration count used to be extraordinarily sensitive to the starting point -- over eight seeds it

@@ -23,8 +23,9 @@ a manifold it is at least three:
    [`update_section!`](@ref) that re-bases the [`GlobalSection`](@ref), and the copy of the result
    back onto the parameters.
 
-To which a searching line search adds a fourth: an **objective** evaluation for every trial step it
-takes. [`Static`](@extref SimpleSolvers.Static) selects its fixed step without evaluating a trial.
+To which a searching line search adds a fourth: an **objective** evaluation for every trial step whose
+value the step does not know yet. [`Static`](@extref SimpleSolvers.Static) selects its fixed step
+without evaluating a trial.
 
 The question a user of a geometric optimizer asks about this is a comparison. Standard `Adam` needs
 only the first two of the three; the geometric version pays for the third as well. *How much* does it
@@ -40,7 +41,7 @@ recovered from outside the package either, because the boundaries are not at the
 * the step machinery applies the retraction in the ``\mathrm{NaN}`` guard, for the accepted step,
   once more if a rejected search is retried along the steepest-descent direction, and when
   `GeometricOptimizers.update!` advances the state's own section;
-* a **searching** line search additionally applies it once per trial, inside
+* a **searching** line search additionally applies it once per trial that it evaluates, inside
   [`GeometricOptimizers.trial_iterate!`](@ref), which is called from the merit function the
   [line search](@ref "Linesearches for Optimizers") owns, and evaluates the objective in the same
   place. `Static` performs neither of these trial operations.
@@ -106,7 +107,7 @@ Three properties are guaranteed, and a stack-based observer relies on all three.
 `:enter` and pops on `:exit` therefore cannot be left with a corrupted stack by a `NaN` in the
 objective or a failure in the reverse pass.
 
-**Notifications nest.** A gradient evaluation that happens inside a line-search trial is reported as
+**Notifications nest.** A gradient evaluation that happens inside a line-search slope is reported as
 a `:gradient` pair *inside* the enclosing pair, never as a sibling. This is what makes *exclusive*
 phase times possible: an observer can stop charging the enclosing phase when a nested one opens and
 resume when it closes, so each phase is credited only with the work that belongs to it and the phases
@@ -197,17 +198,19 @@ the `:retraction_application`/`:objective` pair after it is the ``\mathrm{NaN}``
 trial point and checks that the objective there is finite.
 
 The middle of the trace belongs to `Backtracking`, the default line search: one
-`:retraction_application` and one `:objective` for each trial step it takes, plus the pair in which a
-`:gradient` is *nested* — that is the slope ``\varphi'(\alpha)`` the search asks for once per step, and
-the nesting is what lets an exclusive timer charge the differentiation to `:gradient` rather than to
-the retraction. Passing `linesearch = Static(0.1)` removes all of it: a fixed step takes no trials.
+`:retraction_application` and one `:objective` for each trial step whose value the step does not know
+yet. The value at the start of the step is the leading `:objective`, the value at the unit step is
+that of the ``\mathrm{NaN}`` guard, and the slope ``\varphi'(0)`` is the pairing of the direction with
+the gradient taken above, so none of the three appears again. Passing `linesearch = Static(0.1)`
+removes the trials: a fixed step takes none.
 
-The last `:retraction_application` applies the accepted step, the `:gradient` after it is taken *at the
-point the step ended at* — so that the convergence measures describe the iterate the step returns
-rather than the one it started from — and the two trailing `:objective` pairs are `solve!` evaluating
-the objective at the final iterate: once inside the loop, for the status that stopping is decided on,
-and once after it, for the status the result carries. The trace entry and the returned result reuse
-the value evaluated for the status at their own iterate rather than evaluating again.
+The last `:retraction_application` pair before the second `:gradient` applies the accepted step. That
+`:gradient` is taken *at the point the step ended at*, so that the convergence measures describe the
+iterate the step returns rather than the one it started from. The `:retraction_application` at the end
+is the state update. No `:objective` follows the step, because the line search has evaluated the
+accepted trial: the status, the trace entry and the returned result all carry that value. After a
+`Static` step whose length is not `1`, `solve!` evaluates the objective at the new iterate, and the
+trace has one `:objective` pair there.
 
 ## Example: exclusive time per phase
 
@@ -261,10 +264,11 @@ read the shape rather than the digits.
 
 ## What else observers are good for
 
-**Counting work rather than timing it.** The `:objective` pairs a step emits are one per line-search
-trial plus the ``\mathrm{NaN}`` guard's, so their number is a property of the search and the problem
-and is often more informative than its duration. The count over a whole run distinguishes a line
-search that accepts its first trial from one that backtracks repeatedly.
+**Counting work rather than timing it.** The `:objective` pairs a step emits are those of the
+``\mathrm{NaN}`` guard plus one per line-search trial at another step length, so their number is a
+property of the search and the problem and is often more informative than its duration. The count over
+a whole run distinguishes a line search that accepts its first trial from one that backtracks
+repeatedly.
 
 **Progress and logging.** An observer that prints, or updates a progress bar, on `:enter` of
 `:gradient` gives a per-step heartbeat for a long training run without the optimizer needing a
@@ -284,10 +288,10 @@ The phases above are emitted from the complete [`solve!`](@ref) loop, the step m
 line-search merit and slope functions, and the `update!` methods of [`GradientMethod`](@ref),
 [`MomentumMethod`](@ref), [`Adam`](@ref), [`ScalarMomentAdam`](@ref),
 [`Newton`](@ref GeometricOptimizers.Newton), [`BFGS`](@ref), [`LBFGS`](@ref) and [`DFP`](@ref). Every direct
-objective evaluation made by `solve!` is reported as `:objective`, including the ones made for
-[`GeometricOptimizers.OptimizerStatus`](@ref). Trace entries and the returned result carry the value
-already evaluated for the status at the same iterate rather than evaluating again, so they
-contribute no events of their own.
+objective evaluation made by `solve!` is reported as `:objective`. The
+[`GeometricOptimizers.OptimizerStatus`](@ref), the trace entries and the returned result carry the
+value that the step or `solve!` evaluated at the same iterate, so they contribute no events of their
+own. A value or a slope that a step knows already is not evaluated and emits no event.
 
 Two boundaries need stating for a caller doing arithmetic on the totals:
 
@@ -296,16 +300,17 @@ Two boundaries need stating for a caller doing arithmetic on the totals:
   retraction, paired against the globally represented gradient. The gradient evaluation it needs is
   nested inside as a `:gradient` pair and is therefore subtracted from it by an exclusive timer. For a
   plain vector iterate there is no retraction differential and what remains under that label is an
-  inner product. `Backtracking`, the default, asks for the slope once per step, at ``\alpha = 0``.
+  inner product. The slope at ``\alpha = 0`` comes from the gradient that the step holds and emits no
+  event, so `Backtracking`, the default, which asks for no other slope, emits none for its slope.
   A consequence for `calls` rather than for `exclusive`: `:retraction_application` is entered twice
-  per slope request — once for the trial point and once for the slope itself — so its call count
-  exceeds the number of retractions actually applied by one per request.
+  per slope that is evaluated — once for the trial point and once for the slope itself — so its call
+  count exceeds the number of retractions actually applied by one per evaluated slope.
 * For [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and
   [`ScalarMomentAdam`](@ref), the state update `solve!` makes after each accepted step is reported
   as `:retraction_application` too. It applies no retraction:
   [`advance_state!`](@ref GeometricOptimizers.advance_state!) copies the frame the step's
-  retraction left in the cache into the state and advances the momentum or moments. It adds one more `:retraction_application` call per iteration, except the last, after
-  which `solve!` stops without updating the state.
+  retraction left in the cache into the state and advances the momentum or moments. It adds one more
+  `:retraction_application` call per iteration.
 
 For a whole set of parameters, the observed gradient sits *inside* the
 [`RiemannianGradient`](@ref) wrapper. `:gradient` therefore covers the flat gradient and the

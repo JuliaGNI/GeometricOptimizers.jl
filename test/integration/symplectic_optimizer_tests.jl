@@ -28,9 +28,11 @@ function spd(rng, N2)
     A * A' + I
 end
 
-# the objective on `U`, which pushes `check(U)` into `checks` whenever it is called on `U` itself
-function recording_objective(U, M, checks)
-    V -> (V === U && push!(checks, check(V)); tr(V' * M * V))
+# An observer that pushes `check(U)` into `checks` when the solver starts to evaluate a gradient. A
+# solve with `Backtracking` or `Static` evaluates it at the start and once per step, after the step
+# has written the accepted iterate into `U`.
+function recording_observer(U, checks)
+    (phase, event) -> phase === :gradient && event === :enter && push!(checks, check(U))
 end
 
 function williamson_minimum(M, n2)
@@ -156,12 +158,14 @@ end
     U = start()
     U₀ = copy(U.A)
     checks = T[]
-    opt = Optimizer(U, recording_objective(U, M, checks); algorithm = algorithm,
-        linesearch = Backtracking(T), retraction = R, max_iterations = 5000)
-    result = solve!(U, OptimizerState(algorithm, U), opt)
+    opt = Optimizer(U, objective; algorithm = algorithm, linesearch = Backtracking(T),
+        retraction = R, max_iterations = 5000, observer = recording_observer(U, checks))
+    state = OptimizerState(algorithm, U)
+    result = solve!(U, state, opt)
     @test U isa SymplecticStiefelManifold{T}
     @test U.A != U₀
     @test length(checks) > 2
+    @test length(checks) == GeometricOptimizers.iteration_number(state) + 1
     @test maximum(checks) < 1e-9
     @test isconverged(result.status)
     @test abs(objective(U) - FMIN) < 1e-8 * FMIN
@@ -196,10 +200,10 @@ end
     U = start()
     f₀ = objective(U)
     checks = T[]
-    opt = Optimizer(U, recording_objective(U, M, checks); algorithm = algorithm,
-        linesearch = Static(T(1e-3)), retraction = R, max_iterations = 500)
+    opt = Optimizer(U, objective; algorithm = algorithm, linesearch = Static(T(1e-3)),
+        retraction = R, max_iterations = 500, observer = recording_observer(U, checks))
     solve!(U, OptimizerState(algorithm, U), opt)
-    @test length(checks) == 502
+    @test length(checks) == 501
     @test maximum(checks) < 1e-9
     @test objective(U) < f₀ - (f₀ - FMIN) / 2
 end
@@ -221,8 +225,9 @@ end
         method = algorithm()
         linesearch, iterations = algorithm === GradientMethod ? (Backtracking(S), 2000) :
                                  (Static(S(1e-3)), 500)
-        opt = Optimizer(U, recording_objective(U, M₃₂, checks); algorithm = method,
-            linesearch = linesearch, max_iterations = iterations)
+        opt = Optimizer(
+            U, V -> tr(V' * M₃₂ * V); algorithm = method, linesearch = linesearch,
+            max_iterations = iterations, observer = recording_observer(U, checks))
         solve!(U, OptimizerState(method, U), opt)
         f = tr(U' * M₃₂ * U)
         push!(bounds, 8eps(S) * κ^2)
