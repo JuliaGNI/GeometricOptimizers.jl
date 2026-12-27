@@ -17,6 +17,7 @@
 const N_INDEPENDENCE_TOLERANCE = 1024
 
 function min_allocated(n::Int, f::F, args...; kw...) where {F}
+    n >= 1 || throw(ArgumentError("min_allocated requires n >= 1, got $n"))
     f(args...; kw...)
     bytes = typemax(Int)
     for _ in 1:n

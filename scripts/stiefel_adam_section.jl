@@ -1,6 +1,6 @@
 # What the random complement of a `GlobalSection` decides for the Stiefel optimizers, and what
-# separates `ScalarMomentAdam` from `DirectScalarMomentAdam`. Every figure of `KNOWN_ISSUES.md` that
-# names this script comes from a run of it.
+# separates `ScalarMomentAdam` from `DirectScalarMomentAdam`. Every figure in issues #169, #171
+# and #223 that names this script comes from a run of it.
 #
 #   julia --startup-file=no --project=. scripts/stiefel_adam_section.jl
 #

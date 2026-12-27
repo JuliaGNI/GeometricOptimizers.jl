@@ -3,7 +3,7 @@
 # `Adam`, `AdamWithEuclideanDecay` and `AdamOptimizerWithDecay` update both moments of every leaf in
 # place, so a step after warm-up allocates nothing on a set of dense and vector-storage leaves. On a
 # set with a `StiefelManifold` leaf the step allocates what the `GradientMethod` step allocates there:
-# the horizontal lift and the Cayley retraction of that leaf, which `KNOWN_ISSUES.md` records. `Adam`
+# the horizontal lift and the Cayley retraction of that leaf (issue #259). `Adam`
 # adds nothing to it. The Riemannian gradient of the leaf goes into the optimizer's buffer.
 #
 # `scripts/parameter_set_step_cost.jl` measures the same steps and names the frames.
@@ -200,4 +200,14 @@ flat(x) = flatten(x)[1]
     end
     @test eltype(flat(x)) == T
     @test flat(x) != before
+end
+
+@testset "min_allocated requires n >= 1" begin
+    v = [1, 2, 3]
+    @test_throws r"^ArgumentError: min_allocated requires n >= 1, got 0$" min_allocated(
+        0, sum, v)
+    @test_throws r"^ArgumentError: min_allocated requires n >= 1, got -1$" min_allocated(
+        -1, sum, v)
+    @test min_allocated(1, sum, v) == 0
+    @test min_allocated(1, n -> Vector{Float64}(undef, n), 16) > 0
 end

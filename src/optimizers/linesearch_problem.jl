@@ -100,17 +100,19 @@ leaves the method's own ceiling standing. That is a guard and not a formality: u
 since silently ignoring one would hand back exactly the unbounded step the caller was ruling out — so
 a vanishing direction has to be special-cased here rather than there.
 """
-function step_αmax(c::T, δ) where {T}
+function step_αmax(c, δ)
     n = l2norm(δ)
-    (isfinite(n) && n > zero(n)) ? c * T(2π) / T(n) : T(Inf)
+    T = promote_type(typeof(c), typeof(n))
+    (isfinite(n) && n > zero(n)) ? T(c) * T(2π) / T(n) : T(Inf)
 end
 
-function step_αmax(c::T,
-        δ::Union{SymplecticLieAlgHorMatrix, BiorthogonalLieAlgHorMatrix}) where {T}
+function step_αmax(c,
+        δ::Union{SymplecticLieAlgHorMatrix, BiorthogonalLieAlgHorMatrix})
     n = l2norm(δ)
+    T = promote_type(typeof(c), typeof(n))
     (isfinite(n) && n > zero(n)) || return T(Inf)
     ρ = _spectral_radius(δ)
-    ρ > zero(ρ) ? c / T(ρ) : T(Inf)
+    ρ > zero(ρ) ? T(c) / T(ρ) : T(Inf)
 end
 
 # `ρ(B)` from the factors `B = B̂B̄ᵗ` of `lift_factors`: `B̄ᵗB̂` is `4n × 4n` for a symplectic lift and

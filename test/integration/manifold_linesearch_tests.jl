@@ -236,7 +236,7 @@ end
     # the gradient of this objective is of the order of `√eps(T)` itself, so the gate is reached in
     # `Float64` (0.72√eps(Float64)) by a margin that `Float32` does not have.
     if T === Float32
-        @test_broken backtracking.g_converged  # issue #155, K29 in KNOWN_ISSUES.md
+        @test_broken backtracking.g_converged  # issue #155
     else
         @test backtracking.g_converged
     end
@@ -370,7 +370,7 @@ end
     # The distance tolerance is `sphere_tolerance(T)`, 1.5e-7 in `Float64`. On this seed of the
     # global RNG every pair converges. With `Random.seed!(1)` or `(2)` instead, `Adam` + `Static`
     # runs out the 1000 iterations in `Float64` under both retractions, at 2.3e-3 to 4.5e-3 from
-    # the minimiser; `Float32` converges on all three seeds (K31 in `KNOWN_ISSUES.md`).
+    # the minimiser; `Float32` converges on all three seeds (issue #236).
     for linesearch in nt_linesearches(T), retraction in (Geodesic(), Cayley())
 
         ps = ps₀(T)
@@ -524,6 +524,19 @@ end
     @test step_αmax(c, T[NaN, 1]) == Inf            # a direction that has already gone wrong
     @test step_αmax(c, T[Inf, 1]) == Inf
     @test step_αmax(T(Inf), δ) == Inf               # the ceiling switched off
+
+    # Promotion of `c` and `l2norm(δ)`: an integer ceiling promotes to `T`, and a `Float32`
+    # ceiling with a `Float64` direction whose norm overflows `Float32` promotes to `Float64`
+    # rather than underflowing to `0.0f0`.
+    α_int = step_αmax(1, δ)
+    @test α_int isa T
+    @test isapprox(α_int, T(2π) / T(5); rtol = 8 * eps(T))
+    if T === Float64
+        α_mixed = step_αmax(1.0f0, [1.0e39, 1.0e39])
+        @test α_mixed isa Float64
+        @test isfinite(α_mixed) && α_mixed > 0
+        @test isapprox(α_mixed, 2π / (sqrt(2.0) * 1.0e39); rtol = 8 * eps(Float64))
+    end
 end
 
 @testset "step_αmax on a SymplecticLieAlgHorMatrix is c/ρ(δ), inside the Cayley pole at 2/ρ(δ), $T" for T in REAL_ELTYPES
@@ -533,6 +546,17 @@ end
     ρ = maximum(abs, eigvals(Float64.(Matrix(δ_gen))))   # from the dense lift, not from its factors
     @test eltype(step_αmax(c, δ_gen)) == T
     @test isapprox(step_αmax(c, δ_gen), c / ρ; rtol = 64 * eps(T))
+    @test step_αmax(1, δ_gen) isa T
+    @test isapprox(step_αmax(1, δ_gen), one(T) / ρ; rtol = 64 * eps(T))
+    if T === Float64
+        δ_huge = SymplecticLieAlgHorMatrix(
+            reshape([1.0e39], 1, 1), SymmetricMatrix(zeros(Float64, 1), 1),
+            SymmetricMatrix(zeros(Float64, 1), 1), zeros(Float64, 2, 2), 4, 2)
+        α_mixed = step_αmax(1.0f0, δ_huge)
+        @test α_mixed isa Float64
+        @test isfinite(α_mixed) && α_mixed > 0
+        @test isapprox(α_mixed, 1.0e-39; rtol = 8 * eps(Float64))
+    end
     @test step_αmax(c, δ_gen) ≥ c / l2norm(δ_gen)          # ρ(B) ≤ ‖B‖_F/√2 ≤ ‖δ‖
     @test step_αmax(c, zeros(SymplecticLieAlgHorMatrix{T}, 10, 4)) == Inf
     @test step_αmax(T(Inf), δ_gen) == Inf

@@ -69,8 +69,8 @@ end
         # the two defining properties: orthonormal columns, and orthogonal to `Y`. `λᵀλ - I` is
         # measured under 6 `eps(T)`. Over 400 seeds, with the point and the completion drawn from
         # independent streams, `Yᵀλ` has median 0.5 to 0.97 `eps(T)` and largest 1.43 `eps(T)` in
-        # both precisions. A completion that repeats the point's numbers reaches 2e4 `eps(T)` (K25
-        # in `KNOWN_ISSUES.md`).
+        # both precisions. A completion that repeats the point's numbers reaches 2e4 `eps(T)` (issue
+        # #233).
         @test norm(Array(λ' * λ) - I) < 100 * eps(T)
         @test norm(Array(Y.A' * λ)) < 100 * eps(T)
     end

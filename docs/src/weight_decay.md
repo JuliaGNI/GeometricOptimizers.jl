@@ -185,9 +185,9 @@ over unchanged: GML derived the element type from ``\eta_1``, whose default was 
 took the step sizes and moment coefficients positionally, so migrated call sites still need editing
 (see the note on [`AdamOptimizerWithDecay`](@ref)).
 
-This is also what v0.1.0's `AdamWithDecay` did, with the same three fields on the method itself. It
-was removed when the step size moved out of the [`OptimizerMethod`](@ref)s; the schedule survived it,
-the bundling did not.
+In this package, the step size and its decay schedule belong to the line search
+([`DecayingStatic`](@ref)) rather than to an [`OptimizerMethod`](@ref); [`AdamOptimizerWithDecay`](@ref)
+constructs the pair without bundling the schedule fields onto the method itself.
 
 ## Related questions
 

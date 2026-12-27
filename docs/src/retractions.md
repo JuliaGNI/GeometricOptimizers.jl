@@ -491,8 +491,8 @@ with ``\|\bar{B}\| = 2.99`` it is ``1.28`` at ``\alpha = \beta = 1``, where the 
 
 So the generator of the curve's velocity turns with ``\alpha`` instead of staying ``\bar{B}``. That
 is what [`retraction_differential`](@ref) supplies, and with it [`trial_slope`](@ref) is the exact
-derivative of a line search's merit function under *either* retraction. Before 0.2.0 the slope was
-paired against ``\bar{B}`` regardless, which made it first-order under [`Cayley`](@ref) — 8.9% off at
+derivative of a line search's merit function under *either* retraction. Pairing the slope against
+``\bar{B}`` regardless is only first-order accurate under [`Cayley`](@ref) — 8.9% off at
 ``\alpha = 0.5`` and 36% at ``\alpha = 1`` on the ``\operatorname{St}(6,3)`` problem of
 [Linesearches on Manifolds](@ref), which is where that measurement lives.
 

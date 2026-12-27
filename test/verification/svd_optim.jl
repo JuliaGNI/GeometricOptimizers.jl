@@ -653,8 +653,7 @@ const SWEEP_SEEDS = 1:8
 # - `DFP  Quadratic  Geodesic`, seed 8, in both precisions, here and in CI on x64: it stops
 #   after 3 iterations at `rg = 3.5`, a relative error of 1.3, with `x_converged` set. Its line search
 #   returns `LINESEARCH_FLOOR` on a step whose merit *rose*, the steepest-descent retry does the same,
-#   and `solver_step!` takes a zero step, which `x_converged` reads as convergence (issue #153, K27 in
-#   KNOWN_ISSUES.md).
+#   and `solver_step!` takes a zero step, which `x_converged` reads as convergence (issue #153).
 # - `DFP  Backtracking(expand)  Geodesic`, seed 2, `Float64`, 1.13 and 1.14 under `--check-bounds=yes`
 #   only: it reaches the 5_000 cap, where it takes 1_288 iterations under `auto`.
 #

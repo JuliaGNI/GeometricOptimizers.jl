@@ -118,7 +118,7 @@ Geodesic(ScaledSquaring())   # the default, and `Geodesic()`
 Geodesic(NativePade())
 Geodesic(AugmentedPade())    # the dense-CPU reference
 Geodesic(ProjectedSkew())
-Geodesic(TaylorSeries())     # the pre-0.2.0 behaviour; not a usable retraction
+Geodesic(TaylorSeries())     # unscaled small-argument kernel; not a usable retraction
 ```
 
 All five approximate the same exponential map, whose exact values satisfy the one-parameter subgroup
@@ -393,10 +393,9 @@ at the top of the sweep the series has overflowed outright. The [`Cayley`](@ref)
 [Staying on the manifold](@ref) below and stay at round-off throughout.
 
 !!! danger "This is not a usable retraction"
-    `TaylorSeries` is retained as a regression baseline for the pre-0.2.0 implementation, the
-    behaviour of every release up to 0.2.0, and of the algorithm as published in earlier versions of
-    [Brantner:2023](@cite). It can silently lose orthogonality for large lifts. Do not
-    select it for optimization. Its role in the current package is as the small-argument kernel of
+    `TaylorSeries` is the unscaled series of [Brantner:2023](@cite), kept as a regression baseline
+    for the small-argument kernel. It can silently lose orthogonality for large lifts. Do not
+    select it for optimization. Its role in the package is as the small-argument kernel of
     [`ScaledSquaring`](@ref), where the argument it is handed is guaranteed small.
 
 Two things about the failure are worth recording rather than merely deprecating. First, it is
@@ -1842,7 +1841,7 @@ the property you specifically need.**
 | [`NativePade`](@ref) | you want an independent direct calculation on a backend that forbids scalar indexing | `1.2×`–`1.9×` the ``\mathfrak{A}`` runtime on the steps of a training run, twice the ``2n\times{}2n`` buffers, the same accuracy in `Float64` and `Float32`, and `θ` bounded by `1/2` |
 | [`ProjectedSkew`](@ref) | staying on the manifold matters more than the last bit of the exponential, as in a long `Float32` run, where `check` accumulates over thousands of steps | `1.2×`–`2.3×` the cost, the largest forward error in either format, and a backend that supplies `qr` and a `Hermitian` `eigen`, which Metal and JLArrays do not |
 | [`AugmentedPade`](@ref) | you want a second opinion from an implementation that introduces no numerics of its own | roughly `3×` the cost of the ``\mathfrak{A}`` call and the allocations of `exp` in a workspace, no better than [`ScaledSquaring`](@ref) on accuracy, CPU only |
-| [`TaylorSeries`](@ref) | never; it exists so the pre-0.2.0 regression stays reproducible | leaving the manifold silently above ``\Vert\bar{B}\Vert \approx 50`` |
+| [`TaylorSeries`](@ref) | never; it exists as the unscaled small-argument kernel and regression baseline | leaving the manifold silently above ``\Vert\bar{B}\Vert \approx 50`` |
 
 [`ScaledSquaring`](@ref), [`NativePade`](@ref) and [`TaylorSeries`](@ref) avoid dense LAPACK and scalar
 indexing in package code; [`AugmentedPade`](@ref) does not, and [`ProjectedSkew`](@ref) needs the

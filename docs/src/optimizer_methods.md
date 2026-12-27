@@ -148,9 +148,11 @@ approach is shown in [kong2023momentum](@cite).
     (`scripts/adam_section_exceptions.jl`). On a
     [`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref),
     [`global_section`](@ref) draws the completion at random from the global RNG, so for
-    ``N - n \geq 2`` the path of `Adam` depends on that draw (A5 in `KNOWN_ISSUES.md`). On a
+    ``N - n \geq 2`` the path of `Adam` depends on that draw
+    ([#223](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/223)). On a
     `SymplecticStiefelManifold` below full width, `global_section` is deterministic, but the path
-    of `Adam` still depends on the completion it chooses and on the transported section (K57).
+    of `Adam` still depends on the completion it chooses and on the transported section
+    ([#230](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/230)).
     [`GradientMethod`](@ref), [`MomentumMethod`](@ref) and, on the Stiefel manifold,
     [`ScalarMomentAdam`](@ref) do not depend on the section.
 

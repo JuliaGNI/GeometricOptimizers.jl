@@ -19,6 +19,7 @@ import Random
 
 include("../helpers/eltypes.jl")
 include("../helpers/allocations.jl")
+include("../helpers/parameter_set_step.jl")
 
 const METHODS = (DirectMomentum, DirectScalarMomentAdam, FactoredStiefelAdam)
 
@@ -629,12 +630,6 @@ function mixed_gradient(ps, seed)
                 W = randn(rng, eltype(ps.L2.W), 5, 3), b = randn(rng, eltype(ps.L2.b), 5)))))
 end
 
-function step_allocations(x::X, opt::O, dp::D, n::Int = 5) where {X, O, D}
-    minimum(1:n) do _
-        min_allocated(1, optimization_step!, deepcopy(x), deepcopy(opt), dp)
-    end
-end
-
 @testset "a CompositeMethod steps a Stiefel leaf with $(nameof(stiefel)), $T" for T in REAL_ELTYPES,
     stiefel in METHODS
 
@@ -713,8 +708,7 @@ end
         end
         @test n_independent(bytes...)
     end
-    # the control: the barrier sees the allocations of `Adam`'s step on the same leaf, which
-    # `KNOWN_ISSUES.md` records
+    # the control: the barrier sees the allocations of `Adam`'s step on the same leaf (issue #259)
     Y = rand(Random.Xoshiro(12), StiefelManifold{T}, 200, 4)
     opt = TrainingOptimizer(Y; algorithm = Adam(), linesearch = T(1e-3))
     Y_before = copy(Y.A)
