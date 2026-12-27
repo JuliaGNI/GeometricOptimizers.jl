@@ -49,7 +49,7 @@ end
 function transport_table(N, n, αs)
     p = Brockett(Float64, N, n)
     # a step and a second vector at the start, from the gradients of two functions
-    lift, ambient = R.geometry(Lift(), p.start), R.geometry(Ambient(), p.start)
+    lift = R.geometry(Lift(), p.start)
     x = R.point(lift, p.start)
     G = gradient(p, p.start)
     H = sin.((1:N) .* (1:n)')
