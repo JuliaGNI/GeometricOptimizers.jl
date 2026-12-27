@@ -272,16 +272,18 @@ expansion phase digs it back out is close to arbitrary. Enforcing the curvature 
 
 `StrongWolfe(T; c₂ = 0.1)` and the default search divide the work of `DFP` differently. The counts
 below are from `solve_once` of `scripts/retraction_accuracy.jl`, after GeometricOptimizers 0.10.4 and
-with SimpleSolvers 0.14.5. They cover 18 solves: seed 1234 and seeds 1 to 8, each with `Geodesic` and
-with `Cayley`.
+with SimpleSolvers 0.14.5, on Julia 1.13.5. They cover 18 solves: seed 1234 and seeds 1 to 8, each
+with `Geodesic` and with `Cayley`.
 
 | search | iterations | evaluations | seed 1234, `Geodesic`: iters / evals |
 |---|---|---|---|
 | `Backtracking(expand = true)` | 319–1 909 | 3 806–22 631 | 822 / 9 808 |
 | `StrongWolfe` (`c₂ = 0.1`) | 203–681 | 13 856–53 853 | 681 / 53 853 |
 
-`StrongWolfe` takes fewer iterations in all 18 solves, and fewer evaluations in one of them. These are
-counts of one problem, and another problem can give another relation.
+`StrongWolfe` takes fewer iterations in all 18 solves, and fewer evaluations in one of them. The counts
+depend on the rounding of the solve: with the same package versions on Julia 1.14.0-rc1, `StrongWolfe`
+takes fewer iterations in 16 of the 18 and fewer evaluations in none. These are counts of one problem,
+and another problem can give another relation.
 
 With `DFP`, pass ``c_2 = 0.1`` and not
 `StrongWolfe`'s own default of ``0.9``: at ``0.9`` the strong Wolfe conditions already hold at

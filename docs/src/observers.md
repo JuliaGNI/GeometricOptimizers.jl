@@ -277,11 +277,12 @@ verbosity setting for it.
 **Diagnosis.** When a step misbehaves, the event trace says where it went. Each trial of the
 ``\mathrm{NaN}`` guard applies the retraction and then evaluates the objective, so it emits a
 `:retraction_application` pair followed by an `:objective` pair. The first trial of a step is
-the guard's; in the first step of a solve it comes directly after the first `:gradient`. Where the
-guard shortens the direction, more such trials follow it. A trial of the line search emits the same
-two pairs, so the trace alone identifies the guard only where the search takes no trials, as with
-`Static`. With `verbosity = 2` the optimizer also warns when the guard shortens the direction. A long
-run of these trials without that warning belongs to the line search.
+the guard's; in the first step of a solve it comes directly after the `:gradient` pairs at the
+starting iterate, of which there is one, and two with [`Newton`](@ref GeometricOptimizers.Newton).
+Where the guard shortens the direction, more such trials follow it. A trial of the line search emits
+the same two pairs, so the trace alone shows that the guard shortened the direction only where the
+search takes no trials, as with `Static`. With `verbosity = 2` the optimizer also warns when the guard
+shortens the direction. A long run of these trials without that warning belongs to the line search.
 
 **Tests.** Because the protocol guarantees matched, nested pairs, an observer is a way for a test to
 assert that a code path was taken at all — which is how this package's own
