@@ -22,7 +22,7 @@ const JLARRAYS_GAPS = ("cayley(StiefelManifold, Δ)", "cayley(GrassmannManifold,
 # `geodesic(B, ProjectedSkew())` calls the backend's own `qr` and `eigen`. `JLArrays` has neither: it
 # refuses to hand a `JLArray` to LAPACK, so the `qr` raises, with scalar indexing allowed or not, and
 # that is where Metal stops too. `(6, 4)` has `2n > N`, where the thin `Q` has `N` columns and not
-# `2n`. That no step of the method copies to the host is untested (K55 in `KNOWN_ISSUES.md`).
+# `2n`. That no step of the method copies to the host is untested (issue #257).
 const PROJECTED_SKEW_SHAPES = ((6, 3), (6, 4))
 
 # `todev` of a lift moves its storage as it is, so the device lift is in `T` too.

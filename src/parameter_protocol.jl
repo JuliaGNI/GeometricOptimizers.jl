@@ -162,6 +162,13 @@ function storage_gradient(A::GrassmannLieAlgHorMatrix, G::AbstractMatrix)
     GrassmannLieAlgHorMatrix(_lift_block_gradient(A, G, A.N, A.n), A.N, A.n)
 end
 
+function storage_gradient(A::GrassmannLieAlgHorMatrix, G::GrassmannLieAlgHorMatrix)
+    _check_cotangent_size(A, G, _leaf_shape)
+    B = similar(G.B, eltype(A))
+    B .= G.B .+ G.B
+    GrassmannLieAlgHorMatrix(B, A.N, A.n)
+end
+
 # The symplectic lift stores `A₁` at `(1:k, 1:k)` and, negated and transposed, at `(k+1:n, k+1:n)`;
 # `B₁` and `C₁` once each in the two off-diagonal blocks of `𝒜`, as `SymmetricMatrix`es; and `ℬ`
 # once in its own block and once, through the symplectic adjoint `-ℬ⁺`, in the block above it. The

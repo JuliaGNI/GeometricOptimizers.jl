@@ -22,8 +22,8 @@ Random.seed!(1234)
 # which a retraction test that takes only steps of `Δ / 1000`, or checks only one of the two
 # manifolds, does not notice.
 
-# `‖B̄‖` throughout is the Frobenius norm of the full `N × N` lift, which is what `KNOWN_ISSUES.md`
-# and the CHANGELOG quote. With `N, n = 20, 3`, this seed and `T = Float64` the scales below give
+# `‖B̄‖` throughout is the Frobenius norm of the full `N × N` lift, matching the CHANGELOG and
+# issue #52. With `N, n = 20, 3`, this seed and `T = Float64` the scales below give
 #
 #     Stiefel     0.66  2.88  5.93  18.3  39.4  64.0  180  384
 #     Grassmann   0.53  3.22  5.37  15.9  35.5  69.3  197  336
