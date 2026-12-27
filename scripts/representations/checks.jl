@@ -71,7 +71,7 @@ SETS["reference"] = function ()
         F(Y) = objective(p, Y)
         ∇F!(g, v) = (g .= vec(-(p.A * reshape(v, size(p.start)) * p.D)); g)
         Y = StiefelManifold(copy(p.start.A))
-        opt = Optimizer(Y, F; ∇F! = ∇F!, algorithm = LBFGS(), linesearch = LBFGS_STEP)
+        opt = Optimizer(Y, F; ∇F! = ∇F!, algorithm = LBFGS(), linesearch = lbfgs_step(Y))
         state = OptimizerState(LBFGS(), Y)
         GO.initialize_state!(state, opt, Y, F(Y))
         solved = map(1:LBFGS_STEPS) do _
@@ -80,7 +80,8 @@ SETS["reference"] = function ()
             GO.update!(state, opt, Y, F(Y))
             copy(Y.A)
         end
-        reference = iterates(PresentLBFGS(LBFGS(), p.start, LBFGS_STEP), p, LBFGS_STEPS)
+        reference = iterates(
+            PresentLBFGS(LBFGS(), p.start, lbfgs_step(p.start)), p, LBFGS_STEPS)
         difference = path_difference(solved, reference)
         @info "reference, $T" difference_in_eps=difference / eps(T)
         @test difference ≤ LBFGS_EPS * eps(T)
@@ -95,7 +96,7 @@ SETS["representations"] = function ()
     @testset "$T: the two representations" for T in REALS
         p = problem(T)
         for (method, name, η) in ((MomentumMethod(), :momentum, MOMENTUM_STEP),
-            (LBFGS(), :lbfgs, LBFGS_STEP))
+            (LBFGS(), :lbfgs, lbfgs_step(p.start)))
             a, b = run_pair(p, method, (Lift(), Ambient()), η, steps(name))
             difference = path_difference(a, b)
             @info "$name, $T, rotation transport" difference_in_eps=difference / eps(T)
@@ -115,7 +116,7 @@ SETS["sections"] = function ()
     @testset "$T: the path in the lift does not depend on the section" for T in REALS
         p = problem(T)
         for (method, name, η) in ((MomentumMethod(), :momentum, MOMENTUM_STEP),
-            (LBFGS(), :lbfgs, LBFGS_STEP))
+            (LBFGS(), :lbfgs, lbfgs_step(p.start)))
             Random.seed!(1)
             one_section = PrototypeStep(method, Lift(), p.start, η)
             Random.seed!(2)

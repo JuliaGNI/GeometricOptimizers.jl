@@ -136,7 +136,9 @@ restart!!(r::PrototypeStep) = (restart!!(r.run, r.start); r)
 # --- the comparisons of the spec -------------------------------------------------------------------
 
 const MOMENTUM_STEP = 0.1
-const LBFGS_STEP = 0.5
+# without a line search, a step of 0.5 leaves the range of a normal run at `N = 50`: the direction
+# grows to `3e12` in ten steps
+lbfgs_step(Y) = size(Y, 1) < 200 ? 0.25 : 0.5
 
 const COMPARISONS = (
     momentum_lift = (
@@ -148,11 +150,11 @@ const COMPARISONS = (
             MomentumMethod(), Ambient(; transport = ProjectionTransport()), Y,
             MOMENTUM_STEP)),
     lbfgs_lift = (
-        Y -> PresentLBFGS(LBFGS(), Y, LBFGS_STEP),
-        Y -> PrototypeStep(LBFGS(), Lift(), Y, LBFGS_STEP)),
+        Y -> PresentLBFGS(LBFGS(), Y, lbfgs_step(Y)),
+        Y -> PrototypeStep(LBFGS(), Lift(), Y, lbfgs_step(Y))),
     lbfgs_ambient = (
-        Y -> PresentLBFGS(LBFGS(), Y, LBFGS_STEP),
-        Y -> PrototypeStep(LBFGS(), Ambient(), Y, LBFGS_STEP)))
+        Y -> PresentLBFGS(LBFGS(), Y, lbfgs_step(Y)),
+        Y -> PrototypeStep(LBFGS(), Ambient(), Y, lbfgs_step(Y))))
 
 """
     iterates(stepper, p, steps)
