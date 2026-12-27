@@ -274,9 +274,14 @@ repeatedly.
 `:gradient` gives a per-step heartbeat for a long training run without the optimizer needing a
 verbosity setting for it.
 
-**Diagnosis.** When a step misbehaves, the event trace says where it went. A `:retraction_application`
-that repeats several times before the first `:objective` is the ``\mathrm{NaN}`` guard shortening the
-direction; a long run of `:objective` pairs is a line search that cannot find a decrease.
+**Diagnosis.** When a step misbehaves, the event trace says where it went. Each trial of the
+``\mathrm{NaN}`` guard applies the retraction and then evaluates the objective, so it emits a
+`:retraction_application` pair followed by an `:objective` pair. The first trial of a step is
+the guard's; in the first step of a solve it comes directly after the first `:gradient`. Where the
+guard shortens the direction, more such trials follow it. A trial of the line search emits the same
+two pairs, so the trace alone identifies the guard only where the search takes no trials, as with
+`Static`. With `verbosity = 2` the optimizer also warns when the guard shortens the direction. A long
+run of these trials without that warning belongs to the line search.
 
 **Tests.** Because the protocol guarantees matched, nested pairs, an observer is a way for a test to
 assert that a code path was taken at all — which is how this package's own

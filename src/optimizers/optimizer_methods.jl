@@ -63,8 +63,8 @@ skips the update when the secant pair fails [`curvature_is_usable`](@ref).
 the other classical member of the family and because the two differ in exactly the way that shows
 what the line search is doing: DFP's direction is systematically *under*-scaled, so it wants a
 median ``\alpha`` well above 1 and is starved by a search that cannot exceed it. See
-[`default_linesearch`](@ref): `DFP` converges under the default expanding `Backtracking`, and
-`StrongWolfe(T; c₂ = 0.1)` is the explicit choice for a DFP-heavy workload.
+[`default_linesearch`](@ref): `DFP` converges under the default expanding `Backtracking`, and the
+note there says which `c₂` to pass with `StrongWolfe`.
 
 Takes no parameters: like every [`OptimizerMethod`](@ref) it only produces a direction, and how far
 the optimizer travels along it is the line search's business.
@@ -815,13 +815,13 @@ Pass `linesearch = Static(η)` for a fixed learning rate with any method.
 
 !!! note "[`DFP`](@ref) and [`SimpleSolvers.StrongWolfe`](@extref)"
     `DFP` converges under the default, but its direction stays under-scaled.
-    `StrongWolfe(T; c₂ = 0.1)` is the choice to pass explicitly on a DFP-heavy workload: it takes fewer
-    evaluations. Use `c₂ = 0.1` and not the default `0.9` of `StrongWolfe`: at `0.9` the strong Wolfe
-    conditions hold at `α = 1` on nearly every iteration, so the bracketing phase does not start.
+    To use `StrongWolfe` with `DFP`, pass `c₂ = 0.1` and not its default `0.9`: at `0.9` the strong
+    Wolfe conditions hold at `α = 1` on nearly every iteration, so the bracketing phase does not start.
     `0.1` is the value that [nocedal2006numerical](@cite) recommends where a more accurate line search
     is necessary.
 
-The manual page [Linesearches on Manifolds](@ref) gives the evaluation counts on the SVD problem.
+The manual page [Linesearches on Manifolds](@ref) gives the iteration and evaluation counts of both
+searches on the SVD problem.
 """
 default_linesearch(::Type{T}, ::OptimizerMethod) where {T} = Backtracking(T; expand = true)
 default_linesearch(::Type{T}, ::AdamFamily) where {T} = Static(T(DEFAULT_LEARNING_RATE))
