@@ -121,8 +121,9 @@ end
 @testset "solve! evaluates the objective once per iterate, $T" for T in REAL_ELTYPES
     # One evaluation at the start and two per step: the trial of the NaN guard at the unit step, and the
     # iterate the step returns, whose step length no trial had. The state update, the status and the
-    # result read the value at the same iterate. The automatic differentiation calls the objective with dual numbers; those are not
-    # counted. The value the state records is the objective at the iterate it records.
+    # result read the value at the same iterate. The automatic differentiation calls the objective with
+    # dual numbers; those are not counted. The value the state records is the objective at the iterate
+    # it records.
     function counted_solve(x, objective, method)
         objective_calls = Ref(0)
         counted = x -> (eltype(x) === T && (objective_calls[] += 1); objective(x))

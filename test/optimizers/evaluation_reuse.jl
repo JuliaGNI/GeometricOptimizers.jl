@@ -144,8 +144,8 @@ end
     @test minimum(s.result) < f(T[1, 1])
 end
 
-# A `Backtracking` that writes down the slopes at `α = 0` and `α = 1/2` that the search gets, and those of
-# `fresh`, a problem built by hand on the same cache.
+# A `Backtracking` that writes down the slopes at `α = 0` and `α = 1/2` that the search gets, and
+# those of `fresh`, a problem built by hand on the same cache.
 struct SlopeProbe{T, PT} <: LinesearchMethod{T}
     fresh::PT
     held::Vector{T}
@@ -188,6 +188,8 @@ end
     f, g = quadratic_of_entries(T), quadratic_of_entries_gradient(T)
 
     x = start()
+    # the section draws its frame from the global generator, and the direction of `Adam` depends on it
+    Random.seed!(1234)
     typed = GeometricOptimizers.change_precision(T, method)
     F, G = CountedObjective(f), CountedGradient(g)
     objective = OptimizerProblem(F, G, x)

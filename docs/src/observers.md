@@ -303,8 +303,8 @@ Two boundaries need stating for a caller doing arithmetic on the totals:
   inner product. The slope at ``\alpha = 0`` comes from the gradient that the step holds and emits no
   event, so `Backtracking`, the default, which asks for no other slope, emits none for its slope.
   A consequence for `calls` rather than for `exclusive`: `:retraction_application` is entered twice
-  per slope request — once for the trial point and once for the slope itself — so its call count
-  exceeds the number of retractions actually applied by one per request.
+  per slope that is evaluated — once for the trial point and once for the slope itself — so its call
+  count exceeds the number of retractions actually applied by one per evaluated slope.
 * For [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and
   [`ScalarMomentAdam`](@ref), the state update `solve!` makes after each accepted step is reported
   as `:retraction_application` too. It applies no retraction:
