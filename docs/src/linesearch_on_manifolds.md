@@ -130,11 +130,11 @@ itself as the cause.
 The remedy is the expansion phase of SimpleSolvers: `Backtracking(T; expand = true)` lengthens an
 accepted *first* trial step for at most `nexpand = 3` rounds of at most a factor `q = 10` each,
 while every longer trial still satisfies sufficient decrease
-and strictly improves the merit. It is close to free — under 4% more objective evaluations per
-iteration, and *exactly* nothing on a well-scaled problem, because the extrapolation reuses
-``\varphi(0)``, ``\varphi'(0)`` and ``\varphi(\alpha)``, all of which are known once the trial step
-has been accepted. That is why it is the default here for every method except [`Adam`](@ref); see
-[`default_linesearch`](@ref) for the per-method choices.
+and strictly improves the merit. It is close to free — on the problem below, on average
+about one more objective evaluation per iteration or less, and *exactly* nothing on a well-scaled
+problem, because the extrapolation reuses ``\varphi(0)``, ``\varphi'(0)`` and ``\varphi(\alpha)``,
+all of which are known once the trial step has been accepted. That is why it is the default here for
+every method except [`Adam`](@ref); see [`default_linesearch`](@ref) for the per-method choices.
 
 The table gives the objective evaluations on the SVD problem of `test/verification/svd_optim.jl`,
 with `Geodesic`, on the starting point that the test suite uses. `Static` needs about 4 evaluations
