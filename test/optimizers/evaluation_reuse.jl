@@ -236,6 +236,8 @@ end
             @test count(==(start), points) == 1
             # the line minimiser of this objective is its minimiser
             @test x≈fill(T(k), 2) rtol=8 * eps(T)
+        elseif method isa GradientMethod
+            x == start || @test count(==(start), points) == 1
         end
         GeometricOptimizers.update!(state, opt, x)
     end
@@ -292,7 +294,8 @@ end
     @test length(opt.merit_record.steps) == known
 end
 
-# An objective of another type than the iterate: a fixed step reads no value, so it is taken.
+# An objective of another type than the iterate: a fixed step reads no value, so it is taken, and the
+# record converts no value, so it holds none. `solve!` needs the value and has no method for its type.
 @testset "A value of another type, $T" for T in REAL_ELTYPES
     S = T === Float64 ? Float32 : Float64
     x = T[1, 2]
@@ -301,6 +304,8 @@ end
     state = OptimizerState(GradientMethod(), x)
     @test solver_step!(x, state, opt) == T[0.5, 1]
     @test eltype(x) == T
+    @test isempty(opt.merit_record.values)
+    @test_throws r"^MethodError: no method matching" solve!(x, state, opt)
 end
 
 @testset "A device array, $(nameof(typeof(method))), $T" for method in (BFGS(), GradientMethod()),

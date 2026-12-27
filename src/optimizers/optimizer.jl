@@ -405,10 +405,12 @@ Compute a full iterate for an [`Optimizer`](@ref).
 
 The objective is evaluated once per step length along one direction, and the slope at the start of
 the search comes from the gradient that the cache holds. The gradient is evaluated at the new
-iterate, and at `x` where the last step did not end there. A step uses no objective value of an
-earlier call, so a caller with a loop of its own may change the objective between two steps. The
-gradient at the end of the last step is used again where `x` did not change, also where the objective
-did; see [`store_gradient!`](@ref).
+iterate, and at `x` where the last step did not end there.
+
+A step uses no objective value of an earlier call. It does reuse the gradient at the end of the last
+step where `x` did not change; see [`store_gradient!`](@ref). A loop that changes the objective
+between two steps therefore calls
+`GeometricOptimizers.invalidate_latest_gradient!(GeometricOptimizers.cache(opt))` before the step.
 
 # Examples
 
