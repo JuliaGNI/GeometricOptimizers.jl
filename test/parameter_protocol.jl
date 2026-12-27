@@ -216,6 +216,14 @@ end
     @test eltype(g) == T
     dense = mapstorage(Array, NetworkParameters((G = G,))).G
     @test hostflat(g) == hostflat(storage_gradient(A, todevice(Matrix(dense))))
+
+    Ag = GrassmannLieAlgHorMatrix(todevice(T.(rand(rng, N - n, n))), N, n)
+    Gg = GrassmannLieAlgHorMatrix(todevice(S.(rand(rng, N - n, n))), N, n)
+    gg = storage_gradient(Ag, Gg)
+    @test typeof(gg) == typeof(Ag)
+    @test eltype(gg) == T
+    dense_g = mapstorage(Array, NetworkParameters((G = Gg,))).G
+    @test hostflat(gg) == hostflat(storage_gradient(Ag, todevice(Matrix(dense_g))))
 end
 
 # A cotangent of another size than its leaf is a `DimensionMismatch`, for each method: a dense one
@@ -235,6 +243,10 @@ end
     @test_throws DimensionMismatch storage_gradient(stiefel,
         StiefelLieAlgHorMatrix(SkewSymMatrix(zeros(T, 3), 3), zeros(T, 4, 3), 7, 3))
     @test_throws DimensionMismatch storage_gradient(grassmann, zeros(T, 4, 4))
+    @test_throws r"^DimensionMismatch: a cotangent of shape \(5, 5, 2\) for a `GrassmannLieAlgHorMatrix` of shape \(5, 5, 3\)$" storage_gradient(
+        grassmann, GrassmannLieAlgHorMatrix(zeros(T, 3, 2), 5, 2))
+    @test_throws r"^DimensionMismatch: a cotangent of shape \(7, 7, 3\) for a `GrassmannLieAlgHorMatrix` of shape \(5, 5, 3\)$" storage_gradient(
+        grassmann, GrassmannLieAlgHorMatrix(zeros(T, 4, 3), 7, 3))
 end
 
 @testset "the smallest leaves: $T" for T in REAL_ELTYPES

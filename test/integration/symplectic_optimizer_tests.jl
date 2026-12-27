@@ -5,7 +5,7 @@
 # smallest symplectic eigenvalues of `M`, the moduli of the eigenvalues of `𝕁M`, which gives the
 # answer in closed form. The starting points are built without the symplectic SR decomposition,
 # whose `Float32` draws are not reliably on the manifold (issue #152); the `Float32` solves at the end
-# take the median over seeded starts, as A22 of `KNOWN_ISSUES.md` asks of a residual on this manifold.
+# take the median over seeded starts, as issue #152 asks of a residual on this manifold.
 #
 # `check` is read on every accepted iterate: the objective records it when it is called on the
 # solution `solve!` holds, which is the iterate and not a trial point of the line search.

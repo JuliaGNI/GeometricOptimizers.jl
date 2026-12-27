@@ -263,10 +263,10 @@ parameters they are given. `Adam()` optimizes `Float32` and `Float64` parameters
     (`scripts/adam_section_exceptions.jl`). On a [`StiefelManifold`](@ref) and a
     [`GrassmannManifold`](@ref),
     [`global_section`](@ref) draws the completion at random from the global RNG, so for
-    ``N - n \geq 2`` the iterates of `Adam` depend on that draw (A5 in `KNOWN_ISSUES.md`). On a
+    ``N - n \geq 2`` the iterates of `Adam` depend on that draw (issue #223). On a
     `SymplecticStiefelManifold` below full width, `global_section` is deterministic, but the
     iterates of `Adam` still depend on the completion it chooses and on the transported section
-    (K57). Euclidean parameters are not affected. Which
+    (issue #230). Euclidean parameters are not affected. Which
     section `Adam` should take is open; [Weights on Manifolds](@ref) has the measurement on the
     Stiefel manifold.
 """

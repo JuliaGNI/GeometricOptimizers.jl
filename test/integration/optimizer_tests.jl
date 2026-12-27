@@ -203,7 +203,7 @@ Fsmooth(x) = sum(sqrt.(1 .+ x .^ 2))
             @test isconverged(status(result))
             # and it got there
             if f_stall
-                @test_broken norm(x) < distance  # issue #154, K28 in KNOWN_ISSUES.md
+                @test_broken norm(x) < distance  # issue #154
             else
                 @test norm(x) < distance
             end
@@ -221,7 +221,7 @@ Fsmooth(x) = sum(sqrt.(1 .+ x .^ 2))
             @test iteration_number(state) < 1000
             @test isconverged(status(result))
             if f_stall
-                @test_broken norm(x) < distance  # issue #154, K28 in KNOWN_ISSUES.md
+                @test_broken norm(x) < distance  # issue #154
             else
                 @test norm(x) < distance
             end

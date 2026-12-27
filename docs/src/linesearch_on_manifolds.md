@@ -161,8 +161,10 @@ Two conclusions from those measurements are worth stating separately, because th
 the manifold problem rather than of any one search:
 
 - **Compare line searches by objective evaluations, not by iterations.**
-  [`SimpleSolvers.Bisection`](@extref) needs the fewest iterations of any option here, and roughly 583
-  objective evaluations per iteration to get them, against 26 for `Backtracking(expand = true)`.
+  [`SimpleSolvers.Bisection`](@extref) takes 133 `BFGS` iterations (against 95 for
+  `Backtracking(expand = true)`) and 136 `DFP` iterations (against 768), at 589 objective
+  evaluations per iteration against 26 — so on `DFP`, a nearly sixfold drop in iterations still
+  costs four times as many evaluations (80 001 against 20 001).
   Bracketing methods refine a line *minimum*; a backtracking search returns the first ``\alpha`` that
   decreases ``f`` enough. Reach for a bracketing method when iterations rather than evaluations are
   what you pay for — a very expensive objective, or an outer loop bounded in iterations.

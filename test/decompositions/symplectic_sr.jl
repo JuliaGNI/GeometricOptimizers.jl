@@ -29,7 +29,7 @@ Random.seed!(1234)
 #
 # Every testset runs in `Float32` and `Float64`, at these three small sizes; at 20x10 and above the
 # `Float32` median is of order 1e-2 to 10 and a few draws in 200 return a non-finite value or throw
-# (A22 in `KNOWN_ISSUES.md`). The per-draw tolerance is `k √eps(T)`: 1e-6, 1e-5 and 1e-4 in
+# (issue #152). The per-draw tolerance is `k √eps(T)`: 1e-6, 1e-5 and 1e-4 in
 # `Float64`, and 0.023, 0.23 and 2.3 in `Float32`, which is still more than 100 times under the
 # residual of the wrong constraint below.
 include("../helpers/eltypes.jl")
@@ -188,7 +188,7 @@ end
 # The rate threshold is in eps too, `4.5e9`, `4.5e10` and `4.5e11` eps, which is the per-draw
 # tolerance in `Float64`. Over the same draws it is exceeded by 0 to 4, 3 to 5 and 17 to 21 draws in
 # 20000 in `Float64`, and by 0 to 4, 22 to 29 and 120 to 132 in `Float32`, where most of them return
-# a non-finite value or throw (A22 in `KNOWN_ISSUES.md`). The rate bound of each precision is ten
+# a non-finite value or throw (issue #152). The rate bound of each precision is ten
 # times its largest measured exceedance, and no less than 1 %.
 const MEDIAN_IN_EPS = (8, 136, 10_000)
 rate_bounds(::Type{Float64}) = (0.01, 0.01, 0.01)
@@ -198,7 +198,7 @@ rate_bounds(::Type{Float32}) = (0.01, 0.015, 0.07)
     Random.seed!(90_2026)
     for ((N2, _), median_in_eps, rate_bound) in zip(SIZES, MEDIAN_IN_EPS, rate_bounds(T))
         J = _poisson_tensor(T, N2)
-        # A draw that raises the `DomainError` of `symplectic_householder!`'s `sqrt` (A22) is one of
+        # A draw that raises the `DomainError` of `symplectic_householder!`'s `sqrt` (issue #152) is one of
         # the failures the rate counts, so it counts as an infinite residual; nothing else is caught.
         residuals = map(1:500) do _
             try
