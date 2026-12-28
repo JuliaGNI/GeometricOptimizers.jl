@@ -289,9 +289,11 @@ direction before its final trial, more such trials follow it; shortening on the 
 A trial of `Backtracking` or `StrongWolfe` emits the same two pairs, so with these searches the trace
 alone does not show whether the guard shortened the direction. A fixed step such as `Static` takes
 no trials, and a second trial in a step then shows it. That the final trial shortened the direction
-shows only in a [`solve!`](@ref) whose fixed step has length `1`: `solve!` reuses the value of a
-finite trial, and where the final trial had none, an `:objective` pair follows the `:gradient` pair
-of the step. `Static(1.0)` takes that length unless the step ceiling of a manifold,
+shows in a [`solve!`](@ref) whenever the step takes length `1` without the line search evaluating the
+objective there — for example, a fixed step of length `1` such as `Static(1.0)`, or
+`BierlaireQuadratic` accepting `α = 1` on its stationarity check: `solve!` reuses the value of a
+finite guard trial, and where the final trial had none, an `:objective` pair follows the `:gradient`
+pair of the step. Such a step has length `1` unless the step ceiling of a manifold,
 [`GeometricOptimizers.step_αmax`](@ref), is lower; a step cut to the ceiling has the `:objective`
 pair in either case. With `verbosity ≥ 2` the optimizer also warns every time the guard shortens the
 direction, including on the final trial. A long run of these trials without that warning belongs to
