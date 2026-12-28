@@ -219,6 +219,33 @@ end
     end
 end
 
+# For a search that asks for slopes alone, the best earlier record is the last trial with a
+# finite negative slope: neither a zero slope nor a positive slope replaces it. Along the direction
+# of `sum(abs2, x) / 2` from `[2, 4]`, the slope is `-20(1 - α)`, which is zero at `α = 1`.
+@testset "The records of slope trials, $T" for T in REAL_ELTYPES
+    φ′ = GeometricSolvers.φ′
+    # (the trials, the step asked for again)
+    for (trials, again) in (
+    # a zero slope after a negative one keeps the negative trial
+        ((0.5, 1.0, 1.5), 0.5),
+    # a positive slope after a negative one keeps the negative trial
+        ((0.5, 1.5, 2.0), 0.5),
+    # a later negative slope replaces an earlier one
+        ((0.25, 0.75, 1.5), 0.75))
+        c = CountedFunctions(x -> sum(abs2, x) / 2, copy)
+        prob = OptimizationProblem(value(c); gradient = gradient(c))
+        solver = init(prob, T[2, 4], GradientMethod())
+        GeometricOptimizers.evaluate!!(solver)
+        GeometricOptimizers.direction!!(solver.state, solver.method)
+        line = GeometricOptimizers.ObjectiveLine(solver.state, prob, nothing)
+        slopes = [φ′(line, T(α)) for α in trials]
+        trials == (0.5, 1.0, 1.5) && @test iszero(slopes[2])
+        calls = (c.values.n, c.gradients.n)
+        @test φ′(line, T(again)) === -20 * T(1 - again)
+        @test (c.values.n, c.gradients.n) == calls
+    end
+end
+
 # A trial with a number that is not finite leaves the record of an earlier finite trial.
 @testset "The records beside a trial that is not finite, $T" for T in REAL_ELTYPES
     exponential = OptimizationProblem((x, p) -> -exp(x[1]);
