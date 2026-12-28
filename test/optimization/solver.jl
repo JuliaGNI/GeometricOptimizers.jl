@@ -554,7 +554,7 @@ end
         @test device.state.x isa JLArray{T, 1}
         @test norm(Array(device.state.x) - host.state.x) ≤ sqrt(eps(T)) * norm(x₀)
     end
-    x, status = solve(prob, x₀, method, d)
+    _, status = solve(prob, x₀, method, d)
     y, status′ = solve(prob, JLArray(x₀), method, JLArray(d))
     @test y isa JLArray{T, 1}
     @test status′.code === status.code

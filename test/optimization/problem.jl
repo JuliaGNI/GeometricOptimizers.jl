@@ -85,8 +85,8 @@ end
         value_and_gradient = (g, x, p) -> (rosenbrock_gradient!(g, x, p); wide(x, p)))
     @test GeometricOptimizers.value_and_gradient!!(zeros(T, 2), combined, T[1, 2], nothing) ===
           T(100)
-    # an integer value, where the objective is constant near the start
-    x, status = solve(
+    # an integer value
+    _, status = solve(
         OptimizationProblem((x, p) -> 3; gradient = (g, x, p) -> fill!(g, 0)),
         T[1, 2], GradientMethod())
     @test status.f === T(3) && status.code === SUCCESS
