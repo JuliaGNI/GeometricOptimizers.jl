@@ -165,7 +165,7 @@ end
 LBFGS(; memory::Integer = 10, initial::Symbol = :scaled) = LBFGS(memory, initial)
 
 @doc raw"""
-    GradientMethod()
+    GradientMethod(; linesearch = nothing)
 
 The gradient descent algorithm: the steepest descent with respect to the metric of the manifold.
 The gradient it holds is [`global_rep`](@ref) of the Riemannian gradient [`rgrad`](@ref), whose
@@ -178,8 +178,23 @@ path of `GradientMethod` does not depend on the section; see
 [`GeometricOptimizers.gradient_rep!`](@ref). On a [`BiorthogonalManifold`](@ref) it is the descent of
 the metric the pairs inherit from ``\mathbb{R}^{N\times2n}``, whose path does not depend on the
 section either.
+
+`linesearch` is the line search of a solve of an [`OptimizationProblem`](@ref): `Static`,
+`Backtracking`, `Bisection` or `StrongWolfe` of GeometricSolvers, whose numbers the solve converts to
+the element type of its iterate. `nothing` stands for `StrongWolfe(; approximate = true)`. Any other
+object raises an `ArgumentError`, the line searches that this package exports from SimpleSolvers among
+them. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) take a line search of their own and refuse a
+method that holds one.
 """
-struct GradientMethod <: OptimizerMethod end
+struct GradientMethod{L <: Union{Nothing, GeometricSolvers.LineSearch}} <: OptimizerMethod
+    linesearch::L
+    function GradientMethod(; linesearch = nothing)
+        linesearch isa Union{Nothing, GeometricSolvers.LineSearch} || throw(ArgumentError(
+            "`linesearch` is a line search of GeometricSolvers, such as " *
+            "`GeometricSolvers.Backtracking()`, not a $(typeof(linesearch))"))
+        new{typeof(linesearch)}(linesearch)
+    end
+end
 
 @doc raw"""
     MomentumMethod(; α)
@@ -907,6 +922,12 @@ end
 # The conversion `Optimizer` and `TrainingOptimizer` apply once, to the element type of the
 # parameters. A method without coefficients is returned as it is.
 change_precision(::Type, method::OptimizerMethod) = method
+function change_precision(::Type, method::GradientMethod)
+    method.linesearch === nothing || throw(ArgumentError(
+        "the line search in a `GradientMethod` belongs to the solve of an `OptimizationProblem`; " *
+        "`Optimizer` and `TrainingOptimizer` take theirs as the keyword `linesearch`"))
+    method
+end
 change_precision(::Type{T}, m::MomentumMethod) where {T} = MomentumMethod{T}(T(m.α))
 change_precision(::Type{T}, m::Adam) where {T} = Adam{T}(T(m.β₁), T(m.β₂), T(m.δ))
 function change_precision(::Type{T}, m::ScalarMomentAdam) where {T}
@@ -929,6 +950,10 @@ function change_precision(::Type{T}, m::CompositeMethod) where {T}
     CompositeMethod(change_precision(T, m.manifold), change_precision(T, m.array))
 end
 
+function Base.show(io::IO, alg::GradientMethod)
+    print(io, "GradientMethod(",
+        alg.linesearch === nothing ? "" : "; linesearch = $(alg.linesearch)", ")")
+end
 Base.show(io::IO, alg::Newton) = print(io, "Newton")
 Base.show(io::IO, alg::DFP) = print(io, "DFP")
 Base.show(io::IO, alg::BFGS) = print(io, "BFGS")

@@ -115,6 +115,21 @@ if Metal.functional()
             @test norm(Array(out!) - reference) ≤ bound * norm(Ξ)
         end
     end
+
+    @testset "a solve of an OptimizationProblem runs on Metal, $linesearch" for linesearch in (
+        nothing, GeometricOptimizers.GeometricSolvers.Backtracking(; expand = true))
+        T = Float32
+        allowscalar(false)
+        prob = OptimizationProblem((x, p) -> sum(p .* x .^ 2) / 2 - sum(x);
+            gradient = (g, x, p) -> (g .= p .* x .- 1; nothing))
+        x₀, d = T[1, -2, 3], T[1, 4, 10]
+        x, status = solve(prob, MtlArray(x₀), GradientMethod(; linesearch), MtlArray(d))
+        @test x isa MtlVector{T}
+        @test status isa GeometricOptimizers.OptimizationStatus{T}
+        @test status.code === GeometricOptimizers.SUCCESS
+        # the smallest curvature is 1, so the error is at most the norm of the gradient
+        @test norm(Array(x) - 1 ./ d) ≤ sqrt(eps(T)) * norm(d .* x₀ .- 1)
+    end
 else
     @test_skip Metal.functional()
 end

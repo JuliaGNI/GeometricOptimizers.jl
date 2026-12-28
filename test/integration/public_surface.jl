@@ -5,6 +5,7 @@
 # `zeros([backend,] X{T}, dims::Integer...)` for every owned array and manifold type. A bare `X`
 # means `default_eltype(backend)`, and the backend defaults to `CPU()`.
 
+using CommonSolve: CommonSolve
 using GeometricOptimizers
 using GeometricOptimizers: default_eltype
 using GPUArraysCore: GPUArraysCore
@@ -219,6 +220,32 @@ end
         :OptimizerResult, :OptimizerStatus)
         @test Base.ispublic(GeometricOptimizers, s)
         @test !Base.isexported(GeometricOptimizers, s)
+    end
+end
+
+@testset "the names of the solve core" begin
+    for s in (:OptimizationProblem, :init)
+        @test Base.isexported(GeometricOptimizers, s)
+    end
+    for s in (:OptimizationOptions, :OptimizationStatus,
+        :OptimizationSolver, :step!!, :ReturnCode,
+        :SUCCESS, :STALLED, :MAXITERS, :NONFINITE, :LINESEARCH_FAILED)
+        @test Base.ispublic(GeometricOptimizers, s)
+        @test !Base.isexported(GeometricOptimizers, s)
+    end
+    documented = keys(Base.Docs.meta(GeometricOptimizers))
+    for s in (:OptimizationProblem, :init, :OptimizationOptions, :OptimizationStatus,
+        :OptimizationSolver, :step!!, :ReturnCode, :SUCCESS, :STALLED, :MAXITERS, :NONFINITE,
+        :LINESEARCH_FAILED)
+        @test Base.Docs.Binding(GeometricOptimizers, s) in documented
+    end
+    @test init === CommonSolve.init
+    # the exported `solve` and `solve!` are those of SimpleSolvers, and `CommonSolve` has its own
+    for (exported, common) in ((solve, CommonSolve.solve), (solve!, CommonSolve.solve!))
+        @test exported !== common
+        for f in (exported, common)
+            @test any(m -> parentmodule(m) === GeometricOptimizers, methods(f))
+        end
     end
 end
 
