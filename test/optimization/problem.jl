@@ -61,8 +61,8 @@ end
 
 # A problem without a gradient would hold no source of one, so the keywords are the only form.
 @testset "The one constructor" begin
-    @test_throws r"^MethodError: no method matching OptimizationProblem\(" OptimizationProblem(
-        rosenbrock, nothing, nothing)
+    refusal = r"^MethodError: no method matching (GeometricOptimizers\.)?OptimizationProblem\("
+    @test_throws refusal OptimizationProblem(rosenbrock, nothing, nothing)
     @test OptimizationProblem(rosenbrock).gradient === AutoForwardDiff()
 end
 
