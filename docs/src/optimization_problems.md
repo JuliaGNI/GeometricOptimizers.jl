@@ -1,0 +1,132 @@
+```@meta
+CurrentModule = GeometricOptimizers
+```
+
+# Optimization Problems
+
+An [`OptimizationProblem`](@ref) is the minimisation of a function `f(x, p)` over an array `x`, with
+parameters `p`. It holds the functions alone: the start, the method and the parameters are arguments of
+the solve.
+
+```@example problem
+using GeometricOptimizers
+using GeometricOptimizers: GeometricSolvers, step!!
+
+f(x, p) = p[1] * (x[2] - x[1]^2)^2 + (p[2] - x[1])^2
+function ∇f!(g, x, p)
+    g[1] = -4 * p[1] * x[1] * (x[2] - x[1]^2) - 2 * (p[2] - x[1])
+    g[2] = 2 * p[1] * (x[2] - x[1]^2)
+end
+
+prob = OptimizationProblem(f; gradient = ∇f!)
+x, status = solve(prob, [-1.2, 1.0], GradientMethod(), [10.0, 1.0])
+x
+```
+
+The gradient can have one of four forms:
+
+- `gradient = ∇f!`, a function that writes the gradient into its first argument;
+- `value_and_gradient`, a function `(g, x, p)` that writes the gradient into `g` and returns the value,
+  for an objective whose value and gradient share their work;
+- `gradient`, a backend of ADTypes such as `AutoZygote()`;
+- no keyword, for `AutoForwardDiff()`.
+
+`AutoForwardDiff()` runs on the host. A start on a device needs `gradient` or `value_and_gradient`. The
+start is an array with a floating-point element type, and a point on a manifold is refused.
+
+## The status and its return codes
+
+`solve` returns the minimiser and an [`GeometricOptimizers.OptimizationStatus`](@ref):
+
+```@example problem
+status
+```
+
+| code | the solve ended because |
+|:--|:--|
+| `SUCCESS` | the gradient test holds |
+| `STALLED` | it makes no more progress, and the gradient test does not hold |
+| `MAXITERS` | it reached `max_iterations` |
+| `NONFINITE` | the value or the gradient is not finite at the start or at the next step |
+| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective |
+
+The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
+with the start ``x_0`` of the solve. By default `g_abstol` is 0 and `g_reltol` is the square root of
+the machine epsilon. The keywords of [`GeometricOptimizers.OptimizationOptions`](@ref) set them, for
+`solve` and for `init`:
+
+```@example problem
+x, status = solve(prob, [-1.2, 1.0], GradientMethod(), [10.0, 1.0]; g_reltol = 1e-4, max_iterations = 500)
+status.code, status.iterations, status.gnorm
+```
+
+!!! note "A start near the minimiser"
+    The gradient at a start near the minimiser is small, which makes the relative gradient test
+    strict: it can lie below the rounding error of the gradient, and the solve then ends with
+    `STALLED`. Set `g_abstol` to the gradient norm that the application needs. The same holds for a
+    second `solve!` from a solution.
+
+## A caller's loop
+
+`init` prepares a solver, and [`GeometricOptimizers.step!!`](@ref) takes one step and returns the status.
+`solve!(solver)` runs the same steps until a stop test holds. A step does not read `max_iterations`, so
+the loop has its own cap:
+
+```@example problem
+solver = init(prob, [-1.2, 1.0], GradientMethod(), [10.0, 1.0])
+for k in 1:500
+    step!!(solver).code === GeometricOptimizers.MAXITERS || break
+end
+solver.state.x, solver.state.iterations
+```
+
+`step!!(solver)` starts from the value and the gradient that the step before it left. A loop that changes
+the parameters between two steps passes them to the step, which then evaluates the value and the gradient
+at the iterate again:
+
+```@example problem
+p = [10.0, 1.0]
+solver = init(prob, [-1.2, 1.0], GradientMethod(), p)
+for k in 1:20
+    p[2] = 1 + k / 20
+    step!!(solver, p)
+end
+solver.p, solver.state.x
+```
+
+Passing `p` declares the change, so it is needed also for an array that the caller changed in place, as
+here, for data that the objective reads from elsewhere, and after a change of `solver.state.x`. The
+gradient test of the steps that follow is relative to the gradient at that iterate.
+
+## The line search
+
+`GradientMethod` holds a line search of GeometricSolvers: `Static`, `Backtracking`, `Bisection` or
+`StrongWolfe`. The searches that this package exports under the same names are those of SimpleSolvers,
+which [`Optimizer`](@ref) takes, so the ones here are qualified:
+
+```@example problem
+method = GradientMethod(; linesearch = GeometricSolvers.Backtracking(; expand = true))
+x, status = solve(prob, [-1.2, 1.0], method, [10.0, 1.0]; g_reltol = 1e-4)
+status.code, status.f_calls, status.g_calls
+```
+
+The default is `StrongWolfe(; approximate = true)`. The searches differ in what they evaluate at a trial
+and in what they can decide:
+
+- `Static` takes a fixed step and evaluates nothing before it. Its step does not adapt to the objective.
+- `Backtracking` evaluates values. Where the decrease along the direction is below the rounding error of
+  the objective, as with a large constant offset, a comparison of values does not show it.
+- `Bisection` evaluates slopes, each from a gradient.
+- `StrongWolfe` evaluates values, and a slope where the value passes. With `approximate = true` it also
+  accepts a step by its slope where the change of the value is within its rounding error. With a
+  `value_and_gradient` it takes both at every trial.
+
+`status.linesearch_failures` counts the searches that did not reach their own condition.
+
+## Reference
+
+```@autodocs
+Modules = [GeometricOptimizers]
+Pages = ["/optimization/problem.jl", "/optimization/options.jl", "/optimization/geometry.jl",
+    "/optimization/linefunction.jl", "/optimization/gradient.jl", "/optimization/solver.jl"]
+```
