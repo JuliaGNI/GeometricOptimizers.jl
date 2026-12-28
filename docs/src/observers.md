@@ -286,13 +286,16 @@ guard makes no trials, so any first trial belongs to the line search. When the g
 direction before its final trial, more such trials follow it; shortening on the final trial
 (including the single trial when `nan_max_iterations = 1`) emits no further guard trial.
 
-A trial of the line search emits the same two pairs, so the trace alone shows that the guard
-shortened the direction only when the search takes no trials, as with `Static`. A second trial in a
-step then shows it. That the final trial shortened the direction shows only in a [`solve!`](@ref)
-with a step length of `1`, as with `Static(1.0)`: `solve!` reuses the value of a finite trial, and
-where the final trial had none, an `:objective` pair follows the `:gradient` pair of the step. With
-`verbosity ≥ 2` the optimizer also warns every time the guard shortens the direction, including on
-the final trial. A long run of these trials without that warning belongs to the line search.
+A trial of `Backtracking` or `StrongWolfe` emits the same two pairs, so with these searches the trace
+alone does not show whether the guard shortened the direction. A fixed step such as `Static` takes
+no trials, and a second trial in a step then shows it. That the final trial shortened the direction
+shows only in a [`solve!`](@ref) whose fixed step has length `1`: `solve!` reuses the value of a
+finite trial, and where the final trial had none, an `:objective` pair follows the `:gradient` pair
+of the step. `Static(1.0)` takes that length unless the step ceiling of a manifold,
+[`GeometricOptimizers.step_αmax`](@ref), is lower; a step cut to the ceiling has the `:objective`
+pair in either case. With `verbosity ≥ 2` the optimizer also warns every time the guard shortens the
+direction, including on the final trial. A long run of these trials without that warning belongs to
+the line search.
 
 **Tests.** Because the protocol guarantees matched, nested pairs, an observer is a way for a test to
 assert that a code path was taken at all — which is how this package's own

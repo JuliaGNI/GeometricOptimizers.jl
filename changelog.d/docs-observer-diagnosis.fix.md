@@ -1,3 +1,3 @@
 - **The "Diagnosis" paragraph of the observer page covers two cases that it got wrong.** No code changes.
-  - In a `solve!` with a step length of `1`, such as `Static(1.0)`, the trace does show that the final trial of the `NaN` guard shortened the direction: an `:objective` pair follows the `:gradient` pair of the step.
+  - In a `solve!` whose fixed step has length `1`, as with `Static(1.0)` where no step ceiling cuts it, the trace does show that the final trial of the `NaN` guard shortened the direction: an `:objective` pair follows the `:gradient` pair of the step.
   - The number of `:gradient` pairs at the starting iterate is that of a new optimizer. One whose last solve ended at that iterate can reuse the gradient it holds, and the trace has one pair fewer.
