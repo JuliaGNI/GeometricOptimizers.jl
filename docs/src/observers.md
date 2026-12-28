@@ -277,18 +277,22 @@ verbosity setting for it.
 **Diagnosis.** When a step misbehaves, the event trace says where it went. Each trial of the
 ``\mathrm{NaN}`` guard applies the retraction and then evaluates the objective, so it emits a
 `:retraction_application` pair followed by an `:objective` pair. When `nan_max_iterations ≥ 1`, the
-first trial of a step is the guard's; in the first step of a solve it comes directly after the
-`:gradient` pairs at the starting iterate, of which there is one, and two with
+first trial of a step is the guard's; in the first step of a new optimizer's solve it comes directly
+after the `:gradient` pairs at the starting iterate, of which there is one, and two with
 [`Newton`](@ref GeometricOptimizers.Newton) or with [`ScalarMomentAdam`](@ref) when
-`ambient_norm = true`. With `nan_max_iterations = 0` the guard makes no trials, so any first trial
-belongs to the line search. When the guard shortens the direction before its final trial, more such
-trials follow it; shortening on the final trial (including the single trial when
-`nan_max_iterations = 1`) emits no further guard trial. A trial of the line search emits the same
-two pairs, so the trace alone shows that the guard shortened the direction only when the search
-takes no trials, as with `Static`, and `nan_max_iterations > 1` (and even then does not show whether
-the final trial also shortened it). With `verbosity ≥ 2` the optimizer also warns every time the
-guard shortens the direction, including on the final trial. A long run of these trials without that
-warning belongs to the line search.
+`ambient_norm = true`. An optimizer whose last solve ended at the starting iterate can still hold the
+gradient there, and the trace then has one of these pairs fewer. With `nan_max_iterations = 0` the
+guard makes no trials, so any first trial belongs to the line search. When the guard shortens the
+direction before its final trial, more such trials follow it; shortening on the final trial
+(including the single trial when `nan_max_iterations = 1`) emits no further guard trial.
+
+A trial of the line search emits the same two pairs, so the trace alone shows that the guard
+shortened the direction only when the search takes no trials, as with `Static`. A second trial in a
+step then shows it. That the final trial shortened the direction shows only in a [`solve!`](@ref)
+with a step length of `1`, as with `Static(1.0)`: `solve!` reuses the value of a finite trial, and
+where the final trial had none, an `:objective` pair follows the `:gradient` pair of the step. With
+`verbosity ≥ 2` the optimizer also warns every time the guard shortens the direction, including on
+the final trial. A long run of these trials without that warning belongs to the line search.
 
 **Tests.** Because the protocol guarantees matched, nested pairs, an observer is a way for a test to
 assert that a code path was taken at all — which is how this package's own
