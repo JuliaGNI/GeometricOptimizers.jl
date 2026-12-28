@@ -7,7 +7,7 @@
 # `scripts/standard/update_reference.jl` runs every cell, marks it, and writes the table.
 
 using GeometricOptimizers
-using GeometricOptimizers: g_residual, iteration_number, status
+using GeometricOptimizers: GeometricSolvers, g_residual, iteration_number, status
 using Printf: @sprintf
 using Random: Xoshiro, seed!
 using SimpleSolvers: Backtracking, Bisection, Static, StrongWolfe
@@ -21,6 +21,9 @@ const STANDARD_REFERENCE = joinpath(@__DIR__, "..", "verification", "standard_re
 
 One column of the standard test set. `linesearch(T)` builds the line search in the element type of
 the iterate, and gives `nothing` for the default of the method.
+
+An `algorithm` that holds a line search of GeometricSolvers runs as an `OptimizationProblem`, every
+other one in an `Optimizer`; see [`solve_cell`](@ref).
 """
 struct StandardColumn{A <: OptimizerMethod, L}
     name::String
@@ -36,8 +39,9 @@ standard_fixed_step(T) = Static(T(1e-3))
 """
     STANDARD_COLUMNS
 
-The nine columns of the standard test set, all with the default retraction. `Newton` runs on the
-problems on a `Vector` only.
+The eleven columns of the standard test set, all with the default retraction. `Newton` and the two
+columns `GradientMethod core`, which solve an `OptimizationProblem`, run on the problems on a `Vector`
+only. The first of these two has the default line search of `GradientMethod`.
 """
 const STANDARD_COLUMNS = (
     StandardColumn(
@@ -50,7 +54,12 @@ const STANDARD_COLUMNS = (
     StandardColumn(
         "MomentumMethod Static", MomentumMethod(), standard_fixed_step, 1000, false),
     StandardColumn("Adam Static", Adam(), standard_fixed_step, 1000, false),
-    StandardColumn("Newton default", Newton(), T -> nothing, 200, true)
+    StandardColumn("Newton default", Newton(), T -> nothing, 200, true),
+    StandardColumn("GradientMethod core",
+        GeometricOptimizers.core_method(Float64, GradientMethod()), T -> nothing, 200, true),
+    StandardColumn("GradientMethod core Backtracking",
+        GradientMethod(; linesearch = GeometricSolvers.Backtracking(; expand = true)),
+        T -> nothing, 200, true)
 )
 
 standard_column(name) = only(filter(c -> c.name == name, STANDARD_COLUMNS))
@@ -111,7 +120,8 @@ One row of the reference table: the outcome and the cost of one solve.
 
 - `code` is the first of `ERROR`, `G`, `F`, `X`, `MAXITERS` and `STOPPED` that holds: an exception,
   the gradient test, the test on the change of the objective, the test on the change of the iterate,
-  the iteration cap, or none of them, which is a stop at a non-finite value.
+  the iteration cap, or none of them, which is a stop at a non-finite value. A solve of an
+  `OptimizationProblem` gives `G` for `SUCCESS` and the name of its return code otherwise.
 - `solved` says whether the objective is within `√eps(T) · fscale` of the minimum, whatever `code` is.
 - `f_evals`, `f_repeated`, `f_dual` and `g_evals` count the calls of the objective, those at a repeated
   point, those with dual numbers, and the calls of the gradient.
@@ -156,6 +166,33 @@ cell_key(c::StandardCell) = (c.problem, c.column, c.eltype)
 is_converged_code(code) = code in ("G", "F", "X")
 
 """
+    solve_cell(algorithm, column, T, x, F, G)
+
+Solve from `x`, with the element type `T`, for the counted objective `F` and gradient `G`. Return the
+solution, and the code, the iterations and the norm of the gradient of the cell.
+"""
+function solve_cell(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) where {T}
+    opt = Optimizer(x, F; ∇F! = G, algorithm,
+        linesearch = column.linesearch(T), max_iterations = column.max_iterations,
+        warn_iterations = 0, verbosity = 0)
+    state = OptimizerState(algorithm, x)
+    s = status(solve!(x, state, opt))
+    iterations = iteration_number(state)
+    code = s.g_converged ? "G" :
+           s.f_converged ? "F" :
+           s.x_converged ? "X" :
+           iterations == column.max_iterations ? "MAXITERS" : "STOPPED"
+    (; x, code, iterations, gnorm = g_residual(s))
+end
+function solve_cell(algorithm::GradientMethod{<:GeometricSolvers.LineSearch}, column,
+        ::Type{T}, x, F, G) where {T}
+    prob = OptimizationProblem((v, p) -> F(v); gradient = (h, v, p) -> G(h, v))
+    x, s = solve(prob, x, algorithm; max_iterations = column.max_iterations)
+    code = s.code === GeometricOptimizers.SUCCESS ? "G" : string(s.code)
+    (; x, code, s.iterations, s.gnorm)
+end
+
+"""
     run_cell(p, column, T; raw = p.raw(T))
 
 Solve the problem `p` with `column` in the element type `T` from the start `p.point(raw)`, and return
@@ -172,24 +209,15 @@ function run_cell(p::StandardProblem, column::StandardColumn, ::Type{T}; raw = p
     end
     try
         seed!(1234)
-        x = p.point(copy(raw))
-        opt = Optimizer(x, F; ∇F! = G, algorithm = column.algorithm,
-            linesearch = column.linesearch(T), max_iterations = column.max_iterations,
-            warn_iterations = 0, verbosity = 0)
-        state = OptimizerState(column.algorithm, x)
-        s = status(solve!(x, state, opt))
-        iterations = iteration_number(state)
-        code = s.g_converged ? "G" :
-               s.f_converged ? "F" :
-               s.x_converged ? "X" :
-               iterations == column.max_iterations ? "MAXITERS" : "STOPPED"
+        (; x, code, iterations, gnorm) = solve_cell(
+            column.algorithm, column, T, p.point(copy(raw)), F, G)
         v = flat_storage(x)
         # `p.f(T)` and not `F`: this evaluation is the runner's, not the solve's
         fx = p.f(T)(v)
         fscale = p.fscale(T)
         solved = isfinite(fx) && abs(fx - p.fmin(T)) ≤ sqrt(eps(T)) * fscale
         return cell(code; solved, iterations, ferror = (fx - p.fmin(T)) / fscale,
-            gnorm = g_residual(s), heldout = p.heldout === nothing ? missing : p.heldout(v),
+            gnorm, heldout = p.heldout === nothing ? missing : p.heldout(v),
             comment = is_converged_code(code) && !solved ? p.remark(v) : "")
     catch e
         e isa InterruptException && rethrow()

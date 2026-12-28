@@ -1,4 +1,4 @@
-# The standard test set: eleven problems with known minimum values × nine columns of a method and its
+# The standard test set: eleven problems with known minimum values × eleven columns of a method and its
 # line search × the element types of `REAL_ELTYPES`, compared with the reference table
 # `test/verification/standard_reference.csv`.
 #
@@ -381,7 +381,8 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         ("DFP Backtracking", 200, false), ("LBFGS Backtracking", 200, false),
         ("BFGS StrongWolfe", 200, false), ("BFGS Bisection", 200, false),
         ("MomentumMethod Static", 1000, false), ("Adam Static", 1000, false),
-        ("Newton default", 200, true)]
+        ("Newton default", 200, true), ("GradientMethod core", 200, true),
+        ("GradientMethod core Backtracking", 200, true)]
     for T in REAL_ELTYPES
         for name in ("GradientMethod", "BFGS", "DFP", "LBFGS")
             ls = standard_column("$name Backtracking").linesearch(T)
@@ -392,10 +393,15 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         end
     end
     for cells in (CELLS, REFERENCE)
-        @test length(cells) == (11 * 8 + 7) * 2 == 190
+        @test length(cells) == (11 * 8 + 7 * 3) * 2 == 218
+        core = filter(c -> startswith(c.column, "GradientMethod core"), cells)
+        @test length(core) == 28
+        @test all(c -> c.f_repeated == 0, core)
+        # a success away from the minimum value says that the gradient test holds there
+        @test all(c -> c.code != "G" || c.solved || !isempty(c.comment), core)
         @test allunique(cell_key.(cells))
         @test !any(c -> c.code == "ERROR", cells)
-        @test count(c -> !ismissing(c.heldout), cells) == 18
+        @test count(c -> !ismissing(c.heldout), cells) == 22
         @test all(c -> ismissing(c.heldout) == (c.problem != "network"), cells)
         # `StrongWolfe` can try two step lengths near the round-off floor that round to one point
         @test [cell_key(c)
