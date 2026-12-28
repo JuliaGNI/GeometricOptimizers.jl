@@ -122,6 +122,15 @@ end
     @test OptimizationOptions() isa OptimizationOptions{Float64}
 end
 
+# A host array without a method of `KernelAbstractions.get_backend`.
+struct HostVector{T} <: AbstractVector{T}
+    data::Vector{T}
+end
+Base.size(x::HostVector) = size(x.data)
+Base.getindex(x::HostVector, i::Int) = x.data[i]
+Base.setindex!(x::HostVector, a, i::Int) = setindex!(x.data, a, i)
+Base.similar(x::HostVector) = HostVector(similar(x.data))
+
 @testset "The refused starts, $T" for T in REAL_ELTYPES
     square(x, p) = sum(abs2, x)
     square!(g, x, p) = (g .= 2 .* x; nothing)
@@ -137,7 +146,9 @@ end
         x, status = solve(OptimizationProblem(square; kw...), device, GradientMethod())
         @test x isa JLArray{T, 1} && status.code === SUCCESS
     end
-    # the host start with no gradient is not refused
-    @test last(solve(OptimizationProblem(square), T[1, 2], GradientMethod())).code ===
-          SUCCESS
+    # a host start with no gradient is not refused, nor one whose type declares no backend
+    for x₀ in (T[1, 2], range(T(1), T(2); length = 2), HostVector(T[1, 2]))
+        x, status = solve(OptimizationProblem(square), x₀, GradientMethod())
+        @test eltype(x) === T && status.code === SUCCESS
+    end
 end

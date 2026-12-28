@@ -485,7 +485,7 @@ function print_summary(io::IO, cells)
 
         group = filter(c -> c.column == column && c.eltype == T, cells)
         println(
-            io, "  ", rpad(column, 28), rpad(T, 8), " ", count(c -> c.solved, group), " / ",
+            io, "  ", rpad(column, 33), rpad(T, 8), " ", count(c -> c.solved, group), " / ",
             count(c -> is_converged_code(c.code) && !c.solved, group), " / ",
             count(c -> c.code == "MAXITERS", group), " of ", length(group))
     end

@@ -87,9 +87,10 @@ const UNSUPPORTED_START = "a start is an `AbstractArray` whose element type is a
 """
     check_start(prob, x₀)
 
-Raise an `ArgumentError` for a start that the solve core does not support: anything but an array with
-a concrete floating-point element type, a [`Manifold`](@ref) point, one of the structured matrices of
-this package, a parameter tree, and a device array for a problem whose gradient is `AutoForwardDiff`.
+Raise an `ArgumentError` for a start that the solve core does not support. A supported start is an array
+with a concrete floating-point element type. A [`Manifold`](@ref) point and the structured matrices of
+this package are refused although they are arrays, and so is a device array for a problem whose gradient
+is `AutoForwardDiff`.
 """
 function check_start(prob::OptimizationProblem, x₀::AbstractArray{T}) where {T}
     T <: AbstractFloat && isconcretetype(T) ||
@@ -110,8 +111,10 @@ function check_start(::OptimizationProblem{<:Any, <:AutoForwardDiff}, x₀::Netw
 end
 
 _check_device(prob, x₀) = nothing
+# The backend is that of an empty array like `x₀`, because a range or an array type of the caller has no
+# method of `get_backend`.
 function _check_device(::OptimizationProblem{<:Any, <:AutoForwardDiff}, x₀)
-    KernelAbstractions.get_backend(x₀) isa CPU || throw(ArgumentError(
+    KernelAbstractions.get_backend(similar(x₀, 0)) isa CPU || throw(ArgumentError(
         "`AutoForwardDiff` runs on the host, and the start is a $(nameof(typeof(x₀))): give " *
         "`OptimizationProblem` the keyword `gradient` or `value_and_gradient`"))
     nothing
