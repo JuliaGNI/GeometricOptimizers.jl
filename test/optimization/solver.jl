@@ -192,7 +192,6 @@ end
 @testset "Allocations and inference, $name, $T" for (name, linesearch) in SEARCHES,
     T in REAL_ELTYPES
 
-    weighted(x, p) = mapreduce((a, b) -> b * a^2, +, x, p) / 2
     weighted_gradient!(g, x, p) = (g .= p .* x; nothing)
     value(x, p) = (s = zero(eltype(x)); for i in eachindex(x, p)
             s += p[i] * x[i]^2 / 2

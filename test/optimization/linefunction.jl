@@ -205,12 +205,17 @@ end
     # the later one of two equal values
         (((φφ′, 0.75), (φφ′, 1.25), (φφ′, 0.5)), 1.25),
     # a trial with a gradient, after a lower value without one
-        (((φφ′, 0.75), (φ, 1.0), (φ, 0.5)), 0.75))
+        (((φφ′, 0.75), (φ, 1.0), (φ, 0.5)), 0.75),
+    # a trial with a value and gradient, after a slope-only trial whose record holds a stale value
+        (((φφ′, 0.75), (GeometricSolvers.φ′, 0.25), (φ, 0.5)), 0.75))
         c = CountedFunctions(x -> sum(abs2, x) / 2, copy)
-        prob = OptimizationProblem(value(c); value_and_gradient = combined(c))
+        prob = OptimizationProblem(value(c); gradient = gradient(c),
+            value_and_gradient = combined(c))
         solver = init(prob, T[2, 4], GradientMethod())
         GeometricOptimizers.evaluate!!(solver)
         GeometricOptimizers.direction!!(solver.state, solver.method)
+        # stale smaller value in the records, as an earlier iteration can leave
+        solver.state.last.f = solver.state.best.f = zero(T)
         line = GeometricOptimizers.ObjectiveLine(solver.state, prob, nothing)
         foreach(((f, α),) -> f(line, T(α)), trials)
         calls = (c.values.n, c.gradients.n)

@@ -121,7 +121,7 @@ end
 function _is_best(last, best, slopes)
     isnan(last.α) || !last.has_g ? false :
     slopes ? isfinite(last.slope) && last.slope < 0 :
-    isfinite(last.f) && (isnan(best.α) || last.f ≤ best.f)
+    last.has_f && isfinite(last.f) && (isnan(best.α) || !best.has_f || last.f ≤ best.f)
 end
 
 # The point at the step of `trial`.
