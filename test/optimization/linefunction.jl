@@ -219,6 +219,33 @@ end
     end
 end
 
+# A trial with a number that is not finite leaves the record of an earlier finite trial.
+@testset "The records beside a trial that is not finite, $T" for T in REAL_ELTYPES
+    exponential = OptimizationProblem((x, p) -> -exp(x[1]);
+        gradient = (g, x, p) -> (g[1] = -exp(x[1]); nothing))
+    # `-x` up to the edge of its domain at 1
+    outside(x) = x[1] > 1
+    descent(x, p) = outside(x) ? T(NaN) : -x[1]
+    halfline = OptimizationProblem(descent;
+        value_and_gradient = (g, x, p) -> (
+            g[1] = outside(x) ? T(NaN) : -one(T); descent(x, p)))
+    # (the request, the problem, its start, the trials, the finite trial asked for again)
+    for (φ, prob, start, trials, again) in (
+        (GeometricSolvers.φ′, exponential, 1, (1, 1000, 2), 1),
+        (GeometricSolvers.φφ′, halfline, 0, (2, 0.5, 3), 0.5))
+        solver = init(prob, T[start], GradientMethod())
+        GeometricOptimizers.evaluate!!(solver)
+        state = solver.state
+        GeometricOptimizers.direction!!(state, solver.method)
+        line = GeometricOptimizers.ObjectiveLine(state, prob, nothing)
+        results = [φ(line, T(α)) for α in trials]
+        @test any(r -> !all(isfinite, r), results)
+        calls = (state.f_calls, state.g_calls)
+        @test φ(line, T(again)) === results[findfirst(==(again), trials)]
+        @test (state.f_calls, state.g_calls) == calls
+    end
+end
+
 # A vector on which a step `α` along `ξ` reaches `x + 2αξ`.
 struct DoubledVector{T} <: AbstractVector{T}
     data::Vector{T}

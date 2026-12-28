@@ -59,6 +59,13 @@ end
     end
 end
 
+# A problem without a gradient would hold no source of one, so the keywords are the only form.
+@testset "The one constructor" begin
+    @test_throws r"^MethodError: no method matching OptimizationProblem\(" OptimizationProblem(
+        rosenbrock, nothing, nothing)
+    @test OptimizationProblem(rosenbrock).gradient === AutoForwardDiff()
+end
+
 @testset "The value is converted to the element type of the iterate, $T" for T in REAL_ELTYPES
     wide(x, p) = rosenbrock(Float64.(x), p)
     @test wide(T[1, 2], nothing) isa Float64

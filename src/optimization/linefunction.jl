@@ -97,10 +97,14 @@ end
 
 The record of the trial at the step `α` along the current direction, an empty one where there is none.
 
-A search returns its last trial, the lower end of its bracket, or no trial. Two records therefore
-suffice: that of the last trial, and that of the best one before it with a gradient. For a search that
-asks for slopes alone, `slopes = true`, the best one is the last with a negative slope, as `Bisection`
-returns the lower end of its bracket. For every other search it is the one with the lowest value.
+A search returns its last trial, the lower end of its bracket, or no trial. The state therefore keeps two
+records: that of the last trial, and that of the best one before it with a gradient. For a search that
+asks for slopes alone, `slopes = true`, the best one is the last with a finite negative slope, as
+`Bisection` returns the lower end of its bracket. For every other search it is the one with the lowest
+finite value, and the later one of two equal values.
+
+`StrongWolfe` can go back to the lower end of its bracket after a trial whose value equals that one
+within its rounding error has replaced the record. The step then has no record and is evaluated again.
 """
 function trial!!(state, α, slopes)
     state.last.α == α && return state.last
@@ -116,8 +120,8 @@ end
 
 function _is_best(last, best, slopes)
     isnan(last.α) || !last.has_g ? false :
-    slopes ? last.slope < 0 :
-    isnan(best.α) || last.f ≤ best.f
+    slopes ? isfinite(last.slope) && last.slope < 0 :
+    isfinite(last.f) && (isnan(best.α) || last.f ≤ best.f)
 end
 
 # The point at the step of `trial`.
@@ -155,7 +159,8 @@ end
     ObjectiveLine(state, prob, p)
 
 The objective of `prob` along the direction of `state`, as a line function of GeometricSolvers. It
-evaluates the value and the gradient at most once per step length, and keeps in `state` what
+evaluates the value and the gradient at most once per step length, except at a step whose record
+[`GeometricOptimizers.trial!!`](@ref) has replaced, and keeps in `state` what
 [`GeometricOptimizers.take_step!!`](@ref) needs at the step that the search returns.
 """
 struct ObjectiveLine{S, P, Q}

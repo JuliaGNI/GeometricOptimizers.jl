@@ -1,6 +1,7 @@
 # The geometry of an iterate. A method, the line function and the solver reach the space of the
 # iterate through these operations only. The methods here are those of a vector space, on which a
-# tangent vector is an array like the iterate.
+# tangent vector is an array like the iterate. The norm of the gradient is the exception: it is the
+# Euclidean one, which is that of the metric on a vector space.
 
 """
     gradient_rep!!(ξ, x, G)

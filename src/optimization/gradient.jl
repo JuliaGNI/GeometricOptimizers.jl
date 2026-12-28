@@ -46,10 +46,10 @@ The default runs the line search `method.linesearch` from the trial step 1. It t
 search accepts, and also the step of a search that ends with another code where that step keeps or lowers
 the objective; `linesearch_failures` counts every such search. A method with a rule of its own, such as
 the ratio of the actual to the predicted decrease, adds a method for its type and moves `state` with
-[`GeometricOptimizers.take_step!!`](@ref).
+[`GeometricOptimizers.take_step!!`](@ref). `state` holds no trial at the call. A method that changes the
+direction `state.ξ` after a trial calls `clear_trials!!(state)` before the next one.
 """
 function accept!!(state, method, prob, p)
-    clear_trials!!(state)
     (; x, ξ, g, f) = state
     result = GeometricSolvers.linesearch(method.linesearch, ObjectiveLine(state, prob, p),
         slope(x, ξ, zero(f), g), f, one(f), αmax(x, ξ))

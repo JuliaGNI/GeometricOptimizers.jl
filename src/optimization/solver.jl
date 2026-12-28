@@ -25,9 +25,10 @@ gradient; the preparation of an automatic gradient by another backend than `Auto
 the objective.
 
 `x₀` is an `AbstractArray` with a concrete floating-point element type, and any other start raises an
-`ArgumentError`, a [`Manifold`](@ref) point and a parameter tree among them. The stop tests are
-`options`, an [`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or the
-keywords of its constructor, not both. The numbers of `method` are converted to that element type.
+`ArgumentError`, a [`Manifold`](@ref) point and a parameter tree among them. The solve writes every
+entry of an array like `x₀`, which a structured matrix such as a `Symmetric` does not allow. The stop
+tests are `options`, an [`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or
+the keywords of its constructor, not both. The numbers of `method` are converted to that element type.
 
 `solve!(solver)` runs the solve, and [`GeometricOptimizers.step!!`](@ref) takes one step of it.
 """
@@ -61,9 +62,10 @@ Run a new solve and return `(x, status)`, where `status` is an
 [`GeometricOptimizers.OptimizationStatus`](@ref). The solve evaluates its start afresh and counts from 0.
 
 `solve!(solver)` starts at the iterate that `solver` holds and returns that array. `solve!(solver, x, p)`
-starts at `x`, which receives the solution. An `x` of another type or size than the start of
-[`init`](@ref CommonSolve.init), or a `p` of another type, raises an `ArgumentError` and changes
-neither `solver` nor `x`.
+starts at `x`, which receives the solution. An `x` of another type or size than the iterate
+`solver.state.x`, or a `p` of another type than that of [`init`](@ref CommonSolve.init), raises an
+`ArgumentError` and changes neither `solver` nor `x`. The iterate is a copy of the start and can have
+another type: that of a view of a `Vector` is a `Vector`.
 
 A second solve from a solution measures its gradient test against the small gradient there, and can end
 with `STALLED`; `g_abstol` avoids that.
@@ -132,6 +134,7 @@ function step!!(solver::OptimizationSolver)
     _is_finite(state) || return current_status(solver, NONFINITE)
     f = state.f
     direction!!(state, method)
+    clear_trials!!(state)
     code = accept!!(state, method, prob, solver.p)
     code === SUCCESS && record_step!!(state, method, f)
     current_status(solver, code)
@@ -172,12 +175,17 @@ function record_step!!(state, method, f)
     state
 end
 
+# The gradient test. Each tolerance is compared by itself, because the relative one is `NaN` for an
+# infinite `g_reltol` at a zero gradient.
+function _is_stationary(state, options)
+    state.measure ≤ options.g_abstol || state.measure ≤ options.g_reltol * state.reference
+end
+
 # The status at the iterate after a step that ended with `code`.
 function current_status(solver::OptimizationSolver, code)
     (; state, options) = solver
-    tolerance = max(options.g_abstol, options.g_reltol * state.reference)
     code = !_is_finite(state) ? NONFINITE :
-           state.measure ≤ tolerance ? SUCCESS :
+           _is_stationary(state, options) ? SUCCESS :
            code !== SUCCESS ? code :
            state.stalls ≥ options.max_stalls ? STALLED : MAXITERS
     OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,

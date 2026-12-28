@@ -244,6 +244,11 @@ end
     x, status = solve(QUADRATIC, T[0, 0], method)
     @test status.code === SUCCESS && x == T[0, 0]
     @test (status.iterations, status.f_calls, status.g_calls) == (0, 1, 1)
+    # a norm equal to the relative tolerance passes the test
+    status = last(solve(QUADRATIC, T[1, 1], method; g_reltol = 1))
+    @test status.code === SUCCESS && status.iterations == 0
+    # a zero gradient passes the test with every tolerance
+    @test last(solve(QUADRATIC, T[0, 0], method; g_reltol = Inf)).code === SUCCESS
 
     # the start is tested before a step, also where a step would find a lower value
     x, status = solve(QUADRATIC, T[1, 1], method; g_abstol = 11)

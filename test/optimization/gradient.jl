@@ -2,7 +2,8 @@
 # line search, and the two seams that a method of another kind overrides.
 
 using GeometricOptimizers
-using GeometricOptimizers: GeometricSolvers, LINESEARCH_FAILED, OptimizerMethod, SUCCESS
+using GeometricOptimizers: GeometricSolvers, LINESEARCH_FAILED, OptimizerMethod, SUCCESS,
+                           step!!
 using LinearAlgebra: norm
 using SimpleSolvers: SimpleSolvers
 using Test
@@ -91,7 +92,6 @@ function GeometricOptimizers.direction!!(state, ::RatioMethod)
     state
 end
 function GeometricOptimizers.accept!!(state, ::RatioMethod, prob, p)
-    GeometricOptimizers.clear_trials!!(state)
     line = GeometricOptimizers.ObjectiveLine(state, prob, p)
     α = one(state.f)
     for _ in 1:30
@@ -103,6 +103,32 @@ function GeometricOptimizers.accept!!(state, ::RatioMethod, prob, p)
     LINESEARCH_FAILED
 end
 GeometricOptimizers.stationarity(state, ::RatioMethod) = 2 * maximum(abs, state.g)
+
+# A method that takes the step 1/4 and only moves the state.
+struct FixedMethod <: OptimizerMethod end
+function GeometricOptimizers.core_method(::Type{T}, method::FixedMethod) where {T <:
+                                                                                AbstractFloat}
+    method
+end
+function GeometricOptimizers.direction!!(state, ::FixedMethod)
+    state.ξ .= .-state.g
+    state
+end
+function GeometricOptimizers.accept!!(state, ::FixedMethod, prob, p)
+    GeometricOptimizers.take_step!!(state, prob, p, oftype(state.f, 0.25))
+end
+
+# Each step has the same length, and its trial is a new one.
+@testset "A step of a method that only moves the state, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem((x, p) -> sum(abs2, x) / 2;
+        gradient = (g, x, p) -> (g .= x; nothing))
+    solver = init(prob, T[1, 2], FixedMethod())
+    for k in 1:4
+        status = step!!(solver)
+        @test solver.state.x == solver.state.g == T(0.75)^k * T[1, 2]
+        @test (status.iterations, status.f_calls, status.g_calls) == (k, k + 1, k + 1)
+    end
+end
 
 @testset "The seams, $T" for T in REAL_ELTYPES
     x, status = solve(QUADRATIC, T[1, 1], RatioMethod())

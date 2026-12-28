@@ -36,7 +36,7 @@ start is an array with a floating-point element type, and a point on a manifold 
 
 ## The status and its return codes
 
-`solve` returns the minimiser and an [`GeometricOptimizers.OptimizationStatus`](@ref):
+`solve` returns the last iterate and an [`GeometricOptimizers.OptimizationStatus`](@ref):
 
 ```@example problem
 status

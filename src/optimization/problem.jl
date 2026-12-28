@@ -26,7 +26,7 @@ a gradient alone from `gradient` where the problem has one. `value_and_gradient`
 for both, and also a request for a gradient alone where it is the only gradient. In that last case the
 value comes with the gradient: a search that asks for values only, such as `Backtracking` of
 GeometricSolvers, then receives the value at the accepted step twice, once from `f` and once from
-`value_and_gradient`. A problem with `gradient` beside `value_and_gradient` evaluates no value twice.
+`value_and_gradient`. With `gradient` beside `value_and_gradient` it receives that value once.
 
 # Example
 
@@ -46,10 +46,11 @@ struct OptimizationProblem{F, G, VG}
     f::F
     gradient::G
     value_and_gradient::VG
-end
-
-function OptimizationProblem(f; gradient = nothing, value_and_gradient = nothing)
-    OptimizationProblem(f, _gradient_source(gradient, value_and_gradient), value_and_gradient)
+    # the only constructor, so that every problem has a source of its gradient
+    function OptimizationProblem(f; gradient = nothing, value_and_gradient = nothing)
+        source = _gradient_source(gradient, value_and_gradient)
+        new{typeof(f), typeof(source), typeof(value_and_gradient)}(f, source, value_and_gradient)
+    end
 end
 
 _gradient_source(gradient, value_and_gradient) = gradient
@@ -88,9 +89,10 @@ const UNSUPPORTED_START = "a start is an `AbstractArray` whose element type is a
     check_start(prob, x₀)
 
 Raise an `ArgumentError` for a start that the solve core does not support. A supported start is an array
-with a concrete floating-point element type. A [`Manifold`](@ref) point and the structured matrices of
-this package are refused although they are arrays, and so is a device array for a problem whose gradient
-is `AutoForwardDiff`.
+with a concrete floating-point element type whose `similar` can be written at every index. This check does
+not see the last condition, which a `Symmetric` matrix fails. A [`Manifold`](@ref) point and the
+structured matrices of this package are refused although they are arrays, and so is a device array for a
+problem whose gradient is `AutoForwardDiff`.
 """
 function check_start(prob::OptimizationProblem, x₀::AbstractArray{T}) where {T}
     T <: AbstractFloat && isconcretetype(T) ||
