@@ -137,15 +137,18 @@ all of which are known once the trial step has been accepted. That is why it is 
 every method except [`Adam`](@ref); see [`default_linesearch`](@ref) for the per-method choices.
 
 The table gives the objective evaluations on the SVD problem of `test/verification/svd_optim.jl`,
-with `Geodesic`, on the starting point that the test suite uses. `Static` needs about 4 evaluations
-per iteration; subtract that for the cost of the search itself. The figures are from
+with `Geodesic`, on the starting point that the test suite uses. The figures are from
 GeometricOptimizers 0.2.0 with SimpleSolvers 0.12, and `scripts/retraction_accuracy.jl` makes them
 again. That script does not make the two `StrongWolfe (c₂ = 0.9)` cells, and the `DFP` cells of
 `Backtracking` (shrink only) and `BierlaireQuadratic`; these come from an earlier measurement, before
-SimpleSolvers 0.12. The script counts fewer evaluations than this table: about 12 per iteration with
-`Backtracking(expand = true)`. Ten of them are the gradient at the new iterate, by automatic
-differentiation. The slope at the start of a search costs no second gradient, and a step evaluates
-the objective once per step length.
+SimpleSolvers 0.12. With the same versions, `BFGS` with `Static` needs about 13 evaluations per
+iteration; subtract that for the cost of the search itself.
+
+After GeometricOptimizers 0.10.4, with SimpleSolvers 0.14.5, the script counts fewer evaluations than
+this table: about 12 per iteration with `Backtracking(expand = true)`. `solve_once` of that script
+counts about 11 with `Static(1.0)` and 12 with `Static(0.1)`. Ten of them are the gradient at the new
+iterate, by automatic differentiation. The slope at the start of a search costs no second gradient,
+and a step evaluates the objective once per step length.
 
 | search | evals/iteration | `BFGS`: iters / evals | `DFP`: iters / evals |
 |---|---|---|---|
@@ -259,15 +262,30 @@ polynomials; it is confined to steps that are long relative to ``2\pi/\|\delta\|
     being true of the direction whatever ceiling was in force.
 
 [`DFP`](@ref) converges under the default expansion phase, but its direction stays under-scaled:
-across eight starting points on the SVD problem it ranges over 385–1 118 iterations on `Geodesic`.
+across eight starting points on the SVD problem it ranges over 385–1 118 iterations on `Geodesic`,
+with the versions of the table above.
 
 The curvature condition, and not the line search, keeps that range narrow. A ``Q`` built from secant
 pairs with ``\delta^T\gamma \leq 0`` is badly conditioned on this problem, and how quickly the
 expansion phase digs it back out is close to arbitrary. Enforcing the curvature condition — see
-[`curvature_is_usable`](@ref) — takes a factor of 92 off the spread. `StrongWolfe(T; c₂ = 0.1)` is
-still somewhat faster and steadier — 296–868 iterations across the same eight, at 18 127 objective
-evaluations against the default's 20 001 — and remains the
-choice to pass explicitly on a DFP-heavy workload. It has to be ``c_2 = 0.1`` and not
+[`curvature_is_usable`](@ref) — takes a factor of 92 off the spread.
+
+`StrongWolfe(T; c₂ = 0.1)` and the default search divide the work of `DFP` differently. The counts
+below are from `solve_once` of `scripts/retraction_accuracy.jl`, after GeometricOptimizers 0.10.4 and
+with SimpleSolvers 0.14.5, on Julia 1.13.5. They cover 18 solves: seed 1234 and seeds 1 to 8, each
+with `Geodesic` and with `Cayley`.
+
+| search | iterations | evaluations | seed 1234, `Geodesic`: iters / evals |
+|---|---|---|---|
+| `Backtracking(expand = true)` | 319–1 909 | 3 806–22 631 | 822 / 9 808 |
+| `StrongWolfe` (`c₂ = 0.1`) | 203–681 | 13 856–53 853 | 681 / 53 853 |
+
+`StrongWolfe` takes fewer iterations in all 18 solves, and fewer evaluations in one of them. The counts
+depend on the rounding of the solve: with the same package versions on Julia 1.14.0-rc1, `StrongWolfe`
+takes fewer iterations in 16 of the 18 and fewer evaluations in none. These are counts of one problem,
+and another problem can give another relation.
+
+With `DFP`, pass ``c_2 = 0.1`` and not
 `StrongWolfe`'s own default of ``0.9``: at ``0.9`` the strong Wolfe conditions already hold at
 ``\alpha = 1`` on 99.4% of iterations, so the bracketing phase never fires and the solve crawls just as
 a shrink-only search does. ``0.1`` is the value [nocedal2006numerical](@cite) recommends where a more

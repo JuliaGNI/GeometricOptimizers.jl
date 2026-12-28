@@ -542,9 +542,14 @@ end
 #
 # All inside the cap, the worst (`Float64`, `Geodesic`, seed 8) at 59% of it. A factor of four
 # between platforms, which CI has shown on this pair, would take that seed past the cap; if CI finds
-# it, the count is the thing to report, not the cap to raise. `default_linesearch` still says what
-# it says about `StrongWolfe` being the better *explicit* choice for a DFP-heavy workload, and that
-# is now a statement about cost (16_873 evaluations against 18_258) rather than about reliability.
+# it, the count is the thing to report, not the cap to raise.
+#
+# Against `StrongWolfe(c₂ = 0.1)`, `solve_once` of `scripts/retraction_accuracy.jl` counts, after
+# GeometricOptimizers 0.10.4 and with SimpleSolvers 0.14.5 on Julia 1.13.5, over 18 solves (seeds 1234
+# and 1..8, both retractions): `StrongWolfe` takes fewer iterations in all 18 and fewer evaluations in
+# 1. On seed 1234 with `Geodesic` that is 681 iterations and 53_853 evaluations against 822 and 9_808.
+# On Julia 1.14.0-rc1 it takes fewer iterations in 16 of the 18 and fewer evaluations in none. These are
+# counts of this problem; another one can give another relation.
 #
 # At `StrongWolfe`'s own `c₂ = 0.9` the Wolfe conditions already hold at `α = 1` on 99.4% of iterations,
 # its bracketing phase never fires, and it crawls just as the shrink-only search does.
