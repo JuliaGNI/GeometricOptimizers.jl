@@ -57,6 +57,16 @@ export update!
 
 using Printf: Printf, @printf
 
+# The solve core of `src/optimization/`. The line searches of `GeometricSolvers` stay qualified, because
+# those of `SimpleSolvers` have the same names, and `solve` and `solve!` are the functions of
+# `SimpleSolvers` here, which `src/optimization/solver.jl` forwards to those of `CommonSolve`.
+using ADTypes: AbstractADType, AutoForwardDiff
+using Adapt: Adapt
+using CommonSolve: CommonSolve
+import CommonSolve: init
+using DifferentiationInterface: DifferentiationInterface as DI
+using GeometricSolvers: GeometricSolvers
+
 using KernelAbstractions: KernelAbstractions, @index, @kernel, CPU
 using Random: Random, AbstractRNG, rand!, randn!
 using LinearAlgebra: Adjoint, Transpose, qr, norm, I, mul!, rmul!, dot
@@ -281,6 +291,18 @@ include("optimizers/training_optimizer.jl")
 
 # The training optimizer of `CompositeMethod`, which needs everything above.
 include("optimizers/composite_method.jl")
+
+# The solve core: a problem of functions with parameters, one state with a valid value and gradient, one
+# step under `solve!` and under a caller's loop, and one status with a return code.
+export OptimizationProblem, init
+public OptimizationOptions, OptimizationStatus, OptimizationSolver, step!!
+public ReturnCode, SUCCESS, STALLED, MAXITERS, NONFINITE, LINESEARCH_FAILED
+include("optimization/problem.jl")
+include("optimization/options.jl")
+include("optimization/geometry.jl")
+include("optimization/linefunction.jl")
+include("optimization/gradient.jl")
+include("optimization/solver.jl")
 
 # Teach `NeuralNetworkParameters.load` how to rebuild each of these types from a file, which has no
 # prototype to rebuild against. Was the extension's `__init__` before the package became a hard

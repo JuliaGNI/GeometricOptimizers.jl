@@ -1,0 +1,165 @@
+# `OptimizationProblem`, its options and its status: the forms of a gradient, the kernel types, and the
+# starts that need a gradient.
+
+using ADTypes: AutoForwardDiff, AutoZygote
+using GeometricOptimizers
+using GeometricOptimizers: GeometricSolvers, OptimizationOptions, OptimizationStatus,
+                           SUCCESS,
+                           step!!
+using JLArrays: JLArray
+using LinearAlgebra: norm
+using NeuralNetworkParameters: NetworkParameters
+using Test
+using Zygote: Zygote
+
+include("../helpers/eltypes.jl")
+
+rosenbrock(x, p) = 100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2
+# The return value of a `gradient` is not read, so this one returns something else.
+function rosenbrock_gradient!(g, x, p)
+    g[1] = -400 * x[1] * (x[2] - x[1]^2) - 2 * (1 - x[1])
+    g[2] = 200 * (x[2] - x[1]^2)
+    "not read"
+end
+function rosenbrock_combined!(g, x, p)
+    rosenbrock_gradient!(g, x, p)
+    rosenbrock(x, p)
+end
+
+# The iterates of `n` steps from the start of Rosenbrock's function.
+function iterates(prob, T, n = 30)
+    solver = init(prob, T[-1.2, 1], GradientMethod())
+    map(1:n) do _
+        status = step!!(solver)
+        @test status isa OptimizationStatus{T}
+        copy(solver.state.x)
+    end
+end
+
+@testset "The forms of a problem, $T" for T in REAL_ELTYPES
+    reference = iterates(OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!), T)
+    @test reference isa Vector{Vector{T}}
+    @test allunique(reference)
+    for kw in ((; value_and_gradient = rosenbrock_combined!),
+        (; gradient = rosenbrock_gradient!, value_and_gradient = rosenbrock_combined!))
+        @test iterates(OptimizationProblem(rosenbrock; kw...), T) == reference
+    end
+    @testset "automatic, $kw" for kw in ((;), (; gradient = AutoForwardDiff()),
+        (; gradient = AutoZygote()))
+        automatic = iterates(OptimizationProblem(rosenbrock; kw...), T)
+        @test eltype(eltype(automatic)) === T
+        for (x, y) in zip(automatic[1:5], reference)
+            @test norm(x - y) ≤ sqrt(eps(T)) * norm(y)
+        end
+        x, status = solve(OptimizationProblem(rosenbrock; kw...), T[-1.2, 1],
+            GradientMethod(); max_iterations = 30)
+        @test x isa Vector{T} && x == automatic[30]
+        # one call of the automatic gradient counts once, and its calls of `f` count nowhere
+        @test status.g_calls ≤ status.f_calls
+    end
+end
+
+# A problem without a gradient would hold no source of one, so the keywords are the only form.
+@testset "The one constructor" begin
+    refusal = r"^MethodError: no method matching (GeometricOptimizers\.)?OptimizationProblem\("
+    @test_throws refusal OptimizationProblem(rosenbrock, nothing, nothing)
+    @test OptimizationProblem(rosenbrock).gradient === AutoForwardDiff()
+end
+
+@testset "The value is converted to the element type of the iterate, $T" for T in REAL_ELTYPES
+    wide(x, p) = rosenbrock(Float64.(x), p)
+    @test wide(T[1, 2], nothing) isa Float64
+    @testset "$form" for (form, narrow, given) in (
+        ("separate",
+        OptimizationProblem((x, p) -> T(wide(x, p)); gradient = rosenbrock_gradient!),
+        OptimizationProblem(wide; gradient = rosenbrock_gradient!)),
+        ("combined",
+        OptimizationProblem(wide;
+            value_and_gradient = (g, x, p) -> (
+                rosenbrock_gradient!(
+                    g, x, p); T(wide(x, p)))),
+        OptimizationProblem(wide;
+            value_and_gradient = (g, x, p) -> (rosenbrock_gradient!(
+                    g, x, p); wide(x, p)))))
+        @test iterates(given, T) == iterates(narrow, T)
+        solver = init(given, T[-1.2, 1], GradientMethod())
+        step!!(solver)
+        line = GeometricOptimizers.ObjectiveLine(solver.state, given, nothing)
+        GeometricOptimizers.clear_trials!!(solver.state)
+        @test @inferred(GeometricSolvers.φ(line, T(0.25))) isa T
+    end
+    combined = OptimizationProblem(wide;
+        value_and_gradient = (g, x, p) -> (rosenbrock_gradient!(g, x, p); wide(x, p)))
+    @test GeometricOptimizers.value_and_gradient!!(zeros(T, 2), combined, T[1, 2], nothing) ===
+          T(100)
+    # an integer value
+    _, status = solve(
+        OptimizationProblem((x, p) -> 3; gradient = (g, x, p) -> fill!(g, 0)),
+        T[1, 2], GradientMethod())
+    @test status.f === T(3) && status.code === SUCCESS
+end
+
+@testset "Kernel types" begin
+    @test isbits(OptimizationProblem(rosenbrock))
+    @test isbits(OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!))
+    @test isbits(OptimizationProblem(rosenbrock; value_and_gradient = rosenbrock_combined!))
+    @test isbits(GradientMethod())
+    for search in (GeometricSolvers.Static(0.1), GeometricSolvers.Backtracking(),
+        GeometricSolvers.Backtracking(; expand = true), GeometricSolvers.Bisection(),
+        GeometricSolvers.StrongWolfe(), GeometricSolvers.StrongWolfe(; approximate = true))
+        @test isbits(GradientMethod(; linesearch = search))
+    end
+    for T in REAL_ELTYPES
+        @test isbits(OptimizationOptions(T))
+        _, status = solve(OptimizationProblem(rosenbrock), T[-1.2, 1], GradientMethod();
+            max_iterations = 1)
+        @test isbits(status)
+    end
+end
+
+@testset "The options, $T" for T in REAL_ELTYPES
+    options = OptimizationOptions(T)
+    @test options isa OptimizationOptions{T}
+    @test (options.g_abstol, options.g_reltol) === (zero(T), sqrt(eps(T)))
+    @test (options.max_iterations, options.max_stalls) == (1000, 10)
+    options = OptimizationOptions(
+        T; g_abstol = 0.5, g_reltol = 0.25, max_iterations = 3, max_stalls = 2)
+    @test (options.g_abstol, options.g_reltol) === (T(0.5), T(0.25))
+    @test (options.max_iterations, options.max_stalls) == (3, 2)
+    @test OptimizationOptions() isa OptimizationOptions{Float64}
+    @test_throws r"^ArgumentError: the element type of `OptimizationOptions` is a concrete `AbstractFloat`" OptimizationOptions(
+        AbstractFloat; g_abstol = 0.0, g_reltol = 0.0)
+    @test_throws r"^ArgumentError: the element type of `OptimizationOptions` is a concrete `AbstractFloat`" OptimizationOptions(
+        Union{Float32, Float64}; g_abstol = 0.0, g_reltol = 0.0)
+end
+
+# A host array without a method of `KernelAbstractions.get_backend`.
+struct HostVector{T} <: AbstractVector{T}
+    data::Vector{T}
+end
+Base.size(x::HostVector) = size(x.data)
+Base.getindex(x::HostVector, i::Int) = x.data[i]
+Base.setindex!(x::HostVector, a, i::Int) = setindex!(x.data, a, i)
+Base.similar(x::HostVector) = HostVector(similar(x.data))
+
+@testset "The refused starts, $T" for T in REAL_ELTYPES
+    square(x, p) = sum(abs2, x)
+    square!(g, x, p) = (g .= 2 .* x; nothing)
+    square_combined!(g, x, p) = (g .= 2 .* x; sum(abs2, x))
+    device = JLArray(T[1, 2])
+    tree = NetworkParameters((a = T[1, 2],))
+    for prob in (OptimizationProblem(square), OptimizationProblem(square; gradient = AutoForwardDiff())),
+        x₀ in (device, tree), entry in (init, solve)
+
+        @test_throws r"^ArgumentError: .*keyword `gradient`"s entry(prob, x₀, GradientMethod())
+    end
+    for kw in ((; gradient = square!), (; value_and_gradient = square_combined!))
+        x, status = solve(OptimizationProblem(square; kw...), device, GradientMethod())
+        @test x isa JLArray{T, 1} && status.code === SUCCESS
+    end
+    # a host start with no gradient is not refused, nor one whose type declares no backend
+    for x₀ in (T[1, 2], range(T(1), T(2); length = 2), HostVector(T[1, 2]))
+        x, status = solve(OptimizationProblem(square), x₀, GradientMethod())
+        @test eltype(x) === T && status.code === SUCCESS
+    end
+end

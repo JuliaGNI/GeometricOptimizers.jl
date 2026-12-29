@@ -166,6 +166,7 @@ makedocs(;
             "Global Tangent Spaces" => "global_tangent_spaces.md"
         ],
         "Optimizers" => [
+            "Optimization Problems" => "optimization_problems.md",
             "Optimization on Homogeneous Spaces" => "manifold_optimizers.md",
             "Retractions" => "retractions.md",
             "Exponential Algorithms" => "exponential_algorithms.md",
@@ -185,7 +186,8 @@ makedocs(;
         ],
         "References" => "references.md",
         # The docstrings are split into six pages by topic, so that no page reaches Documenter's
-        # default 200 KiB `size_threshold`. Each page's `@autodocs` block lists its source files;
+        # default 200 KiB `size_threshold`; those of `src/optimization/` are on the page
+        # "Optimization Problems". Each page's `@autodocs` block lists its source files;
         # `Pages` matches by `endswith`, so each entry starts with `/` to match at a directory
         # boundary. A docstring on no page fails the build in `checkdocs`, and one on two pages
         # fails it as a duplicate. An entry that matches no file, such as one left behind by a

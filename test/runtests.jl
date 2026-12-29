@@ -62,7 +62,12 @@ const TESTS = [
         "Flat Parameters              " => "integration/flat_parameters.jl",
         "NeuralNetworkParameters      " => "integration/neural_network_parameters_protocol.jl",
         "Container Parameters         " => "integration/network_parameters_optimizer.jl",
-        "Flat Buffer Allocations      " => "integration/flat_buffer_allocations.jl"
+        "Flat Buffer Allocations      " => "integration/flat_buffer_allocations.jl",
+        "Core: problem                " => "optimization/problem.jl",
+        "Core: line function          " => "optimization/linefunction.jl",
+        "Core: gradient method        " => "optimization/gradient.jl",
+        "Core: solver                 " => "optimization/solver.jl",
+        "Core: known issues           " => "optimization/known_issues.jl"
     ],
     "quality" => [
         "Aqua: piracy and compat      " => "quality/aqua.jl",

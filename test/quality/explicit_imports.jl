@@ -34,7 +34,8 @@ const NON_PUBLIC_QUALIFIED = (
     :BlasFloat,             # LinearAlgebra
     :BlasInt,               # LinearAlgebra
     :getrf!,                # LinearAlgebra.LAPACK
-    :getrs!                # LinearAlgebra.LAPACK
+    :getrs!,                # LinearAlgebra.LAPACK
+    :LineSearch            # GeometricSolvers
 )
 
 const ANN_EXT_NON_PUBLIC_IMPORTS = (

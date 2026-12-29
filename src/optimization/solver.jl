@@ -1,0 +1,193 @@
+# The solver of the core and its entry points. `solve!` and a caller's loop run the same `step!!`.
+
+"""
+    OptimizationSolver
+
+A solve that [`init`](@ref CommonSolve.init) prepared: the problem `prob`, the `method` and the
+`options` in the element type of the iterate, the parameters `p`, and the `state`. The iterate is
+`solver.state.x`.
+"""
+mutable struct OptimizationSolver{
+    PR <: OptimizationProblem, M, O <: OptimizationOptions, S, P}
+    const prob::PR
+    const method::M
+    const options::O
+    const state::S
+    p::P
+end
+
+"""
+    init(prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+
+Prepare an [`GeometricOptimizers.OptimizationSolver`](@ref) for the minimisation of `prob` from `x₀` with
+`method` and the parameters `p`. It holds a copy of `x₀` and evaluates neither the objective nor its
+gradient; the preparation of an automatic gradient by another backend than `AutoForwardDiff` can call
+the objective.
+
+`x₀` is an `AbstractArray` with a concrete floating-point element type, and any other start raises an
+`ArgumentError`, a [`Manifold`](@ref) point and a parameter tree among them. The solve writes every
+entry of an array like `x₀`, which a structured matrix such as a `Symmetric` does not allow. The stop
+tests are `options`, an [`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or
+the keywords of its constructor, not both. The numbers of `method` are converted to that element type.
+
+`solve!(solver)` runs the solve, and [`GeometricOptimizers.step!!`](@ref) takes one step of it.
+"""
+function init(
+        prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+    check_start(prob, x₀)
+    T = eltype(x₀)
+    core = core_method(T, method)
+    opts = _solve_options(T, options; kwargs...)
+    x = copyto!(similar(x₀), x₀)
+    OptimizationSolver(
+        prob, core, opts, OptimizationState(x, prepare_gradient(prob, x, p)), p)
+end
+
+"""
+    solve(prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+
+Minimise `prob` from `x₀` and return `(x, status)`, where `status` is an
+[`GeometricOptimizers.OptimizationStatus`](@ref). The arguments are those of
+[`init`](@ref CommonSolve.init), and `x₀` keeps its values.
+"""
+function CommonSolve.solve(prob::OptimizationProblem, x₀, method, p = nothing; kwargs...)
+    CommonSolve.solve!(init(prob, x₀, method, p; kwargs...))
+end
+
+"""
+    solve!(solver::OptimizationSolver)
+    solve!(solver::OptimizationSolver, x, p = solver.p)
+
+Run a new solve and return `(x, status)`, where `status` is an
+[`GeometricOptimizers.OptimizationStatus`](@ref). The solve evaluates its start afresh and counts from 0.
+
+`solve!(solver)` starts at the iterate that `solver` holds and returns that array. `solve!(solver, x, p)`
+starts at `x`, which receives the solution. An `x` of another type or size than the iterate
+`solver.state.x`, or a `p` of another type than that of [`init`](@ref CommonSolve.init), raises an
+`ArgumentError` and changes neither `solver` nor `x`. The iterate is a copy of the start and can have
+another type: that of a view of a `Vector` is a `Vector`.
+
+A second solve from a solution measures its gradient test against the small gradient there, and can end
+with `STALLED`; `g_abstol` avoids that.
+"""
+function CommonSolve.solve!(solver::OptimizationSolver)
+    (; state, options) = solver
+    state.iterations = state.f_calls = state.g_calls = state.linesearch_failures = 0
+    state.stepnorm = zero(state.stepnorm)
+    evaluate!!(solver)
+    status = current_status(solver, SUCCESS)
+    for _ in 1:(options.max_iterations)
+        status.code === MAXITERS || break
+        status = step!!(solver)
+    end
+    state.x, status
+end
+
+function CommonSolve.solve!(solver::OptimizationSolver, x, p = solver.p)
+    state = solver.state
+    typeof(x) === typeof(state.x) && axes(x) == axes(state.x) || throw(ArgumentError(
+        "the iterate of this solver is a $(typeof(state.x)) of size $(size(state.x)), not a " *
+        "$(typeof(x))" * (x isa AbstractArray ? " of size $(size(x))" : "")))
+    _check_parameters(solver, p)
+    copyto!(state.x, x)
+    solver.p = p
+    _, status = CommonSolve.solve!(solver)
+    copyto!(x, state.x)
+    x, status
+end
+
+# The exported `solve` and `solve!` are the functions of SimpleSolvers.
+function solve(prob::OptimizationProblem, args...; kwargs...)
+    CommonSolve.solve(prob, args...; kwargs...)
+end
+solve!(solver::OptimizationSolver, args...) = CommonSolve.solve!(solver, args...)
+
+function _check_parameters(::OptimizationSolver{<:Any, <:Any, <:Any, <:Any, P}, p) where {P}
+    p isa P || throw(ArgumentError(
+        "the parameters of this solver are of type $P, as given to `init`, not $(typeof(p))"))
+    nothing
+end
+
+"""
+    step!!(solver::OptimizationSolver)
+    step!!(solver::OptimizationSolver, p)
+
+Take one step and return the [`GeometricOptimizers.OptimizationStatus`](@ref) that a solve would return
+if it stopped there, with the code `MAXITERS` where no stop test holds. A step does not read
+`max_iterations`.
+
+`step!!(solver)` steps from the value and the gradient that the last step left, and evaluates them first
+only where the solver holds none, as after [`init`](@ref CommonSolve.init). It relies on the objective,
+the parameters and the iterate of that evaluation.
+
+`step!!(solver, p)` declares a change of any of the three: of the parameters, also of an array `p` that
+the caller changed in place; of what the objective reads; or of the iterate `solver.state.x`. It stores
+`p` and evaluates the value and the gradient at the iterate again before the step, whatever `p` is, at
+the cost of one value and one gradient. The gradient there becomes the reference of the relative gradient
+test, and the count of stalled iterations starts again, because the values of two objectives do not
+compare. A caller that changed the objective alone passes `solver.p`. A `p` of another type than that of
+[`init`](@ref CommonSolve.init) raises an `ArgumentError`.
+"""
+function step!!(solver::OptimizationSolver)
+    (; state, method, prob) = solver
+    state.held || evaluate!!(solver)
+    _is_finite(state) || return current_status(solver, NONFINITE)
+    f = state.f
+    direction!!(state, method)
+    clear_trials!!(state)
+    code = accept!!(state, method, prob, solver.p)
+    code === SUCCESS && record_step!!(state, method, f)
+    current_status(solver, code)
+end
+
+function step!!(solver::OptimizationSolver, p)
+    _check_parameters(solver, p)
+    solver.p = p
+    solver.state.held = false
+    step!!(solver)
+end
+
+# Evaluate the value and the gradient at the iterate, and start the stop tests there. `held` is set
+# last, so that an objective that throws leaves a state that the next step evaluates again.
+function evaluate!!(solver::OptimizationSolver)
+    (; state, method, prob, p) = solver
+    state.held = false
+    state.f = both_at!!(state.g, state, prob, state.x, p)
+    state.gnorm = norm(state.g)
+    state.measure = state.reference = state.smallest = stationarity(state, method)
+    state.stalls = 0
+    state.held = true
+    state
+end
+
+_is_finite(state) = isfinite(state.f) && isfinite(state.gnorm)
+
+# Count a step taken from the value `f`, and whether it is a stall: a change of the value within its
+# rounding error without a new smallest measure of stationarity. A step that lowers that measure is
+# progress that the value cannot show.
+function record_step!!(state, method, f)
+    state.iterations += 1
+    state.measure = stationarity(state, method)
+    flat = abs(state.f - f) ≤ 4 * eps(typeof(f)) * abs(f)
+    lower = state.measure < state.smallest
+    state.stalls = flat && !lower ? state.stalls + 1 : 0
+    lower && (state.smallest = state.measure)
+    state
+end
+
+# The gradient test. Each tolerance is compared by itself, because the relative one is `NaN` for an
+# infinite `g_reltol` at a zero gradient.
+function _is_stationary(state, options)
+    state.measure ≤ options.g_abstol || state.measure ≤ options.g_reltol * state.reference
+end
+
+# The status at the iterate after a step that ended with `code`.
+function current_status(solver::OptimizationSolver, code)
+    (; state, options) = solver
+    code = !_is_finite(state) ? NONFINITE :
+           _is_stationary(state, options) ? SUCCESS :
+           code !== SUCCESS ? code :
+           state.stalls ≥ options.max_stalls ? STALLED : MAXITERS
+    OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,
+        state.linesearch_failures, state.f, state.measure, state.stepnorm)
+end

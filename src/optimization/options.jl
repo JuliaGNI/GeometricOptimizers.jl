@@ -1,0 +1,130 @@
+# The options of a solve, its return codes and its status.
+
+"""
+    ReturnCode
+
+Why a solve ended, the enumeration of GeometricSolvers. A solve of an [`OptimizationProblem`](@ref)
+ends with [`GeometricOptimizers.SUCCESS`](@ref), [`GeometricOptimizers.STALLED`](@ref),
+[`GeometricOptimizers.MAXITERS`](@ref), [`GeometricOptimizers.NONFINITE`](@ref) or
+[`GeometricOptimizers.LINESEARCH_FAILED`](@ref).
+"""
+const ReturnCode = GeometricSolvers.ReturnCode
+
+"""
+    SUCCESS
+
+The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose gradient test holds at the iterate it
+returns: `‖∇f(x)‖ ≤ max(g_abstol, g_reltol · ‖∇f(x₀)‖)`. No other test gives it.
+"""
+const SUCCESS = GeometricSolvers.SUCCESS
+
+"""
+    STALLED
+
+The [`GeometricOptimizers.ReturnCode`](@ref) of a solve that makes no more progress while its gradient
+test fails: `max_stalls` consecutive iterations changed `f` within its rounding error and did not lower
+the smallest gradient norm, or the line search found no decrease above that error. `gnorm` of the
+status says how far the gradient test is from holding.
+"""
+const STALLED = GeometricSolvers.STALLED
+
+"""
+    MAXITERS
+
+The [`GeometricOptimizers.ReturnCode`](@ref) of a solve that reached `max_iterations` before a test
+held, and of a [`GeometricOptimizers.step!!`](@ref) after which no test holds.
+"""
+const MAXITERS = GeometricSolvers.MAXITERS
+
+"""
+    NONFINITE
+
+The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value or gradient is not finite at the
+start, or whose next step has no finite value and gradient. The iterate is the last finite one.
+"""
+const NONFINITE = GeometricSolvers.NONFINITE
+
+"""
+    LINESEARCH_FAILED
+
+The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose line search found no step that keeps or
+lowers `f`, such as one along a direction that does not descend.
+"""
+const LINESEARCH_FAILED = GeometricSolvers.LINESEARCH_FAILED
+
+"""
+    OptimizationOptions(T = Float64; g_abstol = 0, g_reltol = √eps(T), max_iterations = 1000, max_stalls = 10)
+
+The stop tests of a solve in the element type `T` of its iterate.
+
+- `g_abstol`, `g_reltol`: the solve ends with `SUCCESS` where
+  `‖∇f(x)‖ ≤ max(g_abstol, g_reltol · ‖∇f(x₀)‖)`. From a start near a minimiser `‖∇f(x₀)‖` is small
+  and the relative test is strict; set `g_abstol` there.
+- `max_iterations`: the cap on the iterations, `MAXITERS`.
+- `max_stalls`: the solve ends with `STALLED` after this many consecutive iterations that change `f` by
+  at most `4 eps(T) |f|` and do not lower the smallest gradient norm of the solve.
+
+A negative or `NaN` tolerance, a negative `max_iterations` and a `max_stalls` below 1 raise an
+`ArgumentError`.
+"""
+struct OptimizationOptions{T <: AbstractFloat}
+    g_abstol::T
+    g_reltol::T
+    max_iterations::Int
+    max_stalls::Int
+    function OptimizationOptions(::Type{T} = Float64; g_abstol::Real = zero(T),
+            g_reltol::Real = sqrt(eps(T)), max_iterations::Integer = 1000,
+            max_stalls::Integer = 10) where {T <: AbstractFloat}
+        isconcretetype(T) || throw(ArgumentError(
+            "the element type of `OptimizationOptions` is a concrete `AbstractFloat`, not $T"))
+        g_abstol ≥ 0 || throw(ArgumentError("`g_abstol` is not negative, got $g_abstol"))
+        g_reltol ≥ 0 || throw(ArgumentError("`g_reltol` is not negative, got $g_reltol"))
+        max_iterations ≥ 0 ||
+            throw(ArgumentError("`max_iterations` is not negative, got $max_iterations"))
+        max_stalls ≥ 1 ||
+            throw(ArgumentError("`max_stalls` is at least 1, got $max_stalls"))
+        new{T}(g_abstol, g_reltol, max_iterations, max_stalls)
+    end
+end
+
+# The options of a solve in `T`: those that the caller built, or those of the keywords.
+function _solve_options(::Type{T}, ::Nothing; kwargs...) where {T}
+    OptimizationOptions(T; kwargs...)
+end
+function _solve_options(::Type{T}, options::OptimizationOptions{T}; kwargs...) where {T}
+    isempty(kwargs) || throw(ArgumentError(
+        "give either `options` or the keywords $(join(keys(kwargs), ", ")), not both"))
+    options
+end
+function _solve_options(::Type{T}, options; kwargs...) where {T}
+    throw(ArgumentError(
+        "`options` is an `OptimizationOptions` in the element type $T of the start, " *
+        "`OptimizationOptions($T; …)`, not a $(typeof(options))"))
+end
+
+"""
+    OptimizationStatus
+
+How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
+
+- `code`: the [`GeometricOptimizers.ReturnCode`](@ref).
+- `iterations`: the steps taken. A step that finds no new iterate is not counted.
+- `f_calls`, `g_calls`: the requests for a value of `f` and for a gradient. A call of the combined
+  `value_and_gradient` counts once in each, and an automatic gradient counts once in `g_calls`.
+- `linesearch_failures`: the line searches that ended with another code than `SUCCESS`. The solve goes
+  on where the step of such a search keeps or lowers `f`.
+- `f`: the value at the iterate.
+- `gnorm`: the measure of stationarity that the gradient test reads, by default the norm of the
+  gradient at the iterate.
+- `stepnorm`: the length of the last step, 0 before the first one.
+"""
+struct OptimizationStatus{T <: AbstractFloat}
+    code::ReturnCode
+    iterations::Int
+    f_calls::Int
+    g_calls::Int
+    linesearch_failures::Int
+    f::T
+    gnorm::T
+    stepnorm::T
+end
