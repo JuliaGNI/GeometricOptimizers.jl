@@ -44,7 +44,7 @@ Y = rand(BiorthogonalManifold, 6, 4)
 (true, true)
 ```
 """
-mutable struct BiorthogonalManifold{T, AT <: AbstractMatrix{T}} <: Manifold{T}
+struct BiorthogonalManifold{T, AT <: AbstractMatrix{T}} <: Manifold{T}
     A::AT
     function BiorthogonalManifold(A::AbstractMatrix)
         @assert iseven(size(A, 2))

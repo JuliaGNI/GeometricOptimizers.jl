@@ -9,6 +9,8 @@ using LinearAlgebra
 using GeometricOptimizers
 using GeometricOptimizers: Ω, metric, check, rgrad!
 using GeometricOptimizers: global_section, global_rep
+using GPUArraysCore: allowscalar
+using JLArrays: JLArray
 import Random
 
 include("../helpers/eltypes.jl")
@@ -44,7 +46,7 @@ end
 function coordinate_chart_rep(rng, T, N::Integer, n::Integer)
     Y = rand(rng, GrassmannManifold{T}, N, n)
     Y₁ = Y.A[1:n, 1:n]
-    Y.A = Y.A*inv(Y₁)
+    Y = GrassmannManifold(Y.A * inv(Y₁))
     Y, cond(Y₁)
 end
 
@@ -98,4 +100,82 @@ end
     @test isapprox(Δ, rgrad(Y, ∇L); rtol = 8eps(T))
     @test min_allocated(rgrad!, Δ, S, Y, ∇L) == 0
     @test min_allocated(rgrad, Y, ∇L) > 0
+end
+
+# All four manifold wrappers are immutable structs holding `A::AT`: field rebinding is refused,
+# while in-place updates of `Y.A` through `copyto!`, explicit `{T, AT}` constructors, `copy`, and
+# `deepcopy` keep working on host and on `JLArray` under `allowscalar(false)`.
+@testset "all four manifold types are immutable structs, $T" for T in REAL_ELTYPES
+    rng = Random.Xoshiro(31)
+    points = (
+        rand(rng, StiefelManifold{T}, 6, 3),
+        rand(rng, GrassmannManifold{T}, 6, 3),
+        rand(rng, SymplecticStiefelManifold{T}, 6, 4),
+        rand(rng, BiorthogonalManifold{T}, 6, 4)
+    )
+    for Y in points
+        MT = typeof(Y)
+        @test !ismutabletype(MT)
+        @test !ismutable(Y)
+        err = try
+            setproperty!(Y, :A, copy(Y.A))
+            nothing
+        catch e
+            e
+        end
+        @test err isa ErrorException
+        @test occursin("immutable struct", sprint(showerror, err))
+
+        Y_ctor = MT(Y.A)
+        @test Y_ctor == Y
+        @test eltype(Y_ctor) === T
+
+        Yc = copy(Y)
+        @test Yc == Y
+        @test Yc.A !== Y.A
+        @test eltype(Yc) === T
+
+        Yd = deepcopy(Y)
+        @test Yd == Y
+        @test Yd.A !== Y.A
+        @test eltype(Yd) === T
+
+        Z = MT(zeros(T, size(Y)...))
+        Z_ref = Z.A
+        @test copyto!(Z, Y) === Z
+        @test Z.A === Z_ref
+        @test Z.A == Y.A
+    end
+
+    allowscalar(false)
+    for Y in (points[1], points[2], points[4])
+        wrapper = GeometricOptimizers.manifold_constructor(Y)
+        Yj = wrapper(JLArray(Y.A))
+        MTj = typeof(Yj)
+        @test !ismutabletype(MTj)
+        is_mut_j = ismutable(Yj)
+        @test !is_mut_j
+        @test copy(Yj).A !== Yj.A
+        @test Array(copy(Yj).A) == Array(Yj.A)
+        @test deepcopy(Yj).A !== Yj.A
+        @test Array(deepcopy(Yj).A) == Array(Yj.A)
+        Zj = MTj(JLArray(zeros(T, size(Y)...)))
+        Zj_ref = Zj.A
+        @test copyto!(Zj, Yj) === Zj
+        @test Zj.A === Zj_ref
+        @test Array(Zj.A) == Array(Yj.A)
+    end
+end
+
+@testset "immutable manifold constructors preserve integer and non-real guards" begin
+    A_int = [1 0; 0 1; 0 0; 0 0]
+    for wrapper in (StiefelManifold, GrassmannManifold)
+        Yi = wrapper(A_int)
+        @test !ismutabletype(typeof(Yi))
+        @test eltype(Yi) === Int
+    end
+    @test_throws r"^ArgumentError: a BiorthogonalManifold has a real element type" BiorthogonalManifold(zeros(
+        ComplexF64, 4, 2))
+    @test_throws r"^ArgumentError: a BiorthogonalManifold has a real element type" BiorthogonalManifold{
+        ComplexF64, Matrix{ComplexF64}}(zeros(ComplexF64, 4, 2))
 end

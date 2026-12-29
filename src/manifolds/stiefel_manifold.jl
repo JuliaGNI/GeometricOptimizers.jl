@@ -10,7 +10,7 @@ An implementation of the Stiefel manifold [hairer2006geometric](@cite). The Stie
 The Stiefel manifold can be shown to have manifold structure (as the name suggests) and this is heavily used in `GeometricOptimizers`. It is further a compact space.
 More information can be found in the docstrings for [`rgrad(::StiefelManifold, ::AbstractMatrix)`](@ref) and [`metric(::StiefelManifold, ::AbstractMatrix, ::AbstractMatrix)`](@ref).
 """
-mutable struct StiefelManifold{T, AT <: AbstractMatrix{T}} <: Manifold{T}
+struct StiefelManifold{T, AT <: AbstractMatrix{T}} <: Manifold{T}
     A::AT
 end
 

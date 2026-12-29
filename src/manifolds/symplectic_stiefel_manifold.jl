@@ -65,7 +65,7 @@ check(rand(SymplecticStiefelManifold, 6, 4)) < 1e-5
 true
 ```
 """
-mutable struct SymplecticStiefelManifold{T, AT <: AbstractMatrix{T}} <: Manifold{T}
+struct SymplecticStiefelManifold{T, AT <: AbstractMatrix{T}} <: Manifold{T}
     A::AT
     function SymplecticStiefelManifold(A::AbstractMatrix)
         @assert iseven(size(A, 1))
