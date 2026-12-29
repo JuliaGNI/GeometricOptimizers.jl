@@ -78,7 +78,9 @@ of [`cayley_direct!`](@ref), with the same backend limit.
 """
 struct DifferentiatedCayleyTransport <: AbstractVectorTransport end
 
-function _transport_checked!(Ξ_out::AbstractMatrix, Y_new, Y,
+function _transport_checked!(Ξ_out::AbstractMatrix,
+        Y_new::Union{StiefelManifold, GrassmannManifold},
+        Y::Union{StiefelManifold, GrassmannManifold},
         Δ::AbstractMatrix, Ξ::AbstractMatrix, tr::AbstractVectorTransport,
         ws::DirectCayleyWorkspace)
     _check_point_size(Y, Ξ_out)
