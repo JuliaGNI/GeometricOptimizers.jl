@@ -503,9 +503,10 @@ end
 @testset "Grassmann direct Cayley retraction: first-order slope" begin
     rng = Random.Xoshiro(13)
     τ = 1.0e-4
-    for (M, k) in ((20, 4), (20, 1), (5, 5)), trial in 1:10
+    for (M, k) in ((20, 4), (20, 1), (6, 5)), trial in 1:10
 
         Y, Δ = grassmann_point_and_tangent(rng, Float64, M, k)
+        @test norm(Δ) > 0
         slope = (cayley_direct(Y, τ * Δ).A - Y.A) / τ
         @test norm(slope - Δ) ≤ 2τ * norm(Δ)^2
     end

@@ -181,12 +181,16 @@ type of `Y.A`. See [`transport!`](@ref).
 """
 function transport(Y_new::StiefelManifold, Y::StiefelManifold, Δ::AbstractMatrix,
         Ξ::AbstractMatrix, tr::AbstractVectorTransport)
+    _check_point_size(Y, Y_new.A)
+    _check_point_size(Y, Δ)
     _check_point_size(Y, Ξ)
     transport!(similar(Y.A), Y_new, Y, Δ, Ξ, tr, DirectCayleyWorkspace(Y))
 end
 
 function transport(Y_new::GrassmannManifold, Y::GrassmannManifold, Δ::AbstractMatrix,
         Ξ::AbstractMatrix, tr::AbstractVectorTransport)
+    _check_point_size(Y, Y_new.A)
+    _check_point_size(Y, Δ)
     _check_point_size(Y, Ξ)
     transport!(similar(Y.A), Y_new, Y, Δ, Ξ, tr, DirectCayleyWorkspace(Y))
 end
