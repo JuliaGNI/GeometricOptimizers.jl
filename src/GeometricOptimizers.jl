@@ -202,10 +202,11 @@ include("retractions/retractions.jl")
 include("retractions/retraction_workspace.jl")
 include("retractions/biorthogonal_retractions.jl")
 
-# The Cayley retraction of a Stiefel tangent vector without a global section, and the two vector
-# transports along it: `O(Mk²)` per step, and no `M × M` array.
+# The Cayley retraction of a Stiefel or Grassmann tangent vector without a global section, and the
+# three vector transports along it: `O(Mk²)` per step, and no `M × M` array.
 export cayley_direct, cayley_direct!, DirectCayleyWorkspace
-export AbstractVectorTransport, ProjectionTransport, DifferentiatedCayleyTransport
+export AbstractVectorTransport, ProjectionTransport, RotationTransport,
+       DifferentiatedCayleyTransport
 export transport, transport!
 include("retractions/direct_cayley.jl")
 include("retractions/vector_transport.jl")
