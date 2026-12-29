@@ -75,6 +75,8 @@ struct OptimizationOptions{T <: AbstractFloat}
     function OptimizationOptions(::Type{T} = Float64; g_abstol::Real = zero(T),
             g_reltol::Real = sqrt(eps(T)), max_iterations::Integer = 1000,
             max_stalls::Integer = 10) where {T <: AbstractFloat}
+        isconcretetype(T) || throw(ArgumentError(
+            "the element type of `OptimizationOptions` is a concrete `AbstractFloat`, not $T"))
         g_abstol ≥ 0 || throw(ArgumentError("`g_abstol` is not negative, got $g_abstol"))
         g_reltol ≥ 0 || throw(ArgumentError("`g_reltol` is not negative, got $g_reltol"))
         max_iterations ≥ 0 ||

@@ -127,6 +127,10 @@ end
     @test (options.g_abstol, options.g_reltol) === (T(0.5), T(0.25))
     @test (options.max_iterations, options.max_stalls) == (3, 2)
     @test OptimizationOptions() isa OptimizationOptions{Float64}
+    @test_throws r"^ArgumentError: the element type of `OptimizationOptions` is a concrete `AbstractFloat`" OptimizationOptions(
+        AbstractFloat; g_abstol = 0.0, g_reltol = 0.0)
+    @test_throws r"^ArgumentError: the element type of `OptimizationOptions` is a concrete `AbstractFloat`" OptimizationOptions(
+        Union{Float32, Float64}; g_abstol = 0.0, g_reltol = 0.0)
 end
 
 # A host array without a method of `KernelAbstractions.get_backend`.

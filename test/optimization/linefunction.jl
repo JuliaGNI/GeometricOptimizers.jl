@@ -276,6 +276,24 @@ end
         @test φ(line, T(again)) === results[findfirst(==(again), trials)]
         @test (state.f_calls, state.g_calls) == calls
     end
+    # A `φ′` trial on a `value_and_gradient`-only problem can record a non-finite value beside a
+    # finite negative slope; a later finite `φφ′` trial replaces it as `best`.
+    mixed = OptimizationProblem(descent;
+        value_and_gradient = (g, x, p) -> (g[1] = -one(T); descent(x, p)))
+    solver = init(mixed, T[0], GradientMethod())
+    GeometricOptimizers.evaluate!!(solver)
+    state = solver.state
+    GeometricOptimizers.direction!!(state, solver.method)
+    line = GeometricOptimizers.ObjectiveLine(state, mixed, nothing)
+    @test GeometricSolvers.φ′(line, T(2)) === -one(T)
+    @test GeometricSolvers.φ′(line, T(3)) === -one(T)
+    @test state.best.has_f && !isfinite(state.best.f)
+    finite_res = GeometricSolvers.φφ′(line, T(0.5))
+    @test all(isfinite, finite_res)
+    @test all(isfinite, GeometricSolvers.φφ′(line, T(0.75)))
+    calls = (state.f_calls, state.g_calls)
+    @test GeometricSolvers.φφ′(line, T(0.5)) === finite_res
+    @test (state.f_calls, state.g_calls) == calls
 end
 
 # A vector on which a step `α` along `ξ` reaches `x + 2αξ`.

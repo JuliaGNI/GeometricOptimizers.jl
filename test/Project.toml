@@ -32,7 +32,7 @@ GeometricOptimizers = {path = ".."}
 Aqua = "0.8.14"
 Documenter = "1.15"
 ExplicitImports = "1.15"
-ForwardDiff = "1"
+ForwardDiff = "1.4"
 GPUArraysCore = "0.2.1"
 HDF5 = "0.17"
 JET = "0.12, 0.13"
