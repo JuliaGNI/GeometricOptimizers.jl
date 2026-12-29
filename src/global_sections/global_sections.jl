@@ -16,9 +16,10 @@ Also see [`apply_section`](@ref) and [`global_rep`](@ref).
 
 For an implementation of `GlobalSection` for a custom array (especially manifolds), extend
 [`global_section`](@ref). Custom types whose completion draws random numbers should extend
-`global_section(rng::AbstractRNG, Y)` so the caller's generator is honoured (and may forward the
-1-argument method to `global_section(Random.default_rng(), Y)`). Extending only the 1-argument
-`global_section(Y)` keeps working through the fallback
+`global_section(rng::AbstractRNG, Y)` so the caller's generator is honoured, and also forward
+`global_section(Y)` to `global_section(Random.default_rng(), Y)` — otherwise `GlobalSection(Y)`
+calls the 2-argument method while 1-argument `global_section(Y)` falls back to `nothing`. Extending
+only the 1-argument `global_section(Y)` keeps working through the fallback
 `global_section(::AbstractRNG, Y::AbstractVecOrMat) = global_section(Y)`, but ignores `rng`;
 forwarding `global_section(Y)` to `global_section(Random.default_rng(), Y)` without also defining
 the 2-argument method overflows the stack.

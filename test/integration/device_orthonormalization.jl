@@ -252,6 +252,15 @@ end
         @test norm(Array(Y.A' * λ1)) < 100 * eps(T)
 
         Random.seed!(999)
+        λ_a = global_section(Random.Xoshiro(1), Y)
+        ra = (rand(), rand())
+        Random.seed!(999)
+        λ_b = global_section(Random.Xoshiro(2), Y)
+        rb = (rand(), rand())
+        @test ra == ref && rb == ref
+        @test Array(λ_a) != Array(λ_b)
+
+        Random.seed!(999)
         gs1 = GlobalSection(Random.Xoshiro(17), Y)
         r3 = (rand(), rand())
         Random.seed!(999)
@@ -267,6 +276,53 @@ end
         @test norm(Array(gs1.Y.A' * gs1.λ)) < 100 * eps(T)
     end
 
+    for (N, n2) in ((6, 6), (12, 8))
+        n = n2 ÷ 2
+        Y = rand(Random.Xoshiro(4270 + N), device, BiorthogonalManifold{T}, N, n2)
+        Random.seed!(999)
+        ref = (rand(), rand())
+
+        Random.seed!(999)
+        λ1 = global_section(Random.Xoshiro(17), Y)
+        r1 = (rand(), rand())
+        Random.seed!(999)
+        λ2 = global_section(Random.Xoshiro(17), Y)
+        r2 = (rand(), rand())
+        Random.seed!(999)
+        λ_a = global_section(Random.Xoshiro(1), Y)
+        ra = (rand(), rand())
+        Random.seed!(999)
+        λ_b = global_section(Random.Xoshiro(2), Y)
+        rb = (rand(), rand())
+        @test r1 == ref && r2 == ref && ra == ref && rb == ref
+        @test λ1 isa JLArray{T, 2}
+        @test eltype(λ1) === T
+        @test size(λ1) == (N, 2 * (N - n))
+        @test Array(λ1) == Array(λ2)
+        @test Array(λ_a) != Array(λ_b)
+
+        Y_h = Array(Y.A)
+        λ_h = Array(λ1)
+        Φ, Ψ = Y_h[:, 1:n], Y_h[:, (n + 1):(2n)]
+        K, K̃ = λ_h[:, 1:(N - n)], λ_h[:, (N - n + 1):end]
+        @test norm(K' * K - I) < 100 * eps(T)
+        @test norm(Ψ' * K) < 100 * eps(T) * norm(Ψ)
+        @test norm(hcat(Ψ, K̃)' * hcat(Φ, K) - I) < 100 * eps(T) * norm(Φ) * norm(Ψ)
+
+        Random.seed!(999)
+        gs1 = GlobalSection(Random.Xoshiro(17), Y)
+        r3 = (rand(), rand())
+        Random.seed!(999)
+        gs2 = GlobalSection(Random.Xoshiro(17), Y)
+        r4 = (rand(), rand())
+        @test r3 == ref && r4 == ref
+        @test gs1.λ isa JLArray{T, 2}
+        @test gs1.Y isa BiorthogonalManifold{T, JLArray{T, 2}}
+        @test eltype(gs1.λ) === T
+        @test Array(gs1.λ) == Array(gs2.λ)
+        @test Array(gs1.λ) == λ_h
+    end
+
     for MT in (StiefelManifold, GrassmannManifold)
         Y_full = rand(Random.Xoshiro(4260), device, MT{T}, 4, 4)
         Random.seed!(999)
@@ -278,4 +334,14 @@ end
         @test eltype(λ_empty) === T
         @test size(λ_empty) == (4, 0)
     end
+
+    Y_bi_full = rand(Random.Xoshiro(4261), device, BiorthogonalManifold{T}, 4, 8)
+    Random.seed!(999)
+    ref = (rand(), rand())
+    Random.seed!(999)
+    λ_bi_empty = global_section(Random.Xoshiro(17), Y_bi_full)
+    @test (rand(), rand()) == ref
+    @test λ_bi_empty isa JLArray{T, 2}
+    @test eltype(λ_bi_empty) === T
+    @test size(λ_bi_empty) == (4, 0)
 end

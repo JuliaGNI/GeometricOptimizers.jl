@@ -159,6 +159,15 @@ function _with_isolated_default_rng_retract(f)
     return val, after == ref
 end
 
+struct _SpyExpAlg <: GeometricOptimizers.AbstractExponentialAlgorithm
+    calls::Base.RefValue{Int}
+end
+_SpyExpAlg() = _SpyExpAlg(Ref(0))
+function GeometricOptimizers.𝔄(B̂::AbstractMatrix, B̄::AbstractMatrix, alg::_SpyExpAlg)
+    alg.calls[] += 1
+    GeometricOptimizers.𝔄(B̂, B̄, GeometricOptimizers.ScaledSquaring())
+end
+
 @testset "geodesic and cayley thread caller RNG, $T" for T in REAL_ELTYPES
     cases = (
         (StiefelManifold, ((4, 4), (4, 3), (5, 1), (6, 3))),
@@ -253,21 +262,20 @@ end
                 Y, Δ, GeometricOptimizers.ProjectedSkew())
         end
 
-        # Algorithm forwarding: at step norm 2, `NativePade()` and `ScaledSquaring()` differ.
-        if N == 6 && n in (3, 4)
-            Δ_big = T(2) * Δ / norm(Δ)
-            gs_big, iso_gsb = _with_isolated_default_rng_retract(() -> geodesic(
-                Random.Xoshiro(42), Y, Δ_big, GeometricOptimizers.ScaledSquaring()))
-            gn_big, iso_gnb = _with_isolated_default_rng_retract(() -> geodesic(
-                Random.Xoshiro(42), Y, Δ_big, GeometricOptimizers.NativePade()))
-            @test iso_gsb && iso_gnb
-            @test gs_big != gn_big
+        # Algorithm forwarding: a spy `AbstractExponentialAlgorithm` verifies dispatch
+        # deterministically without relying on floating-point rounding differences.
+        expected_calls = M === BiorthogonalManifold ? 2 : 1
+        spy4 = _SpyExpAlg()
+        g_spy4, iso_spy4 = _with_isolated_default_rng_retract(() -> geodesic(
+            Random.Xoshiro(42), Y, Δ, spy4))
+        @test iso_spy4
+        @test spy4.calls[] == expected_calls
+        @test g_spy4 == g1
 
-            Random.seed!(666)
-            gs3_big = geodesic(Y, Δ_big, GeometricOptimizers.ScaledSquaring())
-            Random.seed!(666)
-            gn3_big = geodesic(Y, Δ_big, GeometricOptimizers.NativePade())
-            @test gs3_big != gn3_big
-        end
+        spy3 = _SpyExpAlg()
+        Random.seed!(666)
+        g_spy3 = geodesic(Y, Δ, spy3)
+        @test spy3.calls[] == expected_calls
+        @test g_spy3 == g_def
     end
 end

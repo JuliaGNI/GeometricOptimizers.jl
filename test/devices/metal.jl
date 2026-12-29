@@ -44,15 +44,13 @@ if Metal.functional()
         end
     end
 
-    # Metal draws its random numbers from a generator of its own, so the `Adam` rows of (b) and (c)
-    # see another global section than the host twin and are compared by a property; see
-    # `UNMATCHED_ADAM_RTOL` in `device_solve.jl`. That generator is seeded with the row's seed, so
-    # the section, and the row, is the same on every run. Metal supplies an `lu`, so `Cayley()` runs
-    # too. Metal has no `Float64`, so the sweep runs in `Float32` only.
+    # `global_section(Y)` forwards to `Random.default_rng()`, so Metal draws the same global
+    # section as the host twin when `Random.seed!` is called and every row — including `Adam` — is
+    # compared directly against the host twin (`matched_rng = true`). Metal supplies an `lu`, so
+    # `Cayley()` runs too. Metal has no `Float64`, so the sweep runs in `Float32` only.
     @testset "solve! runs on Metal and matches the host twin, $(nameof(typeof(retraction)))" for retraction in (
         Cayley(), Geodesic())
-        for (name, status) in device_solve(MtlArray, Float32; retraction = retraction,
-            matched_rng = false, seed_device! = s -> Random.seed!(Metal.default_rng(), s))
+        for (name, status) in device_solve(MtlArray, Float32; retraction = retraction)
             @testset "$name" begin
                 @test status === :pass
             end
@@ -155,6 +153,15 @@ if Metal.functional()
             @test norm(Array(Y.A' * λ1)) < 100 * eps(T)
 
             Random.seed!(999)
+            λ_a = global_section(Random.Xoshiro(1), Y)
+            ra = (rand(), rand())
+            Random.seed!(999)
+            λ_b = global_section(Random.Xoshiro(2), Y)
+            rb = (rand(), rand())
+            @test ra == ref && rb == ref
+            @test Array(λ_a) != Array(λ_b)
+
+            Random.seed!(999)
             gs1 = GlobalSection(Random.Xoshiro(17), Y)
             r3 = (rand(), rand())
             Random.seed!(999)
@@ -168,6 +175,54 @@ if Metal.functional()
             @test Array(gs1.λ) == Array(λ1)
             @test norm(Array(gs1.λ' * gs1.λ) - I) < 100 * eps(T)
             @test norm(Array(gs1.Y.A' * gs1.λ)) < 100 * eps(T)
+        end
+
+        for (N, n2) in ((6, 6), (12, 8))
+            n = n2 ÷ 2
+            Y = BiorthogonalManifold(MtlArray(rand(
+                Random.Xoshiro(550 + N), BiorthogonalManifold{T}, N, n2).A))
+            Random.seed!(999)
+            ref = (rand(), rand())
+
+            Random.seed!(999)
+            λ1 = global_section(Random.Xoshiro(17), Y)
+            r1 = (rand(), rand())
+            Random.seed!(999)
+            λ2 = global_section(Random.Xoshiro(17), Y)
+            r2 = (rand(), rand())
+            Random.seed!(999)
+            λ_a = global_section(Random.Xoshiro(1), Y)
+            ra = (rand(), rand())
+            Random.seed!(999)
+            λ_b = global_section(Random.Xoshiro(2), Y)
+            rb = (rand(), rand())
+            @test r1 == ref && r2 == ref && ra == ref && rb == ref
+            @test λ1 isa MtlMatrix{T}
+            @test eltype(λ1) === T
+            @test size(λ1) == (N, 2 * (N - n))
+            @test Array(λ1) == Array(λ2)
+            @test Array(λ_a) != Array(λ_b)
+
+            Y_h = Array(Y.A)
+            λ_h = Array(λ1)
+            Φ, Ψ = Y_h[:, 1:n], Y_h[:, (n + 1):(2n)]
+            K, K̃ = λ_h[:, 1:(N - n)], λ_h[:, (N - n + 1):end]
+            @test norm(K' * K - I) < 100 * eps(T)
+            @test norm(Ψ' * K) < 100 * eps(T) * norm(Ψ)
+            @test norm(hcat(Ψ, K̃)' * hcat(Φ, K) - I) < 100 * eps(T) * norm(Φ) * norm(Ψ)
+
+            Random.seed!(999)
+            gs1 = GlobalSection(Random.Xoshiro(17), Y)
+            r3 = (rand(), rand())
+            Random.seed!(999)
+            gs2 = GlobalSection(Random.Xoshiro(17), Y)
+            r4 = (rand(), rand())
+            @test r3 == ref && r4 == ref
+            @test gs1.λ isa MtlMatrix{T}
+            @test gs1.Y isa BiorthogonalManifold{T, <:MtlMatrix{T}}
+            @test eltype(gs1.λ) === T
+            @test Array(gs1.λ) == Array(gs2.λ)
+            @test Array(gs1.λ) == λ_h
         end
     end
 else

@@ -151,7 +151,7 @@ end
     prev_req = GPUArraysCore.requested_scalar_indexing[]
     allowscalar(false)
     try
-        for Y in (points[1], points[2], points[4])
+        for Y in points
             wrapper = GeometricOptimizers.manifold_constructor(Y)
             Yj = wrapper(JLArray(Y.A))
             MTj = typeof(Yj)
