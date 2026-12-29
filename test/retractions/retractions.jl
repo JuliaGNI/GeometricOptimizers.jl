@@ -171,7 +171,7 @@ end
         rng_pt = Random.Xoshiro(400 + 10N + n)
         Y = M === SymplecticStiefelManifold ? conditioned_point(rng_pt, T, N, n) :
             rand(rng_pt, M{T}, N, n)
-        Δ = rgrad(Y, randn(rng_pt, T, N, n))
+        Δ = rgrad(Y, T.(randn(rng_pt, N, n)))
         Δ = T(0.1) * Δ / max(one(T), norm(Δ))
 
         g1, iso_g1 = _with_isolated_default_rng_retract(() -> geodesic(Random.Xoshiro(42), Y, Δ))
@@ -203,8 +203,11 @@ end
         @test iso_ga && iso_gb
         @test norm(g_a.A - g_b.A) < 100 * eps(T)
 
-        p_a = geodesic(Random.Xoshiro(1), Y, Δ, GeometricOptimizers.NativePade())
-        p_b = geodesic(Random.Xoshiro(2), Y, Δ, GeometricOptimizers.NativePade())
+        p_a, iso_pa = _with_isolated_default_rng_retract(() -> geodesic(
+            Random.Xoshiro(1), Y, Δ, GeometricOptimizers.NativePade()))
+        p_b, iso_pb = _with_isolated_default_rng_retract(() -> geodesic(
+            Random.Xoshiro(2), Y, Δ, GeometricOptimizers.NativePade()))
+        @test iso_pa && iso_pb
         @test norm(p_a.A - p_b.A) < 100 * eps(T)
 
         c_a, iso_ca = _with_isolated_default_rng_retract(() -> cayley(Random.Xoshiro(1), Y, Δ))
@@ -228,5 +231,43 @@ end
         c_def = cayley(Y, Δ)
         Random.seed!(666)
         @test cayley(copy(Random.default_rng()), Y, Δ) == c_def
+
+        # Algorithm forwarding: `ProjectedSkew` is refused on non-skew lifts (4-arg and 3-arg).
+        if M === BiorthogonalManifold
+            Random.seed!(24680)
+            ref_err = (rand(), rand())
+            Random.seed!(24680)
+            @test_throws r"^ArgumentError: ProjectedSkew exponentiates a skew-symmetric lift, and a BiorthogonalLieAlgHorMatrix is not skew-symmetric" geodesic(
+                Random.Xoshiro(42), Y, Δ, GeometricOptimizers.ProjectedSkew())
+            @test (rand(), rand()) == ref_err
+            @test_throws r"^ArgumentError: ProjectedSkew exponentiates a skew-symmetric lift, and a BiorthogonalLieAlgHorMatrix is not skew-symmetric" geodesic(
+                Y, Δ, GeometricOptimizers.ProjectedSkew())
+        elseif M === SymplecticStiefelManifold
+            Random.seed!(24680)
+            ref_err = (rand(), rand())
+            Random.seed!(24680)
+            @test_throws r"^ArgumentError: ProjectedSkew exponentiates a skew-symmetric lift, and a SymplecticLieAlgHorMatrix is Hamiltonian" geodesic(
+                Random.Xoshiro(42), Y, Δ, GeometricOptimizers.ProjectedSkew())
+            @test (rand(), rand()) == ref_err
+            @test_throws r"^ArgumentError: ProjectedSkew exponentiates a skew-symmetric lift, and a SymplecticLieAlgHorMatrix is Hamiltonian" geodesic(
+                Y, Δ, GeometricOptimizers.ProjectedSkew())
+        end
+
+        # Algorithm forwarding: at step norm 2, `NativePade()` and `ScaledSquaring()` differ.
+        if N == 6 && n in (3, 4)
+            Δ_big = T(2) * Δ / norm(Δ)
+            gs_big, iso_gsb = _with_isolated_default_rng_retract(() -> geodesic(
+                Random.Xoshiro(42), Y, Δ_big, GeometricOptimizers.ScaledSquaring()))
+            gn_big, iso_gnb = _with_isolated_default_rng_retract(() -> geodesic(
+                Random.Xoshiro(42), Y, Δ_big, GeometricOptimizers.NativePade()))
+            @test iso_gsb && iso_gnb
+            @test gs_big != gn_big
+
+            Random.seed!(666)
+            gs3_big = geodesic(Y, Δ_big, GeometricOptimizers.ScaledSquaring())
+            Random.seed!(666)
+            gn3_big = geodesic(Y, Δ_big, GeometricOptimizers.NativePade())
+            @test gs3_big != gn3_big
+        end
     end
 end

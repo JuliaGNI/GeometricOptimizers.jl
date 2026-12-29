@@ -13,5 +13,8 @@
   every manifold (including `BiorthogonalManifold`), keeping `Random.default_rng()` unchanged and
   making repeated calls reproducible on CPU, `JLArray`, and Metal. `global_section(rng, U)` on
   `SymplecticStiefelManifold` accepts and ignores `rng` to keep a uniform signature for its
-  deterministic host-only completion, `global_section(rng, ::AbstractVecOrMat)` returns `nothing`,
-  and every RNG-free form forwards to `Random.default_rng()` (relates to #223).
+  deterministic host-only completion, `global_section(rng, Y::AbstractVecOrMat)` forwards to
+  `global_section(Y)` so plain arrays return `nothing` while custom 1-argument `global_section(Y)`
+  extensions keep working (custom types that draw random numbers should extend
+  `global_section(rng::AbstractRNG, Y)`), and every RNG-free form forwards to `Random.default_rng()`
+  (relates to #223).

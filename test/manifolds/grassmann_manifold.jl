@@ -9,7 +9,7 @@ using LinearAlgebra
 using GeometricOptimizers
 using GeometricOptimizers: Ω, metric, check, rgrad!
 using GeometricOptimizers: global_section, global_rep
-using GPUArraysCore: allowscalar
+using GPUArraysCore: GPUArraysCore, allowscalar
 using JLArrays: JLArray
 import Random
 
@@ -147,23 +147,34 @@ end
         @test Z.A == Y.A
     end
 
+    prev_tls = get(task_local_storage(), :ScalarIndexing, nothing)
+    prev_req = GPUArraysCore.requested_scalar_indexing[]
     allowscalar(false)
-    for Y in (points[1], points[2], points[4])
-        wrapper = GeometricOptimizers.manifold_constructor(Y)
-        Yj = wrapper(JLArray(Y.A))
-        MTj = typeof(Yj)
-        @test !ismutabletype(MTj)
-        is_mut_j = ismutable(Yj)
-        @test !is_mut_j
-        @test copy(Yj).A !== Yj.A
-        @test Array(copy(Yj).A) == Array(Yj.A)
-        @test deepcopy(Yj).A !== Yj.A
-        @test Array(deepcopy(Yj).A) == Array(Yj.A)
-        Zj = MTj(JLArray(zeros(T, size(Y)...)))
-        Zj_ref = Zj.A
-        @test copyto!(Zj, Yj) === Zj
-        @test Zj.A === Zj_ref
-        @test Array(Zj.A) == Array(Yj.A)
+    try
+        for Y in (points[1], points[2], points[4])
+            wrapper = GeometricOptimizers.manifold_constructor(Y)
+            Yj = wrapper(JLArray(Y.A))
+            MTj = typeof(Yj)
+            @test !ismutabletype(MTj)
+            is_mut_j = ismutable(Yj)
+            @test !is_mut_j
+            @test copy(Yj).A !== Yj.A
+            @test Array(copy(Yj).A) == Array(Yj.A)
+            @test deepcopy(Yj).A !== Yj.A
+            @test Array(deepcopy(Yj).A) == Array(Yj.A)
+            Zj = MTj(JLArray(zeros(T, size(Y)...)))
+            Zj_ref = Zj.A
+            @test copyto!(Zj, Yj) === Zj
+            @test Zj.A === Zj_ref
+            @test Array(Zj.A) == Array(Yj.A)
+        end
+    finally
+        if prev_tls === nothing
+            delete!(task_local_storage(), :ScalarIndexing)
+        else
+            task_local_storage(:ScalarIndexing, prev_tls)
+        end
+        GPUArraysCore.requested_scalar_indexing[] = prev_req
     end
 end
 

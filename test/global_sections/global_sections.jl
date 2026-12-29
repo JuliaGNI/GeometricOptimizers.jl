@@ -467,6 +467,21 @@ end
         end
     end
 
+    # Biorthogonal Householder QR fallback (`_cholesky_qr2(Ψ) === nothing`) also threads `rng`.
+    s_ill = T === Float32 ? T(2)^(-15) : T(2)^(-30)
+    Ψ_ill = T[1 1; 0 s_ill; 0 0; 0 0]
+    Φ_ill = T[1 0; -inv(s_ill) inv(s_ill); 0 0; 0 0]
+    @test GeometricOptimizers._cholesky_qr2(Ψ_ill) === nothing
+    Y_ill = BiorthogonalManifold(hcat(Φ_ill, Ψ_ill))
+    λ_ill1, iso_ill1 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(13), Y_ill))
+    λ_ill2, iso_ill2 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(13), Y_ill))
+    λ_ill3, iso_ill3 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(14), Y_ill))
+    @test iso_ill1 && iso_ill2 && iso_ill3
+    @test λ_ill1 == λ_ill2
+    @test λ_ill1 != λ_ill3
+    @test eltype(λ_ill1) === T
+    @test size(λ_ill1) == (4, 4)
+
     # Symplectic Stiefel: full-width (2n = 2N), minimal complement (2N = 2n + 2), and 2n = 2.
     for (N2, n2) in ((6, 6), (6, 4), (6, 2))
         U = conditioned_point(Random.Xoshiro(300 + 10N2 + n2), T, N2, n2)
@@ -492,7 +507,7 @@ end
             gr = rand(rng_pt, GrassmannManifold{T}, 5, 2),
             bi = rand(rng_pt, BiorthogonalManifold{T}, 6, 4),
             sy = conditioned_point(rng_pt, T, 6, 4),
-            v = randn(rng_pt, T, 4)
+            v = T.(randn(rng_pt, 4))
         )
     )
     ps = NetworkParameters(nt)
