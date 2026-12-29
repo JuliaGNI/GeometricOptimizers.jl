@@ -44,7 +44,7 @@ for T in (Float32, Float64), (N, n) in ((6, 3), (50, 3), (200, 10))
     Y = Matrix(qr!(randn(rng, T, N, N)).Q)[:, 1:n]
     # `global_section`'s helper redraws a breakdown, which `orthonormalise_twice` counts instead;
     # this seed breaks down at no size, so the two agree bit for bit.
-    @assert (Random.seed!(5); _complement_columns(Y)) ==
+    @assert (Random.seed!(5); _complement_columns(Random.default_rng(), Y)) ==
             (Random.seed!(5); orthonormalise_twice(Y, randn(T, N, N - n)))
     draws = [randn(rng, T, N, N - n) for _ in 1:(N ≤ 6 ? 20000 : 2000)]
     label = rpad("$T $N×$n", 16)
