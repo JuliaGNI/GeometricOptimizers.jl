@@ -10,7 +10,7 @@ An implementation of the Stiefel manifold [hairer2006geometric](@cite). The Stie
 The Stiefel manifold can be shown to have manifold structure (as the name suggests) and this is heavily used in `GeometricOptimizers`. It is further a compact space.
 More information can be found in the docstrings for [`rgrad(::StiefelManifold, ::AbstractMatrix)`](@ref) and [`metric(::StiefelManifold, ::AbstractMatrix, ::AbstractMatrix)`](@ref).
 """
-mutable struct StiefelManifold{T, AT <: AbstractMatrix{T}} <: Manifold{T}
+struct StiefelManifold{T, AT <: AbstractMatrix{T}} <: Manifold{T}
     A::AT
 end
 
@@ -158,8 +158,10 @@ end
 
 @doc raw"""
     global_section(Y::StiefelManifold)
+    global_section(rng::AbstractRNG, Y::StiefelManifold)
 
 Compute a matrix of size ``N\times(N-n)`` whose columns are orthogonal to the columns in `Y`.
+When `rng` is omitted it defaults to `Random.default_rng()`.
 
 This matrix is also called ``Y_\perp`` [absil2004riemannian, absil2008optimization, bendokat2020grassmann](@cite).
 
@@ -191,7 +193,8 @@ Internally we do:
 
 ```julia
 λ = orthonormal_columns() do
-    A = randn(N, N - n) # or the gpu equivalent
+    A = KernelAbstractions.allocate(backend, T, N, N - n)
+    Random.randn!(rng, A)
     A - Y.A * (Y.A' * A)
 end
 _cholesky_qr2(λ - Y.A * (Y.A' * λ))
@@ -219,8 +222,10 @@ cannot orthonormalize is *replaced* — see
 [`orthonormal_columns`](@ref GeometricOptimizers.orthonormal_columns) for the measurement and for
 why a redraw rather than a repair is the honest answer.
 """
-function global_section(Y::StiefelManifold)
-    λ = _complement_columns(Y.A)
+global_section(Y::StiefelManifold) = global_section(Random.default_rng(), Y)
+
+function global_section(rng::AbstractRNG, Y::StiefelManifold)
+    λ = _complement_columns(rng, Y.A)
 
     # The section's storage array has to be the *point's* array type, which `test/integration/device_copyto.jl`
     # relies on to move a section between two of them. It already is for every `KernelAbstractions`
@@ -234,12 +239,12 @@ end
 # Orthonormal columns spanning the complement of the columns of `Y`, for `global_section` of either
 # manifold; its docstring says why both steps are done twice. The first result is orthonormal, so
 # the second `_cholesky_qr2` cannot break down, and `something` raises if it ever does.
-function _complement_columns(Y::AbstractMatrix{T}) where {T}
+function _complement_columns(rng::AbstractRNG, Y::AbstractMatrix{T}) where {T}
     N, n = size(Y)
     backend = KernelAbstractions.get_backend(Y)
     λ = orthonormal_columns() do
         A = KernelAbstractions.allocate(backend, T, N, N - n)
-        randn!(A)
+        Random.randn!(rng, A)
         A - Y * (Y' * A)
     end
     something(_cholesky_qr2(λ - Y * (Y' * λ)))
