@@ -378,6 +378,17 @@ end
     end
 end
 
+# Minimal custom matrix defining only the 1-arg `global_section` to verify fallback forwarding.
+struct _OneArgSectionMatrix{T} <: AbstractMatrix{T}
+    A::Matrix{T}
+end
+Base.size(M::_OneArgSectionMatrix) = size(M.A)
+Base.getindex(M::_OneArgSectionMatrix, i::Int, j::Int) = M.A[i, j]
+Base.copy(M::_OneArgSectionMatrix) = _OneArgSectionMatrix(copy(M.A))
+function GeometricOptimizers.global_section(M::_OneArgSectionMatrix)
+    fill(one(eltype(M)), size(M, 1), 1)
+end
+
 # Run `f()` after seeding the default RNG and report both the result and whether the default RNG
 # kept its state.
 function _with_isolated_default_rng(f)
@@ -538,4 +549,10 @@ end
             Random.Xoshiro(11), Y_bad)
         @test (rand(), rand()) == ref
     end
+
+    # A custom array extending only 1-arg `global_section` keeps working through `GlobalSection`.
+    custom = _OneArgSectionMatrix(zeros(T, 4, 2))
+    @test global_section(Random.Xoshiro(7), custom) == ones(T, 4, 1)
+    @test GlobalSection(custom).λ == ones(T, 4, 1)
+    @test GlobalSection(Random.Xoshiro(7), custom).λ == ones(T, 4, 1)
 end

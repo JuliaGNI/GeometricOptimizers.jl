@@ -304,7 +304,9 @@ a backend other than the host.
 
 A device-backed point is therefore refused with an `ArgumentError` that says so.
 """
-global_section(U::SymplecticStiefelManifold) = global_section(Random.default_rng(), U)
+function global_section(U::SymplecticStiefelManifold{T}) where {T}
+    global_section(Random.default_rng(), U)
+end
 
 function global_section(::AbstractRNG, U::SymplecticStiefelManifold{T}) where {T}
     backend = KernelAbstractions.get_backend(U)

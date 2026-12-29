@@ -27,7 +27,7 @@ struct GlobalSection{T, AT <: AbstractArray{T}, λT <: Union{AbstractArray{T}, N
     end
 end
 
-global_section(::AbstractRNG, ::AbstractVecOrMat) = nothing
+global_section(::AbstractRNG, Y::AbstractVecOrMat) = global_section(Y)
 
 GlobalSection(Y::AbstractVecOrMat) = GlobalSection(Random.default_rng(), Y)
 
