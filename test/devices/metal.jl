@@ -1,8 +1,8 @@
 # The device sweeps of `device_manifolds.jl`, `device_products.jl` and `device_solve.jl` on a real
 # Apple GPU, with `MtlArray` in place of the `JLArrays` stand-in, and the direct Cayley retraction
-# and its two transports against the dense host reference. `runtests.jl` runs this file in the `metal`
-# group, which a default run on Apple silicon includes and `Pkg.test(test_args = ["metal"])`
-# selects anywhere.
+# and its three transports on Stiefel and Grassmann manifolds against the dense host reference.
+# `runtests.jl` runs this file in the `metal` group, which a default run on Apple silicon includes
+# and `Pkg.test(test_args = ["metal"])` selects anywhere.
 #
 # Where `Metal.functional()` is `true` the file runs the sweep. Where Metal loads and
 # `Metal.functional()` is `false` the file runs no test and records one visible skip: on a Mac
@@ -59,10 +59,11 @@ if Metal.functional()
         end
     end
 
-    # The direct Cayley retraction and the two direct transports on Metal, in `Float32`. The oracle
-    # is the dense `M × M` Cayley transform `(𝕀 - W/2)⁻¹(𝕀 + W/2)Y` and its differential, computed
-    # on the host in `Float64` from the same data, so a wrong formula fails here although a host run
-    # of the same functions would agree with it. The bounds are those of the host test,
+    # The direct Cayley retraction and the three direct transports on Metal, in `Float32`, on both
+    # Stiefel and Grassmann manifolds. The oracle is the dense `M × M` Cayley transform
+    # `(𝕀 - W/2)⁻¹(𝕀 + W/2)Y`, its orthogonal action `(𝕀 - W/2)⁻¹(𝕀 + W/2)Ξ` and its differential,
+    # computed on the host in `Float64` from the same data, so a wrong formula fails here although a
+    # host run of the same functions would agree with it. The bounds are those of the host test,
     # `test/manifolds/direct_cayley_and_metrics.jl`: the `Float32` data are exact in `Float64`, so
     # the reference adds no error of its own, and the device differs from the host only in the
     # rounding of its products and of its `2k × 2k` solve.
@@ -82,8 +83,10 @@ if Metal.functional()
 
         Y₆₄, Δ₆₄, Ξ₆₄ = Float64.(Y.A), Float64.(Δ), Float64.(Ξ)
         Y_other₆₄ = Float64.(Y_other.A)
-        L = I - generator(Y₆₄, Δ₆₄) / 2
-        retracted = L \ ((I + generator(Y₆₄, Δ₆₄) / 2) * Y₆₄)
+        W₆₄ = generator(Y₆₄, Δ₆₄)
+        L = I - W₆₄ / 2
+        retracted = L \ ((I + W₆₄ / 2) * Y₆₄)
+        rotated = L \ ((I + W₆₄ / 2) * Ξ₆₄)
         differentiated = L \ (generator(Y₆₄, proj(Y₆₄, Ξ₆₄)) * (L \ Y₆₄))
         projected = proj(Y_other₆₄, Ξ₆₄)
 
@@ -105,6 +108,64 @@ if Metal.functional()
         @test norm(Array(Z.A) - retracted) ≤ 50eps(T)
 
         for (tr, reference, bound) in ((ProjectionTransport(), projected, 10eps(T)),
+            (RotationTransport(), rotated, 50eps(T)),
+            (DifferentiatedCayleyTransport(), differentiated, 50eps(T)))
+            out = transport(Y_other_d, Y_d, Δ_d, Ξ_d, tr)
+            @test on_device(out)
+            @test norm(Array(out) - reference) ≤ bound * norm(Ξ)
+            out! = similar(Ξ_d)
+            @test transport!(out!, Y_other_d, Y_d, Δ_d, Ξ_d, tr, ws) === out!
+            @test on_device(out!)
+            @test norm(Array(out!) - reference) ≤ bound * norm(Ξ)
+        end
+    end
+
+    @testset "Grassmann direct Cayley retraction and transports run on Metal and match the dense host reference" begin
+        T = Float32
+        rng = Random.Xoshiro(15)
+        M, k = 20, 4
+        gr_proj(Y, Ξ) = Ξ - Y * (Y' * Ξ)
+        gr_gen(Y, Δ) =
+            let K = gr_proj(Y, Δ)
+                K * Y' - Y * K'
+            end
+        Y = rand(rng, GrassmannManifold{T}, M, k)
+        Δ = gr_proj(Y.A, T.(randn(rng, M, k)))
+        Δ = T(1 / 2) * Δ / norm(Δ)
+        # Off-tangent `Ξ` with both symmetric and skew-symmetric vertical components
+        Ξ = gr_proj(Y.A, T.(randn(rng, M, k))) + Y.A * T.(randn(rng, k, k))
+        Y_other = rand(rng, GrassmannManifold{T}, M, k)
+
+        Y₆₄, Δ₆₄, Ξ₆₄ = Float64.(Y.A), Float64.(Δ), Float64.(Ξ)
+        Y_other₆₄ = Float64.(Y_other.A)
+        W₆₄ = gr_gen(Y₆₄, Δ₆₄)
+        L = I - W₆₄ / 2
+        retracted = L \ ((I + W₆₄ / 2) * Y₆₄)
+        rotated = L \ ((I + W₆₄ / 2) * Ξ₆₄)
+        diff_unproj = L \ (gr_gen(Y₆₄, Ξ₆₄) * (L \ Y₆₄))
+        differentiated = gr_proj(retracted, diff_unproj)
+        projected = gr_proj(Y_other₆₄, Ξ₆₄)
+
+        Y_d = GrassmannManifold(MtlArray(Y.A))
+        Δ_d, Ξ_d = MtlArray(Δ), MtlArray(Ξ)
+        Y_other_d = GrassmannManifold(MtlArray(Y_other.A))
+        on_device(X) = X isa MtlMatrix && eltype(X) === T
+        allowscalar(false)
+
+        Y_new = cayley_direct(Y_d, Δ_d)
+        @test Y_new isa GrassmannManifold{T}
+        @test on_device(Y_new.A)
+        @test norm(Array(Y_new.A) - retracted) ≤ 50eps(T)
+        @test norm(Array(Y_new.A)' * Array(Y_new.A) - I) ≤ 20eps(T)
+
+        ws = DirectCayleyWorkspace(Y_d)
+        Z = GrassmannManifold(similar(Y_d.A))
+        @test cayley_direct!(Z, Y_d, Δ_d, ws) === Z
+        @test on_device(Z.A)
+        @test norm(Array(Z.A) - retracted) ≤ 50eps(T)
+
+        for (tr, reference, bound) in ((ProjectionTransport(), projected, 10eps(T)),
+            (RotationTransport(), rotated, 50eps(T)),
             (DifferentiatedCayleyTransport(), differentiated, 50eps(T)))
             out = transport(Y_other_d, Y_d, Δ_d, Ξ_d, tr)
             @test on_device(out)
