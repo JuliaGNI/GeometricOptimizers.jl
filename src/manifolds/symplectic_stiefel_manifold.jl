@@ -260,11 +260,14 @@ end
 
 @doc raw"""
     global_section(U::SymplecticStiefelManifold)
+    global_section(rng::AbstractRNG, U::SymplecticStiefelManifold)
 
 A symplectic completion of `U`: ``2N - 2n`` columns ``U^s`` with ``U^T\mathbb{J}_{2N}U^s = \mathbb{O}``
 and ``(U^s)^T\mathbb{J}_{2N}U^s = \mathbb{J}_{2N - 2n}``. The result is ``2N\times(2N - 2n)``, as
 [`global_section(::StiefelManifold)`](@ref) is ``N\times(N - n)``, and it is what `GlobalSection`
 expects: ``[U\ \ U^s]`` is symplectic in the basis [`SymplecticLieAlgHorMatrix`](@ref) describes.
+The completion is deterministic and ignores `rng`, which is accepted so every [`Manifold`](@ref)
+shares one signature.
 
 # Implementation
 
@@ -301,7 +304,9 @@ a backend other than the host.
 
 A device-backed point is therefore refused with an `ArgumentError` that says so.
 """
-function global_section(U::SymplecticStiefelManifold{T}) where {T}
+global_section(U::SymplecticStiefelManifold) = global_section(Random.default_rng(), U)
+
+function global_section(::AbstractRNG, U::SymplecticStiefelManifold{T}) where {T}
     backend = KernelAbstractions.get_backend(U)
     backend isa CPU ||
         throw(ArgumentError("global_section is host-only for a SymplecticStiefelManifold: the completion needs a full QR decomposition and a Hermitian eigendecomposition, which run on the host, so a section of a $(backend) point would be a host computation with transfers around it. Move the point to the host first. rgrad and check do run on $(backend), and metric does wherever the backend supplies an lu."))

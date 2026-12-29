@@ -220,6 +220,7 @@ end
 
 @doc raw"""
     global_section(Y::BiorthogonalManifold)
+    global_section(rng::AbstractRNG, Y::BiorthogonalManifold)
 
 The completion of a biorthogonal pair to an element of the general linear group and its dual: the
 ``N\times2(N - n)`` matrix ``[K\ \ \tilde{K}]`` with
@@ -233,7 +234,8 @@ and ``E`` the first ``n`` columns of the identity. ``K`` is an orthonormal basis
 ``\Psi^T``, which makes ``[\Phi\ \ K]`` invertible (the manual page
 [The Biorthogonal Manifold](@ref) shows this), and ``\tilde{K} = (\mathbb{I} - \Psi\Phi^T)K``.
 Then ``\tilde{K}^T\Phi = \mathbb{O}`` and ``\tilde{K}^TK = \mathbb{I}_{N-n}``, which is
-``\lambda(Y)^{-1}\lambda(Y) = \mathbb{I}_N``.
+``\lambda(Y)^{-1}\lambda(Y) = \mathbb{I}_N``. When `rng` is omitted it defaults to
+`Random.default_rng()`.
 
 A [`GlobalSection`](@ref) stores the dual frame next to the frame because the group does not act by
 orthogonal matrices here: ``\lambda(Y)^{-1}`` is not ``\lambda(Y)^T``, and the optimizers transport
@@ -247,10 +249,12 @@ CholeskyQR2 squares the condition number of ``\Psi``, and a valid pair can have 
 squared condition number exceeds the precision of its element type. For such a ``\Psi`` the basis
 comes from a Householder QR instead, which is a host factorization.
 """
-function global_section(Y::BiorthogonalManifold)
+global_section(Y::BiorthogonalManifold) = global_section(Random.default_rng(), Y)
+
+function global_section(rng::AbstractRNG, Y::BiorthogonalManifold)
     Φ, Ψ = _biorthogonal_halves(Y)
     Q = _cholesky_qr2(Ψ)
-    K = _complement_columns(Q === nothing ? Matrix(qr(Ψ).Q) : Q)
+    K = _complement_columns(rng, Q === nothing ? Matrix(qr(Ψ).Q) : Q)
     K̃ = K - Ψ * (Φ' * K)
     λ = hcat(K, K̃)
     # the storage type of the point, for the reason `global_section(::StiefelManifold)` gives

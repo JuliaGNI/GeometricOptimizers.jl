@@ -130,6 +130,46 @@ if Metal.functional()
         # the smallest curvature is 1, so the error is at most the norm of the gradient
         @test norm(Array(x) - 1 ./ d) ≤ sqrt(eps(T)) * norm(d .* x₀ .- 1)
     end
+
+    @testset "global_section and GlobalSection thread caller RNG on Metal" begin
+        T = Float32
+        allowscalar(false)
+        for MT in (StiefelManifold, GrassmannManifold), (N, n) in ((6, 3), (12, 4))
+
+            Y = MT(MtlArray(rand(Random.Xoshiro(500 + N), MT{T}, N, n).A))
+            Random.seed!(999)
+            ref = (rand(), rand())
+
+            Random.seed!(999)
+            λ1 = global_section(Random.Xoshiro(17), Y)
+            r1 = (rand(), rand())
+            Random.seed!(999)
+            λ2 = global_section(Random.Xoshiro(17), Y)
+            r2 = (rand(), rand())
+            @test r1 == ref && r2 == ref
+            @test λ1 isa MtlMatrix{T}
+            @test eltype(λ1) === T
+            @test size(λ1) == (N, N - n)
+            @test Array(λ1) == Array(λ2)
+            @test norm(Array(λ1' * λ1) - I) < 100 * eps(T)
+            @test norm(Array(Y.A' * λ1)) < 100 * eps(T)
+
+            Random.seed!(999)
+            gs1 = GlobalSection(Random.Xoshiro(17), Y)
+            r3 = (rand(), rand())
+            Random.seed!(999)
+            gs2 = GlobalSection(Random.Xoshiro(17), Y)
+            r4 = (rand(), rand())
+            @test r3 == ref && r4 == ref
+            @test gs1.λ isa MtlMatrix{T}
+            @test gs1.Y isa MT{T, <:MtlMatrix{T}}
+            @test eltype(gs1.λ) === T
+            @test Array(gs1.λ) == Array(gs2.λ)
+            @test Array(gs1.λ) == Array(λ1)
+            @test norm(Array(gs1.λ' * gs1.λ) - I) < 100 * eps(T)
+            @test norm(Array(gs1.Y.A' * gs1.λ)) < 100 * eps(T)
+        end
+    end
 else
     @test_skip Metal.functional()
 end

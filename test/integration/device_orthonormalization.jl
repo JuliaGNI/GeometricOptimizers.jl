@@ -229,3 +229,53 @@ end
     @test e.attempts == GeometricOptimizers.ORTHONORMALIZATION_ATTEMPTS
     @test occursin("element type", sprint(showerror, e))
 end
+
+@testset "global_section and GlobalSection thread caller RNG on device, $T" for T in REAL_ELTYPES
+    for MT in (StiefelManifold, GrassmannManifold), (N, n) in ((6, 3), (12, 4))
+
+        Y = rand(Random.Xoshiro(4250 + N), device, MT{T}, N, n)
+        Random.seed!(999)
+        ref = (rand(), rand())
+
+        Random.seed!(999)
+        λ1 = global_section(Random.Xoshiro(17), Y)
+        r1 = (rand(), rand())
+        Random.seed!(999)
+        λ2 = global_section(Random.Xoshiro(17), Y)
+        r2 = (rand(), rand())
+        @test r1 == ref && r2 == ref
+        @test λ1 isa JLArray{T, 2}
+        @test eltype(λ1) === T
+        @test size(λ1) == (N, N - n)
+        @test Array(λ1) == Array(λ2)
+        @test norm(Array(λ1' * λ1) - I) < 100 * eps(T)
+        @test norm(Array(Y.A' * λ1)) < 100 * eps(T)
+
+        Random.seed!(999)
+        gs1 = GlobalSection(Random.Xoshiro(17), Y)
+        r3 = (rand(), rand())
+        Random.seed!(999)
+        gs2 = GlobalSection(Random.Xoshiro(17), Y)
+        r4 = (rand(), rand())
+        @test r3 == ref && r4 == ref
+        @test gs1.λ isa JLArray{T, 2}
+        @test gs1.Y isa MT{T, JLArray{T, 2}}
+        @test eltype(gs1.λ) === T
+        @test Array(gs1.λ) == Array(gs2.λ)
+        @test Array(gs1.λ) == Array(λ1)
+        @test norm(Array(gs1.λ' * gs1.λ) - I) < 100 * eps(T)
+        @test norm(Array(gs1.Y.A' * gs1.λ)) < 100 * eps(T)
+    end
+
+    for MT in (StiefelManifold, GrassmannManifold)
+        Y_full = rand(Random.Xoshiro(4260), device, MT{T}, 4, 4)
+        Random.seed!(999)
+        ref = (rand(), rand())
+        Random.seed!(999)
+        λ_empty = global_section(Random.Xoshiro(17), Y_full)
+        @test (rand(), rand()) == ref
+        @test λ_empty isa JLArray{T, 2}
+        @test eltype(λ_empty) === T
+        @test size(λ_empty) == (4, 0)
+    end
+end

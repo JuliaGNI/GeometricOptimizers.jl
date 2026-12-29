@@ -1,7 +1,7 @@
 using GeometricOptimizers
 using GeometricOptimizers: apply_section, global_rep, global_rep!, gradient_rep!,
                            StiefelProjection, _similar, _fill!, _dot
-using LinearAlgebra: Symmetric, cond, norm
+using LinearAlgebra: I, Symmetric, cond, norm
 using NeuralNetworkParameters: NetworkParameters
 using Test
 import Random
@@ -375,5 +375,167 @@ end
         @test isapprox(tangent(λ₂, GradientMethod()), Δ₁; rtol = 8eps(T) * cond(S))
         @test isapprox(Δ₁, Δ; rtol = 64eps(T))
         @test !isapprox(tangent(λ₂, BFGS()), tangent(λU, BFGS()); rtol = T(0.1))
+    end
+end
+
+# Run `f()` after seeding the default RNG and report both the result and whether the default RNG
+# kept its state.
+function _with_isolated_default_rng(f)
+    Random.seed!(13579)
+    ref = (rand(), rand())
+    Random.seed!(13579)
+    val = f()
+    after = (rand(), rand())
+    return val, after == ref
+end
+
+@testset "global_section and GlobalSection thread caller RNG, $T" for T in REAL_ELTYPES
+    # Plain arrays return `nothing` and never touch the global RNG.
+    for x in (zeros(T, 4), zeros(T, 4, 2))
+        val, iso = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(7), x))
+        @test val === nothing
+        @test iso
+        gs, iso_gs = _with_isolated_default_rng(() -> GlobalSection(Random.Xoshiro(7), x))
+        @test iso_gs
+        @test gs.λ === nothing
+        @test gs.Y == x
+        @test gs.Y !== x
+        @test eltype(gs.Y) === T
+    end
+
+    # Stiefel and Grassmann: full-width (n = N), minimal complement (N = n + 1), n = 1, and N - n ≥ 2.
+    for M in (StiefelManifold, GrassmannManifold),
+        (N, n) in ((4, 4), (4, 3), (5, 1), (6, 3))
+
+        Y = rand(Random.Xoshiro(100 + 10N + n), M{T}, N, n)
+        λ1, iso1 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(42), Y))
+        λ2, iso2 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(42), Y))
+        @test iso1 && iso2
+        @test λ1 == λ2
+        @test eltype(λ1) === T
+        @test typeof(λ1) === typeof(Y.A)
+        @test size(λ1) == (N, N - n)
+
+        gs1, iso_gs1 = _with_isolated_default_rng(() -> GlobalSection(Random.Xoshiro(42), Y))
+        gs2, iso_gs2 = _with_isolated_default_rng(() -> GlobalSection(Random.Xoshiro(42), Y))
+        @test iso_gs1 && iso_gs2
+        @test gs1 == gs2
+        @test gs1.λ == λ1
+        @test gs1.Y.A !== Y.A
+
+        if N - n ≥ 2
+            λ_a, iso_a = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(1), Y))
+            λ_b, iso_b = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(2), Y))
+            @test iso_a && iso_b
+            @test λ_a != λ_b
+        end
+    end
+
+    # Biorthogonal: full-width (n = N), minimal complement (N = n + 1), n = 1, and N - n ≥ 2.
+    for (N, n2) in ((4, 8), (4, 6), (5, 2), (6, 4))
+        Y = rand(Random.Xoshiro(200 + 10N + n2), BiorthogonalManifold{T}, N, n2)
+        n = n2 ÷ 2
+        λ1, iso1 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(42), Y))
+        λ2, iso2 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(42), Y))
+        @test iso1 && iso2
+        @test λ1 == λ2
+        @test eltype(λ1) === T
+        @test typeof(λ1) === typeof(Y.A)
+        @test size(λ1) == (N, 2 * (N - n))
+
+        gs1, iso_gs = _with_isolated_default_rng(() -> GlobalSection(Random.Xoshiro(42), Y))
+        @test iso_gs
+        @test gs1.λ == λ1
+        @test gs1.Y.A !== Y.A
+
+        if N - n ≥ 2
+            λ_a, iso_a = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(1), Y))
+            λ_b, iso_b = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(2), Y))
+            @test iso_a && iso_b
+            @test λ_a != λ_b
+        end
+    end
+
+    # Symplectic Stiefel: full-width (2n = 2N), minimal complement (2N = 2n + 2), and 2n = 2.
+    for (N2, n2) in ((6, 6), (6, 4), (6, 2))
+        U = conditioned_point(Random.Xoshiro(300 + 10N2 + n2), T, N2, n2)
+        λ1, iso1 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(1), U))
+        λ2, iso2 = _with_isolated_default_rng(() -> global_section(Random.Xoshiro(2), U))
+        @test iso1 && iso2
+        @test λ1 == λ2
+        @test λ1 == global_section(U)
+        @test eltype(λ1) === T
+        @test size(λ1) == (N2, N2 - n2)
+
+        gs1, iso_gs = _with_isolated_default_rng(() -> GlobalSection(Random.Xoshiro(1), U))
+        @test iso_gs
+        @test gs1.λ == λ1
+        @test gs1.Y.A !== U.A
+    end
+
+    # Mixed NamedTuple and NetworkParameters trees with manifold and vector leaves.
+    rng_pt = Random.Xoshiro(77)
+    nt = (
+        st = rand(rng_pt, StiefelManifold{T}, 6, 3),
+        sub = (
+            gr = rand(rng_pt, GrassmannManifold{T}, 5, 2),
+            bi = rand(rng_pt, BiorthogonalManifold{T}, 6, 4),
+            sy = conditioned_point(rng_pt, T, 6, 4),
+            v = randn(rng_pt, T, 4)
+        )
+    )
+    ps = NetworkParameters(nt)
+    for tree in (nt, ps)
+        s1, iso1 = _with_isolated_default_rng(() -> GlobalSection(Random.Xoshiro(42), tree))
+        s2, iso2 = _with_isolated_default_rng(() -> GlobalSection(Random.Xoshiro(42), tree))
+        s3, iso3 = _with_isolated_default_rng(() -> GlobalSection(Random.Xoshiro(99), tree))
+        @test s1 isa NamedTuple
+        @test iso1 && iso2 && iso3
+        @test s1 == s2
+        @test s1.st.λ != s3.st.λ
+        @test s1.sub.gr.λ != s3.sub.gr.λ
+        @test s1.sub.bi.λ != s3.sub.bi.λ
+        @test s1.sub.sy.λ == s3.sub.sy.λ
+        @test s1.sub.v.λ === nothing
+        @test eltype(s1.st.λ) === T
+        @test eltype(s1.sub.gr.λ) === T
+        @test eltype(s1.sub.bi.λ) === T
+        @test eltype(s1.sub.sy.λ) === T
+        @test eltype(s1.sub.v.Y) === T
+    end
+
+    # RNG-free forms forward to Random.default_rng().
+    for (M, shape) in ((StiefelManifold, (6, 3)), (GrassmannManifold, (6, 3)),
+        (BiorthogonalManifold, (6, 4)))
+        Y = rand(Random.Xoshiro(50), M{T}, shape...)
+        Random.seed!(555)
+        ref_λ = global_section(Y)
+        Random.seed!(555)
+        @test global_section(copy(Random.default_rng()), Y) == ref_λ
+
+        Random.seed!(555)
+        ref_gs = GlobalSection(Y)
+        Random.seed!(555)
+        @test GlobalSection(copy(Random.default_rng()), Y) == ref_gs
+    end
+    for tree in (nt, ps)
+        Random.seed!(555)
+        ref_tree = GlobalSection(tree)
+        Random.seed!(555)
+        @test GlobalSection(copy(Random.default_rng()), tree) == ref_tree
+    end
+
+    # Non-finite Stiefel or Grassmann point throws OrthonormalizationFailure without touching global RNG.
+    for M in (StiefelManifold, GrassmannManifold), bad in (T(NaN), T(Inf), -T(Inf))
+
+        A = Matrix{T}(I, 5, 2)
+        A[1, 1] = bad
+        Y_bad = M(A)
+        Random.seed!(777)
+        ref = (rand(), rand())
+        Random.seed!(777)
+        @test_throws r"^OrthonormalizationFailure: orthonormalization failed on 8 independent" global_section(
+            Random.Xoshiro(11), Y_bad)
+        @test (rand(), rand()) == ref
     end
 end

@@ -10,6 +10,7 @@ include("../helpers/manifold_tolerance.jl")
 Random.seed!(123)
 
 include("../helpers/grassmann_test_help.jl")
+include("../helpers/symplectic_points.jl")
 
 # Every one of these takes a step of `h = √eps(T)`, so they say nothing about a retraction's
 # behaviour at a step of any size — which is how bugs.md A1 survived. The `check` assertion is the
@@ -146,5 +147,86 @@ end
             grassmann_test_help(geodesic_retraction_for_grassmann_manifold(N, n, T, rng), N, n)
             grassmann_test_help(cayley_retraction_for_grassmann_manifold(N, n, T, rng), N, n)
         end
+    end
+end
+
+function _with_isolated_default_rng_retract(f)
+    Random.seed!(24680)
+    ref = (rand(), rand())
+    Random.seed!(24680)
+    val = f()
+    after = (rand(), rand())
+    return val, after == ref
+end
+
+@testset "geodesic and cayley thread caller RNG, $T" for T in REAL_ELTYPES
+    cases = (
+        (StiefelManifold, ((4, 4), (4, 3), (5, 1), (6, 3))),
+        (GrassmannManifold, ((4, 4), (4, 3), (5, 1), (6, 3))),
+        (BiorthogonalManifold, ((4, 8), (4, 6), (5, 2), (6, 4))),
+        (SymplecticStiefelManifold, ((6, 6), (6, 4), (6, 2)))
+    )
+    for (M, shapes) in cases, (N, n) in shapes
+
+        rng_pt = Random.Xoshiro(400 + 10N + n)
+        Y = M === SymplecticStiefelManifold ? conditioned_point(rng_pt, T, N, n) :
+            rand(rng_pt, M{T}, N, n)
+        Δ = rgrad(Y, randn(rng_pt, T, N, n))
+        Δ = T(0.1) * Δ / max(one(T), norm(Δ))
+
+        g1, iso_g1 = _with_isolated_default_rng_retract(() -> geodesic(Random.Xoshiro(42), Y, Δ))
+        g2, iso_g2 = _with_isolated_default_rng_retract(() -> geodesic(Random.Xoshiro(42), Y, Δ))
+        @test iso_g1 && iso_g2
+        @test g1 == g2
+        @test eltype(g1) === T
+        @test typeof(g1) === typeof(Y)
+
+        p1, iso_p1 = _with_isolated_default_rng_retract(() -> geodesic(
+            Random.Xoshiro(42), Y, Δ, GeometricOptimizers.NativePade()))
+        p2, iso_p2 = _with_isolated_default_rng_retract(() -> geodesic(
+            Random.Xoshiro(42), Y, Δ, GeometricOptimizers.NativePade()))
+        @test iso_p1 && iso_p2
+        @test p1 == p2
+        @test eltype(p1) === T
+        @test typeof(p1) === typeof(Y)
+
+        c1, iso_c1 = _with_isolated_default_rng_retract(() -> cayley(Random.Xoshiro(42), Y, Δ))
+        c2, iso_c2 = _with_isolated_default_rng_retract(() -> cayley(Random.Xoshiro(42), Y, Δ))
+        @test iso_c1 && iso_c2
+        @test c1 == c2
+        @test eltype(c1) === T
+        @test typeof(c1) === typeof(Y)
+
+        # Distinct seeds agree in norm within 100 eps(T).
+        g_a, iso_ga = _with_isolated_default_rng_retract(() -> geodesic(Random.Xoshiro(1), Y, Δ))
+        g_b, iso_gb = _with_isolated_default_rng_retract(() -> geodesic(Random.Xoshiro(2), Y, Δ))
+        @test iso_ga && iso_gb
+        @test norm(g_a.A - g_b.A) < 100 * eps(T)
+
+        p_a = geodesic(Random.Xoshiro(1), Y, Δ, GeometricOptimizers.NativePade())
+        p_b = geodesic(Random.Xoshiro(2), Y, Δ, GeometricOptimizers.NativePade())
+        @test norm(p_a.A - p_b.A) < 100 * eps(T)
+
+        c_a, iso_ca = _with_isolated_default_rng_retract(() -> cayley(Random.Xoshiro(1), Y, Δ))
+        c_b, iso_cb = _with_isolated_default_rng_retract(() -> cayley(Random.Xoshiro(2), Y, Δ))
+        @test iso_ca && iso_cb
+        @test norm(c_a.A - c_b.A) < 100 * eps(T)
+
+        # RNG-free forms forward to Random.default_rng().
+        Random.seed!(666)
+        g_def = geodesic(Y, Δ)
+        Random.seed!(666)
+        @test geodesic(copy(Random.default_rng()), Y, Δ) == g_def
+
+        Random.seed!(666)
+        p_def = geodesic(Y, Δ, GeometricOptimizers.NativePade())
+        Random.seed!(666)
+        @test geodesic(copy(Random.default_rng()), Y, Δ, GeometricOptimizers.NativePade()) ==
+              p_def
+
+        Random.seed!(666)
+        c_def = cayley(Y, Δ)
+        Random.seed!(666)
+        @test cayley(copy(Random.default_rng()), Y, Δ) == c_def
     end
 end

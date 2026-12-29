@@ -1,7 +1,8 @@
 @doc raw"""
     GlobalSection(Y)
+    GlobalSection(rng::AbstractRNG, Y)
 
-Construct a global section for `Y`.
+Construct a global section for `Y`. When `rng` is omitted it defaults to `Random.default_rng()`.
 
 A global section ``\lambda`` is a mapping from a homogeneous space ``\mathcal{M}`` to the corresponding Lie group ``G`` such that
 
@@ -20,16 +21,23 @@ struct GlobalSection{T, AT <: AbstractArray{T}, λT <: Union{AbstractArray{T}, N
     # the complement `Y⟂` of a manifold point, and `nothing` for a vector-space parameter
     λ::λT
 
-    function GlobalSection(Y::AbstractVecOrMat)
-        λ = global_section(Y)
+    function GlobalSection(rng::AbstractRNG, Y::AbstractVecOrMat)
+        λ = global_section(rng, Y)
         new{eltype(Y), typeof(Y), typeof(λ)}(copy(Y), λ)
     end
 end
 
+global_section(::AbstractRNG, ::AbstractVecOrMat) = nothing
+
+GlobalSection(Y::AbstractVecOrMat) = GlobalSection(Random.default_rng(), Y)
+
 # `mapparameters` and not `map`: a container is a tree of layers, so its leaves are more than one
 # level down and `map` would hand `GlobalSection` a whole layer. The plain `NamedTuple` method
 # delegates here too, so both shapes take the same walk.
-GlobalSection(ps::NamedTuple) = mapparameters(GlobalSection, ps)
+function GlobalSection(rng::AbstractRNG, ps::NamedTuple)
+    mapparameters(x -> GlobalSection(rng, x), ps)
+end
+GlobalSection(ps::NamedTuple) = GlobalSection(Random.default_rng(), ps)
 
 # The container `NeuralNetworkParameters` holds a network's parameters in. `GlobalSection` is this
 # package's own function, so a method on it is this package's to write -- and it has to be, because a
@@ -39,7 +47,8 @@ GlobalSection(ps::NamedTuple) = mapparameters(GlobalSection, ps)
 # `NetworkParameters` of sections: a section is not a parameter, and everything downstream --
 # `update_section!`, `apply_section`, `global_rep`, the four `copyto!` methods -- walks it as a plain
 # container.
-GlobalSection(ps::NetworkParameters) = GlobalSection(params(ps))
+GlobalSection(rng::AbstractRNG, ps::NetworkParameters) = GlobalSection(rng, params(ps))
+GlobalSection(ps::NetworkParameters) = GlobalSection(Random.default_rng(), ps)
 
 # The `NamedTuple` method above returns whatever shape `mapparameters` rebuilt, which for a section
 # tree is a plain `NamedTuple` — so `apply_section`, `global_rep` and `update_section!` below take a

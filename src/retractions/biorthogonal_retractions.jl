@@ -108,15 +108,24 @@ function _retract_point(Y::BiorthogonalManifold, λY::GlobalSection, pair::Biort
     @views apply_section(λY, typeof(Y)(hcat(g[:, 1:n], g⁻ᵀ[:, 1:n])))
 end
 
-function geodesic(Y::BiorthogonalManifold{T}, Δ::AbstractMatrix{T},
+function geodesic(rng::AbstractRNG, Y::BiorthogonalManifold{T}, Δ::AbstractMatrix{T},
         algorithm::AbstractExponentialAlgorithm = ScaledSquaring()) where {T}
-    λY = GlobalSection(Y)
+    λY = GlobalSection(rng, Y)
     _retract_point(Y, λY, geodesic(global_rep(λY, Δ), algorithm))
 end
 
-function cayley(Y::BiorthogonalManifold{T}, Δ::AbstractMatrix{T}) where {T}
-    λY = GlobalSection(Y)
+function geodesic(Y::BiorthogonalManifold{T}, Δ::AbstractMatrix{T},
+        algorithm::AbstractExponentialAlgorithm = ScaledSquaring()) where {T}
+    geodesic(Random.default_rng(), Y, Δ, algorithm)
+end
+
+function cayley(rng::AbstractRNG, Y::BiorthogonalManifold{T}, Δ::AbstractMatrix{T}) where {T}
+    λY = GlobalSection(rng, Y)
     _retract_point(Y, λY, cayley(global_rep(λY, Δ)))
+end
+
+function cayley(Y::BiorthogonalManifold{T}, Δ::AbstractMatrix{T}) where {T}
+    cayley(Random.default_rng(), Y, Δ)
 end
 
 # The inverse of the group element `retraction_matrix!` wrote, written into `ws.retracted` in its

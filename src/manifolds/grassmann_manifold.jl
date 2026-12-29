@@ -78,15 +78,19 @@ end
 
 @doc raw"""
     global_section(Y::GrassmannManifold)
+    global_section(rng::AbstractRNG, Y::GrassmannManifold)
 
 Compute a matrix of size ``N\times(N-n)`` whose columns are orthogonal to the columns in `Y`.
+When `rng` is omitted it defaults to `Random.default_rng()`.
 
 The method `global_section` for the Grassmann manifold is equivalent to that for the [`StiefelManifold`](@ref) (we represent the Grassmann manifold as an embedding in the Stiefel manifold).
 
 See the documentation for [`global_section(Y::StiefelManifold{T}) where T`](@ref).
 """
-function global_section(Y::GrassmannManifold)
-    λ = _complement_columns(Y.A)
+global_section(Y::GrassmannManifold) = global_section(Random.default_rng(), Y)
+
+function global_section(rng::AbstractRNG, Y::GrassmannManifold)
+    λ = _complement_columns(rng, Y.A)
 
     # the storage-type branch of `global_section(::StiefelManifold)`, for the reason given there
     λ isa typeof(Y.A) ? λ : typeof(Y.A)(λ)

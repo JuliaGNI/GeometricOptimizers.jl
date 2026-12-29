@@ -137,8 +137,10 @@ end
 
 @doc raw"""
     geodesic(Y::Manifold, Δ, algorithm = ScaledSquaring())
+    geodesic(rng::AbstractRNG, Y::Manifold, Δ, algorithm = ScaledSquaring())
 
 Take as input an element of a manifold `Y` and a tangent vector in `Δ` in the corresponding tangent space and compute the geodesic (exponential map).
+When `rng` is supplied it is passed to [`GlobalSection`](@ref); otherwise `Random.default_rng()` is used.
 
 In different notation: take as input an element ``x`` of ``\mathcal{M}`` and an element of ``T_x\mathcal{M}`` and return ``\mathtt{geodesic}(x, v_x) = \exp(v_x).``
 
@@ -169,7 +171,12 @@ Internally this `geodesic` method calls [`geodesic(::AbstractLieAlgHorMatrix)`](
 """
 function geodesic(Y::Manifold{T}, Δ::AbstractMatrix{T},
         algorithm::AbstractExponentialAlgorithm = ScaledSquaring()) where {T}
-    λY = GlobalSection(Y)
+    geodesic(Random.default_rng(), Y, Δ, algorithm)
+end
+
+function geodesic(rng::AbstractRNG, Y::Manifold{T}, Δ::AbstractMatrix{T},
+        algorithm::AbstractExponentialAlgorithm = ScaledSquaring()) where {T}
+    λY = GlobalSection(rng, Y)
     B = global_rep(λY, Δ)
     E = StiefelProjection(B)
     expB = geodesic(B, algorithm)
@@ -257,8 +264,10 @@ cayley(B::NetworkParameters) = mapparameters(cayley, B)
 
 @doc raw"""
     cayley(Y::Manifold, Δ)
+    cayley(rng::AbstractRNG, Y::Manifold, Δ)
 
 Take as input an element of a manifold `Y` and a tangent vector in `Δ` in the corresponding tangent space and compute the Cayley retraction.
+When `rng` is supplied it is passed to [`GlobalSection`](@ref); otherwise `Random.default_rng()` is used.
 
 In different notation: take as input an element ``x`` of ``\mathcal{M}`` and an element of ``T_x\mathcal{M}`` and return ``\mathrm{Cayley}(v_x).``
 
@@ -281,7 +290,11 @@ true
 See the example in [`geodesic(::Manifold, ::AbstractMatrix)`](@ref).
 """
 function cayley(Y::Manifold{T}, Δ::AbstractMatrix{T}) where {T}
-    λY = GlobalSection(Y)
+    cayley(Random.default_rng(), Y, Δ)
+end
+
+function cayley(rng::AbstractRNG, Y::Manifold{T}, Δ::AbstractMatrix{T}) where {T}
+    λY = GlobalSection(rng, Y)
     B = global_rep(λY, Δ)
     E = StiefelProjection(B)
     cayleyB = cayley(B)
