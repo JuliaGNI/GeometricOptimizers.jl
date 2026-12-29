@@ -183,15 +183,21 @@ end
         Δ = rgrad(Y, T.(randn(rng_pt, N, n)))
         Δ = T(0.1) * Δ / max(one(T), norm(Δ))
 
-        g1, iso_g1 = _with_isolated_default_rng_retract(() -> geodesic(Random.Xoshiro(42), Y, Δ))
+        has_random_complement = (M === StiefelManifold || M === GrassmannManifold) ?
+                                (N > n) :
+                                (M === BiorthogonalManifold && N > n ÷ 2)
+
+        rng_g1 = Random.Xoshiro(42)
+        g1, iso_g1 = _with_isolated_default_rng_retract(() -> geodesic(rng_g1, Y, Δ))
         g2, iso_g2 = _with_isolated_default_rng_retract(() -> geodesic(Random.Xoshiro(42), Y, Δ))
         @test iso_g1 && iso_g2
         @test g1 == g2
         @test eltype(g1) === T
         @test typeof(g1) === typeof(Y)
 
+        rng_p1 = Random.Xoshiro(42)
         p1, iso_p1 = _with_isolated_default_rng_retract(() -> geodesic(
-            Random.Xoshiro(42), Y, Δ, GeometricOptimizers.NativePade()))
+            rng_p1, Y, Δ, GeometricOptimizers.NativePade()))
         p2, iso_p2 = _with_isolated_default_rng_retract(() -> geodesic(
             Random.Xoshiro(42), Y, Δ, GeometricOptimizers.NativePade()))
         @test iso_p1 && iso_p2
@@ -199,12 +205,23 @@ end
         @test eltype(p1) === T
         @test typeof(p1) === typeof(Y)
 
-        c1, iso_c1 = _with_isolated_default_rng_retract(() -> cayley(Random.Xoshiro(42), Y, Δ))
+        rng_c1 = Random.Xoshiro(42)
+        c1, iso_c1 = _with_isolated_default_rng_retract(() -> cayley(rng_c1, Y, Δ))
         c2, iso_c2 = _with_isolated_default_rng_retract(() -> cayley(Random.Xoshiro(42), Y, Δ))
         @test iso_c1 && iso_c2
         @test c1 == c2
         @test eltype(c1) === T
         @test typeof(c1) === typeof(Y)
+
+        # Verify caller RNG consumption and distinct complements for non-empty random complements.
+        if has_random_complement
+            rng_fresh = Random.Xoshiro(42)
+            @test rng_g1 != rng_fresh
+            @test rng_p1 != rng_fresh
+            @test rng_c1 != rng_fresh
+            @test GlobalSection(Random.Xoshiro(1), Y).λ !=
+                  GlobalSection(Random.Xoshiro(2), Y).λ
+        end
 
         # Distinct seeds agree in norm within 100 eps(T).
         g_a, iso_ga = _with_isolated_default_rng_retract(() -> geodesic(Random.Xoshiro(1), Y, Δ))
