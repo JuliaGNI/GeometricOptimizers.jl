@@ -11,13 +11,14 @@ For ``Y \in St(k, M)`` or ``Y \in Gr(k, M)`` it holds four ``M\times{}2k`` matri
 """
 struct DirectCayleyWorkspace{T, AT <: AbstractMatrix{T}}
     # the factors of the generator of the step: `U = [Y K]`, and `Vᵗ = Vᵀ = [YAᵀ - K  Y]`
+    # (Stiefel) or `[-K  Y]` (Grassmann, `A = 0`)
     U::AT
     Vᵗ::AT
     # the same factors for the transported vector
     U_Ξ::AT
     Vᵗ_Ξ::AT
     # the result before it is copied into the output, so that the output may be the input, and
-    # `W₊` in the differentiated transport
+    # `W₊` (then `Y_step` on Grassmann) in the differentiated transport
     Y_out::AT
     YᵀX::AT
     A::AT
