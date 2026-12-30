@@ -324,7 +324,7 @@ end
         @test_throws r"^ArgumentError: solve!:" solve!(solver, deepcopy(ps₀), "wrong_p")
         @test solver.ps == saved_solver_ps
 
-        # Layout mismatch where _same_leaf_types is true (kills MU6 independently of _same_leaf_types):
+        # Layout mismatch where _same_leaf_types is true:
         # StiefelLieAlgHorMatrix(4, 2) vs (4, 1) share nameof and size == (4, 4), different flatlength (5 vs 3)
         r_hor!(res, ps, _) = (
             res .= zero(eltype(res)); res[1:length(ps.H.B)] .= vec(ps.H.B); res)
@@ -337,7 +337,7 @@ end
         @test solver_hor.ps == saved_hor_ps
         @test ps_h41 == ps_h41_orig
 
-        # Leaf-type mismatch where parameterlayout is equal (kills D1 and D_MU23):
+        # Leaf-type mismatch where parameterlayout is equal:
         # (a) SymmetricMatrix(3) vs SkewSymMatrix(4): same flatlength 6, different type and size
         r_mat6!(res, ps, _) = (res .= zero(eltype(res)); res[1:6] .= parent(ps.M); res)
         ps_sym3 = NetworkParameters((M = SymmetricMatrix(T[1, 2, 3, 4, 5, 6], 3),))
