@@ -24,6 +24,10 @@ include("../helpers/eltypes.jl")
     @test h1.best === Inf
     @test h1.checks_since_best === 0
     @test h1.checks === 0
+
+    hmax = HeldOutStopping(typemax(Int))
+    @test hmax.patience === typemax(Int)
+    @test hmax.best === Inf
 end
 
 @testset "HeldOutStopping lifecycle, ties, negative losses and reset!" begin

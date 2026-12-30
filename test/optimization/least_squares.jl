@@ -88,6 +88,16 @@ end
             r!, 3; linear_leaves = bad_ll)
     end
 
+    # Valid Rational and AbstractIrrational weight_decay accepted
+    @test ParameterLeastSquaresProblem(r!, 3; weight_decay = 1 // 4).weight_decay ===
+          (1 // 4)
+    @test ParameterLeastSquaresProblem(r!, 3; weight_decay = π).weight_decay === π
+
+    # Upper boundary typemax(Int) accepted in linear_leaves tuple path
+    @test ParameterLeastSquaresProblem(
+        r!, 3; linear_leaves = ((:a, typemax(Int)),)).linear_leaves ===
+          ((:a, typemax(Int)),)
+
     # Valid Int32 m normalises to Int
     prob = ParameterLeastSquaresProblem(r!, Int32(5))
     @test prob.m === 5
@@ -393,6 +403,64 @@ end
         @test ps_self === solver_pair.ps
         @test st_self.code === GeometricOptimizers.SUCCESS
 
+        # Distinct NetworkParameters sharing exact leaf object at i == j is allowed
+        ps_partial = NetworkParameters((a = solver_pair.ps.a, b = T[0]))
+        @test ps_partial !== solver_pair.ps
+        @test ps_partial.a === solver_pair.ps.a
+        ps_p_ret, st_p = solve!(solver_pair, ps_partial, nothing)
+        @test ps_p_ret === ps_partial
+        @test st_p.code === GeometricOptimizers.SUCCESS
+        @test ps_partial.a ≈ T[1] rtol=sqrt(eps(T))
+        @test ps_partial.b ≈ T[2] rtol=sqrt(eps(T))
+        @test solver_pair.ps == ps_partial
+
+        # Non-identical overlapping views at i == j refused before mutating solver or target
+        r_same_idx!(res, ps, _) = (
+            res[1] = ps.a[1] - one(T);
+            res[2] = ps.a[2] - T(2);
+            res[3] = ps.b[1] - T(3);
+            res)
+        solver_si = init(
+            ParameterLeastSquaresProblem(r_same_idx!, 3),
+            NetworkParameters((a = T[0, 0], b = T[0])))
+        solve!(solver_si)
+        saved_si_ps = deepcopy(solver_si.ps)
+        for a_view in (view(solver_si.ps.a, 2:-1:1), view(solver_si.ps.a, 1:2))
+            ps_rev = NetworkParameters((a = a_view, b = T[0]))
+            @test_throws r"^ArgumentError: solve!: parameter tree has leaves sharing overlapping storage" solve!(
+                solver_si, ps_rev, nothing)
+            @test solver_si.ps == saved_si_ps
+            @test ps_rev.b == T[0]
+        end
+
+        r_sym_si!(res, ps, _) = (res .= parent(ps.S) .- T[1, 2, 3]; res)
+        ss = init(
+            ParameterLeastSquaresProblem(r_sym_si!, 3),
+            NetworkParameters((S = SymmetricMatrix(zeros(T, 3), 2),)))
+        solve!(ss)
+        saved_ss_ps = deepcopy(ss.ps)
+        ps_sr = NetworkParameters((
+            S = SymmetricMatrix(view(parent(ss.ps.S), 3:-1:1), 2),))
+        @test_throws r"^ArgumentError: solve!: parameter tree has leaves sharing overlapping storage" solve!(
+            ss, ps_sr, nothing)
+        @test ss.ps == saved_ss_ps
+
+        r_hor_si!(res, ps, _) = (
+            res[1] = parent(ps.H.A)[1] - one(T);
+            res[2:5] .= vec(ps.H.B) .- T[2, 3, 4, 5];
+            res)
+        sh = init(
+            ParameterLeastSquaresProblem(r_hor_si!, 5),
+            NetworkParameters((H = zeros(StiefelLieAlgHorMatrix{T}, 4, 2),)))
+        solve!(sh)
+        saved_sh_ps = deepcopy(sh.ps)
+        ps_h_rev = NetworkParameters((
+            H = StiefelLieAlgHorMatrix(
+            sh.ps.H.A, view(sh.ps.H.B, 2:-1:1, 1:2), 4, 2),))
+        @test_throws r"^ArgumentError: solve!: parameter tree has leaves sharing overlapping storage" solve!(
+            sh, ps_h_rev, nothing)
+        @test sh.ps == saved_sh_ps
+
         # Aliased structured leaves refused
         r_twosym!(res, ps, _) = (res[1:3] .= parent(ps.S1) .- one(T);
             res[4:6] .= parent(ps.S2) .- T(2); res)
@@ -604,6 +672,18 @@ end
             ps_lin₀, method)
         @test st_an.code === GeometricOptimizers.SUCCESS
         @test norm(first(flatten(ps_an)) - v_exact) ≤ 100 * eps(T) * norm(v_exact)
+
+        # Rational and AbstractIrrational weight_decay convert to working precision T
+        for wd_exact in (1 // 4, π)
+            λ_exact = T(wd_exact)
+            v_wd = (A' * A + λ_exact * I) \ (A' * b)
+            ps_wd, st_wd = solve(
+                ParameterLeastSquaresProblem(r_lin!, 2; weight_decay = wd_exact),
+                ps_lin₀, method)
+            @test st_wd.code === GeometricOptimizers.SUCCESS
+            @test eltype(ps_wd.x) === T
+            @test norm(first(flatten(ps_wd)) - v_wd) ≤ 100 * eps(T) * norm(v_wd)
+        end
     end
 end
 
@@ -897,6 +977,33 @@ end
         r_vp_buf = zeros(T, 21)
         _tanh_net_residual!(r_vp_buf, ps_vph, p_net)
         @test isapprox(st_vph.fnorm, norm(r_vp_buf); rtol = 8 * eps(T))
+
+        # (a3) weight_decay > 0 + HeldOutStopping restores both ps and augmented status.fnorm
+        λ_ho = T(0.5)
+        prob_wd_ho = ParameterLeastSquaresProblem(r_slow!, 3; weight_decay = λ_ho)
+        seen_wd_ho = Vector{Vector{T}}()
+        k_wd_ho = Ref(0)
+        function ho_wd(ps)
+            k_wd_ho[] += 1
+            push!(seen_wd_ho, copy(ps.x))
+            k = k_wd_ho[]
+            return k <= 2 ? 10.0 - 3.0 * k : 4.0 + 2.0 * (k - 2)
+        end
+        ps_wd_ho, st_wd_ho = solve(prob_wd_ho, ps₀, method_vp;
+            heldout = ho_wd, stopping = HeldOutStopping(3), max_iterations = 200)
+        @test st_wd_ho isa GeometricSolvers.SolverStatus{T}
+        @test st_wd_ho.code === GeometricOptimizers.STALLED
+        @test length(seen_wd_ho) == 5
+        @test ps_wd_ho.x == seen_wd_ho[2]
+        @test ps_wd_ho.x != seen_wd_ho[5]
+        r_wd_best = zeros(T, 3)
+        r_slow!(r_wd_best, ps_wd_ho, nothing)
+        fnorm_wd_best = sqrt(sum(abs2, r_wd_best) + λ_ho * sum(abs2, ps_wd_ho.x))
+        r_wd_last = zeros(T, 3)
+        r_slow!(r_wd_last, NetworkParameters((x = seen_wd_ho[5],)), nothing)
+        fnorm_wd_last = sqrt(sum(abs2, r_wd_last) + λ_ho * sum(abs2, seen_wd_ho[5]))
+        @test isapprox(st_wd_ho.fnorm, fnorm_wd_best; rtol = 8 * eps(T))
+        @test !isapprox(st_wd_ho.fnorm, fnorm_wd_last; rtol = 1e-2)
 
         # (b) All held-out losses non-finite for patience steps with no prior finite loss
         method = GeometricSolvers.GaussNewton(;

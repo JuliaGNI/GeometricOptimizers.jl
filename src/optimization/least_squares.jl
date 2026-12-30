@@ -403,7 +403,7 @@ function _check_no_aliased_leaves(ps::NetworkParameters, solver_ps::NetworkParam
         for i in eachindex(storages)
             si = storages[i]
             for j in eachindex(solver_storages)
-                i == j && continue
+                (i == j && si === solver_storages[j]) && continue
                 Base.mightalias(si, solver_storages[j]) && throw(ArgumentError(
                     "solve!: parameter tree has leaves sharing overlapping storage with `solver.ps`; target leaves for in-place `solve!` must be disjoint"))
             end
