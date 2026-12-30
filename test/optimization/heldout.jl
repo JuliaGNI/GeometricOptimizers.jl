@@ -10,6 +10,7 @@ include("../helpers/eltypes.jl")
     @test_throws r"^ArgumentError: HeldOutStopping:" HeldOutStopping(-100)
     @test_throws r"^ArgumentError: HeldOutStopping:" HeldOutStopping(true)
     @test_throws r"^ArgumentError: HeldOutStopping:" HeldOutStopping(false)
+    @test_throws r"^ArgumentError: HeldOutStopping:" HeldOutStopping(Int128(10)^30)
 
     h = HeldOutStopping(Int32(3))
     @test h isa HeldOutStopping

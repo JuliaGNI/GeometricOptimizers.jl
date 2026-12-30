@@ -98,8 +98,9 @@ status_ho.code, stopping.checks
 ```
 
 When `stopping` triggers an early stop, the solve ends with `GeometricOptimizers.STALLED` and
-restores the `NetworkParameters` from the best finite held-out step. Non-finite held-out losses
-(`NaN`, `Inf`, `-Inf`) count as non-improving checks without replacing the best loss.
+restores both the `NetworkParameters` and `status.fnorm` from the best finite held-out step.
+Non-finite held-out losses (`NaN`, `Inf`, `-Inf`) count as non-improving checks without replacing
+the best loss.
 
 ## Jacobian cost and parameter-size range
 

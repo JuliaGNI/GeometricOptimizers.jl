@@ -266,9 +266,15 @@ if Metal.functional()
         # HeldOutStopping on Metal
         ps_dev_far₀ = NetworkParameters((
             u = MtlArray(T[-1.5, 1.8, -1.2]), v = MtlArray(T[1.4, -1.6])))
+        seen_u = Vector{Vector{T}}()
+        seen_v = Vector{Vector{T}}()
         k_ho = Ref(0)
-        ho_mtl(ps) = (k_ho[] += 1;
-            k_ho[] == 1 ? T(1.0) : T(2.0) + T(k_ho[]) + sum(abs2, ps.u) * zero(T))
+        function ho_mtl(ps)
+            k_ho[] += 1
+            push!(seen_u, Array(ps.u))
+            push!(seen_v, Array(ps.v))
+            return k_ho[] == 1 ? T(1.0) : T(2.0) + T(k_ho[]) + sum(abs2, ps.u) * zero(T)
+        end
         stopping = HeldOutStopping(2)
         ps_dho, st_dho = solve(
             prob_plain, ps_dev_far₀, nothing, (A_dev, b_dev);
@@ -276,6 +282,13 @@ if Metal.functional()
         @test st_dho.code === GeometricOptimizers.STALLED
         @test ps_dho.u isa MtlArray{T} && ps_dho.v isa MtlArray{T}
         @test stopping.checks == 3
+        @test Array(ps_dho.u) == seen_u[1]
+        @test Array(ps_dho.v) == seen_v[1]
+        @test Array(ps_dho.u) != seen_u[end]
+        r_dho = zeros(T, 8)
+        r_mtl!(r_dho, NetworkParameters((u = Array(ps_dho.u), v = Array(ps_dho.v))),
+            (A_host, b_host))
+        @test isapprox(st_dho.fnorm, norm(r_dho); rtol = 8 * eps(T))
     end
 
     @testset "global_section and GlobalSection thread caller RNG on Metal" begin

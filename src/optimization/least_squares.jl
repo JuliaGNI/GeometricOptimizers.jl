@@ -12,11 +12,11 @@ function _normalize_linear_leaf(t::Tuple)
     return map(t) do step
         if step isa Symbol
             step
-        elseif step isa Integer && !(step isa Bool) && step >= 1
+        elseif step isa Integer && !(step isa Bool) && 1 <= step <= typemax(Int)
             Int(step)
         else
             throw(ArgumentError(
-                "ParameterLeastSquaresProblem: each path step in `linear_leaves` must be a `Symbol` or positive integer, got $(repr(step)) in $(repr(t))"))
+                "ParameterLeastSquaresProblem: each path step in `linear_leaves` must be a `Symbol` or positive `Int`-range integer, got $(repr(step)) in $(repr(t))"))
         end
     end
 end
@@ -51,7 +51,8 @@ Euclidean [`NeuralNetworkParameters.NetworkParameters`](@extref) tree ``\\theta`
   `nothing` to differentiate `r!` automatically through the solver `method`'s Jacobian backend
   (`AutoForwardDiff` by default, costing `cld(n, N)` dual residual evaluations per Jacobian for
   chunk size `N`). Pass AD backends via `method` (e.g.
-  `GeometricSolvers.GaussNewton(; jacobian = AutoForwardDiff(; chunksize = 4))`), not here.
+  `GeometricSolvers.GaussNewton(; jacobian = AutoForwardDiff(; chunksize = 4))`), not here; passing
+  an explicit AD `jacobian` on `method` overrides `prob.jacobian`.
 - `weight_decay`: finite non-negative `Real` ``\\lambda``. When ``\\lambda > 0``, ``n`` rows
   ``\\sqrt{\\lambda}\\,v`` are appended to the residual (minimising
   ``\\tfrac{1}{2}\\|r(\\theta, p)\\|_2^2 + \\tfrac{1}{2}\\lambda\\|v\\|_2^2`` over the flat parameter
@@ -95,11 +96,13 @@ struct ParameterLeastSquaresProblem{R, J, W <: Real, LL}
             jacobian::J = nothing,
             weight_decay::W = 0,
             linear_leaves = nothing) where {R, J, W <: Real}
-        !(m isa Bool) && m >= 1 || throw(ArgumentError(
-            "ParameterLeastSquaresProblem: `m` must be a positive integer (>= 1), got $(repr(m))"))
-        !(weight_decay isa Bool) && isfinite(weight_decay) && weight_decay >= 0 ||
+        !(m isa Bool) && 1 <= m <= typemax(Int) || throw(ArgumentError(
+            "ParameterLeastSquaresProblem: `m` must be a positive integer in 1:$(typemax(Int)), got $(repr(m))"))
+        !(weight_decay isa Bool) &&
+        weight_decay isa Union{AbstractFloat, Integer, Rational, AbstractIrrational} &&
+        isfinite(weight_decay) && weight_decay >= 0 ||
             throw(ArgumentError(
-                "ParameterLeastSquaresProblem: `weight_decay` must be a finite non-negative `Real` (not `Bool`), got $(repr(weight_decay))"))
+                "ParameterLeastSquaresProblem: `weight_decay` must be a finite non-negative standard `Real` (not `Bool`), got $(repr(weight_decay))"))
         jacobian isa AbstractADType && throw(ArgumentError(
             "ParameterLeastSquaresProblem: `jacobian` takes an in-place function `J!(J, ps, p)` or `nothing`, not an AD backend `$(typeof(jacobian))`; pass AD backends via `method`'s `jacobian` keyword"))
         ll = _normalize_linear_leaves(linear_leaves)
@@ -200,10 +203,12 @@ function _check_lsq_storage(s, path::Tuple, acc)
     if inner !== s
         return _check_lsq_storage(inner, path, acc)
     end
-    if !(s isa AbstractArray)
+    if !(s isa StridedArray)
         throw(ArgumentError(
-            "ParameterLeastSquaresProblem: leaf `$(_format_leaf_path(path))` of type $(typeof(s)) is not supported"))
+            "ParameterLeastSquaresProblem: leaf `$(_format_leaf_path(path))` of type $(typeof(s)) is not supported; expected a dense or strided mutable array"))
     end
+    Base.has_offset_axes(s) && throw(ArgumentError(
+        "ParameterLeastSquaresProblem: leaf `$(_format_leaf_path(path))` must have 1-based indexing, got axes $(axes(s))"))
     T = eltype(s)
     (T <: AbstractFloat && isconcretetype(T)) || throw(ArgumentError(
         "ParameterLeastSquaresProblem: leaf `$(_format_leaf_path(path))` has unsupported element type `$T`; expected a concrete `AbstractFloat`"))
@@ -235,6 +240,7 @@ function _walk_lsq_tree(node, path::Tuple, acc)
     end
 end
 
+# Separate tuple-peeling pass so `_validate_lsq_tree` infers `eltype` and `backend` concretely.
 _first_lsq_storage(t::NamedTuple) = _first_lsq_storage(values(t))
 _first_lsq_storage(::Tuple{}) = nothing
 function _first_lsq_storage(t::Tuple)
@@ -358,16 +364,63 @@ function _same_leaf_types(a, b)
        b isa Union{VectorStorageMatrix, AbstractLieAlgHorMatrix}
         return nameof(typeof(a)) === nameof(typeof(b)) && size(a) == size(b)
     end
-    return a isa AbstractArray && b isa AbstractArray && size(a) == size(b)
+    return a isa AbstractArray && b isa AbstractArray
+end
+
+function _collect_nonempty_storage!(out::Vector{AbstractArray}, node)
+    if node isa NamedTuple
+        for v in values(node)
+            _collect_nonempty_storage!(out, v)
+        end
+    elseif node isa Tuple
+        for v in node
+            _collect_nonempty_storage!(out, v)
+        end
+    else
+        inner = freeparameters(node)
+        if inner !== node
+            _collect_nonempty_storage!(out, inner)
+        elseif node isa AbstractArray && !isempty(node)
+            push!(out, node)
+        end
+    end
+    return out
+end
+
+function _check_no_aliased_leaves(ps::NetworkParameters, solver_ps::NetworkParameters)
+    storages = AbstractArray[]
+    _collect_nonempty_storage!(storages, params(ps))
+    for i in eachindex(storages)
+        si = storages[i]
+        for j in (i + 1):lastindex(storages)
+            Base.mightalias(si, storages[j]) && throw(ArgumentError(
+                "solve!: parameter tree has leaves sharing overlapping storage; target leaves for in-place `solve!` must be disjoint"))
+        end
+    end
+    if ps !== solver_ps
+        solver_storages = AbstractArray[]
+        _collect_nonempty_storage!(solver_storages, params(solver_ps))
+        for i in eachindex(storages)
+            si = storages[i]
+            for j in eachindex(solver_storages)
+                i == j && continue
+                Base.mightalias(si, solver_storages[j]) && throw(ArgumentError(
+                    "solve!: parameter tree has leaves sharing overlapping storage with `solver.ps`; target leaves for in-place `solve!` must be disjoint"))
+            end
+        end
+    end
+    return nothing
 end
 
 # --- Held-out callback adapter ---
 
-mutable struct _HeldOutCallback{H, L <: ParameterLayout, V <: AbstractVector}
+mutable struct _HeldOutCallback{
+    H, L <: ParameterLayout, V <: AbstractVector, T <: AbstractFloat}
     const heldout::H
     const stopping::HeldOutStopping
     const layout::L
     const v_best::V
+    fnorm_best::T
     has_best::Bool
     stopped_early::Bool
 end
@@ -378,12 +431,22 @@ function (cb::_HeldOutCallback)(x, _Fx, status)
     stop = cb.stopping(loss)
     if cb.stopping.checks_since_best == 0
         copyto!(cb.v_best, x)
+        cb.fnorm_best = status.fnorm
         cb.has_best = true
     end
     if stop && status.code !== GeometricSolvers.STALLED
         cb.stopped_early = true
     end
     return stop
+end
+
+@inline function _with_fnorm(
+        status::GeometricSolvers.SolverStatus{T}, fnorm::T) where {T}
+    return GeometricSolvers.SolverStatus{T}(
+        status.code, status.f_calls, status.iterations, fnorm, status.stepnorm,
+        status.step_failures, status.promoted, status.stationary, status.jvp_calls,
+        status.rank, status.nullnorm, status.gradratio, status.rate, status.contracted,
+        status.reused)
 end
 
 # --- Solver type and CommonSolve / exported entry points ---
@@ -444,6 +507,10 @@ function init(prob::ParameterLeastSquaresProblem, ps₀, method, p = nothing;
     ps_copy = unflatten(layout, v₀)
 
     use_wd = !iszero(sqrt_λ)
+    if use_wd && prob.m > typemax(Int) - n
+        throw(ArgumentError(
+            "ParameterLeastSquaresProblem: augmented residual length `m + n` overflows `Int` (m = $(prob.m), n = $n)"))
+    end
     m_eff = use_wd ? prob.m + n : prob.m
     F_inner = use_wd ?
               _WeightedParameterResidual(prob.r!, layout, prob.m, sqrt_λ) :
@@ -476,7 +543,8 @@ function _run_lsq_solve!(
     v_start = similar(solver.inner.x)
     flatten!(v_start, ps_target, solver.layout)
     cb = if use_heldout
-        _HeldOutCallback(heldout, stopping, solver.layout, similar(v_start), false, false)
+        _HeldOutCallback(
+            heldout, stopping, solver.layout, similar(v_start), T(NaN), false, false)
     else
         nothing
     end
@@ -488,6 +556,7 @@ function _run_lsq_solve!(
     if cb !== nothing && cb.stopped_early &&
        status.code === GeometricSolvers.STALLED && cb.has_best
         copyto!(v_out, cb.v_best)
+        status = _with_fnorm(status, cb.fnorm_best)
     end
     unflatten!(solver.ps, solver.layout, v_out)
     if write_target
@@ -507,13 +576,13 @@ Run a least-squares solve using `solver` and return `(ps, status)`, where `statu
 `GeometricSolvers.SolverStatus{T}`.
 
 `solve!(solver)` solves from `solver.ps` in place. `solve!(solver, ps, p)` validates `ps` (layout,
-element type, backend, and absence of manifold leaves) and `p` before mutating `solver`, `ps`, or
-`stopping`, writes the solution into `ps`, and returns `(ps, status)`.
+element type, backend, non-overlapping leaf storage, and absence of manifold leaves) and `p` before
+mutating `solver`, `ps`, or `stopping`, writes the solution into `ps`, and returns `(ps, status)`.
 
 When both `heldout` and `stopping::HeldOutStopping` are given, `stopping` is reset at the start of
 the solve and `heldout(ps)` is evaluated after each accepted step. If `stopping` triggers an early
-stop, the solve ends with `GeometricOptimizers.STALLED` and restores the parameters from the best
-finite held-out step.
+stop, the solve ends with `GeometricOptimizers.STALLED` and restores both the parameters and
+`status.fnorm` from the best finite held-out step.
 """
 function CommonSolve.solve!(solver::ParameterLeastSquaresSolver;
         heldout = nothing, stopping = nothing,
@@ -541,6 +610,7 @@ function CommonSolve.solve!(
             "solve!: parameter tree layout does not match the layout given to `init`"))
     p isa P || throw(ArgumentError(
         "solve!: parameters have type `$(typeof(p))`, expected `$P` as given to `init`"))
+    _check_no_aliased_leaves(ps, solver.ps)
     return _run_lsq_solve!(
         solver, ps, p, true;
         heldout = heldout, stopping = stopping, options = options,
@@ -562,9 +632,8 @@ Accepts the same keywords as [`init`](@ref CommonSolve.init) together with optio
 """
 function CommonSolve.solve(prob::ParameterLeastSquaresProblem, ps₀;
         options = nothing, heldout = nothing, stopping = nothing, kwargs...)
-    _validate_heldout(heldout, stopping)
-    solver = init(prob, ps₀; options = options, kwargs...)
-    return CommonSolve.solve!(solver; heldout = heldout, stopping = stopping)
+    return CommonSolve.solve(prob, ps₀, nothing, nothing;
+        options = options, heldout = heldout, stopping = stopping, kwargs...)
 end
 
 function CommonSolve.solve(prob::ParameterLeastSquaresProblem, ps₀, method, p = nothing;

@@ -39,8 +39,8 @@ mutable struct HeldOutStopping
     checks_since_best::Int
     checks::Int
     function HeldOutStopping(patience::Integer)
-        !(patience isa Bool) && patience >= 1 || throw(ArgumentError(
-            "HeldOutStopping: `patience` must be a positive integer (>= 1), got $(repr(patience))"))
+        !(patience isa Bool) && 1 <= patience <= typemax(Int) || throw(ArgumentError(
+            "HeldOutStopping: `patience` must be a positive integer in 1:$(typemax(Int)), got $(repr(patience))"))
         return new(Int(patience), Inf, 0, 0)
     end
 end

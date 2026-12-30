@@ -12,7 +12,8 @@ using GeometricOptimizers: _dot, _zero, l2norm, solution_scale, _manifold_αmax,
                            up_mat_mul_kernel!, symmetric_mat_mul_kernel!,
                            skew_mat_mul_kernel!, addition_kernel!,
                            sym_projection_kernel, skew_projection_kernel,
-                           lo_projection_kernel, up_projection_kernel
+                           lo_projection_kernel, up_projection_kernel,
+                           _weighted_diag_kernel!
 using JLArrays: JLArrays, JLBackend
 using NeuralNetworkParameters: NeuralNetworkParameters, NetworkParameters
 using KernelAbstractions: KernelAbstractions, CPU
@@ -239,6 +240,8 @@ end
             @test isempty(kernel_body_reports(
                 assign_ones_for_stiefel_projection_kernel!, 3, zeros(T, 6, 3)))
             @test isempty(kernel_body_reports(
+                _weighted_diag_kernel!, (4, 4), zeros(T, 4, 4), one(T)))
+            @test isempty(kernel_body_reports(
                 lo_mat_mul_kernel!, (4, 2), zeros(T, 4, 2), rand(T, 6), rand(T, 4, 2), 4))
             @test isempty(kernel_body_reports(
                 up_mat_mul_kernel!, (4, 2), zeros(T, 4, 2), rand(T, 6), rand(T, 4, 2), 4))
@@ -269,9 +272,11 @@ end
     end
 end
 
-# the two kernel bodies that write a diagonal, at the arguments of their `kernel_body_reports` lines
+# the kernel bodies that write a diagonal, at the arguments of their `kernel_body_reports` lines
 @testset "a kernel body that writes a diagonal holds no dynamic call, $T" for T in REAL_ELTYPES
     @test kernel_body_dynamic_calls(write_ones_kernel!, 3, zeros(T, 3, 3)) == 0
     @test kernel_body_dynamic_calls(
         assign_ones_for_stiefel_projection_kernel!, 3, zeros(T, 6, 3)) == 0
+    @test kernel_body_dynamic_calls(
+        _weighted_diag_kernel!, (4, 4), zeros(T, 4, 4), one(T)) == 0
 end
