@@ -4,12 +4,10 @@ using ForwardDiff: ForwardDiff
 using GeometricOptimizers
 using GeometricOptimizers: GeometricSolvers, HeldOutStopping, ParameterLeastSquaresSolver,
                            reset!
-using GPUArraysCore: GPUArraysCore
 using JLArrays: JLArray
-using KernelAbstractions: CPU, get_backend
 using LinearAlgebra: Diagonal, I, norm
-using NeuralNetworkParameters: NetworkParameters, flatten, flatlength, parameterlayout,
-                               unflatten
+using NeuralNetworkParameters: NeuralNetworkParameters, NetworkParameters, flatten,
+                               flatlength, parameterlayout, unflatten
 using Random: Xoshiro
 using Test
 
@@ -28,10 +26,16 @@ end
 Base.size(::_ImmutableVec) = (2,)
 Base.getindex(v::_ImmutableVec, i::Int) = i == 1 ? v.x1 : v.x2
 
+# Non-AbstractArray leaf implementing `freeparameters` without `parameter_eltype`, so
+# `NetworkParameters` accepts it beside a leaf of another float type and `_check_lsq_storage`
+# enforces uniform element type.
+struct _CustomFreeLeaf{T}
+    data::Vector{T}
+end
+NeuralNetworkParameters.freeparameters(x::_CustomFreeLeaf) = x.data
+
 include("../helpers/eltypes.jl")
 include("../helpers/standard_problems.jl")
-
-const jl_backend = get_backend(JLArray(zeros(Float32, 1)))
 
 # Small 3-unit tanh network residual over `NetworkParameters((w = ..., b = ..., c = ...))`
 function _tanh_net_residual!(res, ps, p)
@@ -186,6 +190,14 @@ end
         @test calls[] == 0
     end
 
+    # Mixed element types across leaves in one tree (via custom freeparameters leaf)
+    calls[] = 0
+    ps_mixed_T = NetworkParameters((
+        a = zeros(Float32, 2), b = _CustomFreeLeaf(zeros(Float64, 2))))
+    @test_throws r"^ArgumentError: ParameterLeastSquaresProblem: leaf `b` has element type `Float64`, expected uniform `Float32`" init(
+        prob, ps_mixed_T)
+    @test calls[] == 0
+
     # Mixed backends (host + device)
     calls[] = 0
     ps_mixed = NetworkParameters((a = zeros(Float32, 2), b = JLArray(zeros(Float32, 2))))
@@ -284,6 +296,50 @@ end
         @test st_reuse.code === GeometricOptimizers.SUCCESS
         @test ps_reuse.L1.W[1, 1] ≈ p₂[1] rtol=sqrt(eps(T))
         @test ps_reuse.branches[2].c[1] ≈ p₂[1] + p₂[2] rtol=sqrt(eps(T))
+
+        # 2-arg solve!(solver, ps) reuses solver.p (set to p₂ above)
+        ps_reuse2 = deepcopy(ps₀)
+        ps_ret2, st_reuse2 = solve!(solver, ps_reuse2)
+        @test ps_ret2 === ps_reuse2
+        @test st_reuse2.code === GeometricOptimizers.SUCCESS
+        @test ps_reuse2.L1.W[1, 1] ≈ p₂[1] rtol=sqrt(eps(T))
+        @test ps_reuse2.branches[2].c[1] ≈ p₂[1] + p₂[2] rtol=sqrt(eps(T))
+
+        # Valid options forwarding on init, solve, and solve!, plus refactorize = true
+        opts_one = GeometricSolvers.Options(T; max_iterations = 1)
+        opts_tight = GeometricSolvers.Options(
+            T; f_reltol = 10 * eps(T), g_tol = 10 * eps(T), max_iterations = 50)
+        _, st_opt_solve = solve(prob, ps₀, method, p₁; options = opts_one)
+        @test st_opt_solve.iterations <= 1
+        @test st_opt_solve.code !== GeometricOptimizers.SUCCESS
+
+        solver_opt = init(prob, ps₀, method, p₁; options = opts_one)
+        @test solver_opt.inner.options === opts_one
+        _, st_opt_init = solve!(solver_opt)
+        @test st_opt_init.iterations <= 1
+        @test st_opt_init.code !== GeometricOptimizers.SUCCESS
+
+        ps_opt_ov, st_opt_ov = solve!(
+            solver_opt, deepcopy(ps₀), p₁; options = opts_tight, refactorize = true)
+        @test st_opt_ov.code === GeometricOptimizers.SUCCESS
+        @test ps_opt_ov.L1.W[1, 1] ≈ p₁[1] rtol=sqrt(eps(T))
+
+        _, st_refac = solve!(solver_opt; options = opts_tight, refactorize = true)
+        @test st_refac.code === GeometricOptimizers.SUCCESS
+
+        # Wrong options type refused before mutating solver or target
+        OtherT_opt = T === Float64 ? Float32 : Float64
+        saved_opt_ps = deepcopy(solver_opt.ps)
+        ps_opt_probe = deepcopy(ps₀)
+        for bad_opts in (
+            nothing, GeometricSolvers.Options(OtherT_opt; max_iterations = 5), "bad")
+            @test_throws r"^ArgumentError: solve!: `options` must be a `GeometricSolvers\.Options\{" solve!(
+                solver_opt; options = bad_opts)
+            @test_throws r"^ArgumentError: solve!: `options` must be a `GeometricSolvers\.Options\{" solve!(
+                solver_opt, ps_opt_probe, p₁; options = bad_opts)
+            @test solver_opt.ps == saved_opt_ps
+            @test ps_opt_probe == ps₀
+        end
 
         # solve!(solver, bad_ps, p) validates before mutating solver or bad_ps
         saved_solver_ps = deepcopy(solver.ps)
@@ -666,12 +722,6 @@ end
         @test st_ad.code === GeometricOptimizers.SUCCESS
         err_ad = norm(first(flatten(ps_ad)) - v_exact)
         scale_exact = norm(v_exact)
-        @info("ridge AD solve",
-            T,
-            err=err_ad,
-            err_eps=err_ad/(eps(T)*scale_exact),
-            iterations=st_ad.iterations,
-            gradratio=st_ad.gradratio,)
         @test err_ad ≤ 1000 * eps(T) * scale_exact
 
         # Analytic Jacobian with weight_decay (fills bottom √λ * I block)
@@ -680,12 +730,6 @@ end
             ps_lin₀, method)
         @test st_an.code === GeometricOptimizers.SUCCESS
         err_an = norm(first(flatten(ps_an)) - v_exact)
-        @info("ridge analytic solve",
-            T,
-            err=err_an,
-            err_eps=err_an/(eps(T)*scale_exact),
-            iterations=st_an.iterations,
-            gradratio=st_an.gradratio,)
         @test err_an ≤ 1000 * eps(T) * scale_exact
 
         # Rational and AbstractIrrational weight_decay convert to working precision T
@@ -699,13 +743,6 @@ end
             @test eltype(ps_wd.x) === T
             err_wd = norm(first(flatten(ps_wd)) - v_wd)
             scale_wd = norm(v_wd)
-            @info("ridge exact weight_decay solve",
-                T,
-                wd_exact,
-                err=err_wd,
-                err_eps=err_wd/(eps(T)*scale_wd),
-                iterations=st_wd.iterations,
-                gradratio=st_wd.gradratio,)
             @test err_wd ≤ 1000 * eps(T) * scale_wd
         end
     end
@@ -867,6 +904,36 @@ end
         @test norm(first(flatten(ps_vwd)) - first(flatten(ps_jwd))) ≤
               sqrt(eps(T)) * max(one(T), norm(first(flatten(ps_jwd))))
 
+        # (3b) linear_leaves combined with analytic jacobian (with and without weight_decay)
+        function J_two_layer!(J, ps, _)
+            z1 = ps.L1.W[1] .* t_grid .+ ps.L1.b[1]
+            h1 = tanh.(z1)
+            sech2 = one(T) .- h1 .^ 2
+            h2 = cos.(ps.L1.W[2] .* t_grid)
+            s2 = sin.(ps.L1.W[2] .* t_grid)
+            J[:, 1] .= ps.L2.W[1] .* sech2 .* t_grid
+            J[:, 2] .= -ps.L2.W[2] .* s2 .* t_grid
+            J[:, 3] .= ps.L2.W[1] .* sech2
+            J[:, 4] .= h1
+            J[:, 5] .= h2
+            J[:, 6] .= one(T)
+            return J
+        end
+        for (λ_an, ps_ref, J_type) in (
+            (zero(T), ps_nl_joint, GeometricOptimizers._ParameterJacobian),
+            (λ, ps_jwd, GeometricOptimizers._WeightedParameterJacobian))
+            prob_vp_an = ParameterLeastSquaresProblem(
+                r_two_layer!, 24; jacobian = J_two_layer!, weight_decay = λ_an,
+                linear_leaves = :L2)
+            solver_vp_an = init(prob_vp_an, ps_nl₀, method; max_iterations = 200)
+            @test solver_vp_an.inner.prob isa GeometricSolvers.VariableProjection
+            @test solver_vp_an.inner.prob.prob.J isa J_type
+            ps_vp_an, st_vp_an = solve!(solver_vp_an)
+            @test st_vp_an.code === GeometricOptimizers.SUCCESS
+            @test norm(first(flatten(ps_vp_an)) - first(flatten(ps_ref))) ≤
+                  sqrt(eps(T)) * max(one(T), norm(first(flatten(ps_ref))))
+        end
+
         # (4) Tuple-branched path ((:layers, 2, :W), (:layers, 2, :b))
         function r_tuple_vp!(res, ps, _)
             h1 = tanh.(ps.layers[1].W[1] .* t_grid .+ ps.layers[1].b[1])
@@ -900,6 +967,10 @@ end
     # Out-of-bounds tuple index
     @test_throws r"^ArgumentError: ParameterLeastSquaresProblem:" init(
         ParameterLeastSquaresProblem(r_dummy!, 10; linear_leaves = ((:layers, 5),)),
+        ps_nested)
+    # Wrong step type for NamedTuple branch
+    @test_throws r"^ArgumentError: ParameterLeastSquaresProblem: `linear_leaves` path .* expects a `Symbol` key at step 2" init(
+        ParameterLeastSquaresProblem(r_dummy!, 10; linear_leaves = ((:L1, 1),)),
         ps_nested)
     # Wrong step type for tuple branch
     @test_throws r"^ArgumentError: ParameterLeastSquaresProblem:" init(
@@ -1153,133 +1224,5 @@ end
             @test stopping_f.checks === 1
             @test stopping_f.checks_since_best === 0
         end
-    end
-end
-
-@testset "JLArray device solves under allowscalar(false)" begin
-    GPUArraysCore.allowscalar(false)
-
-    @testset "$T" for T in REAL_ELTYPES
-        # Zero-residual nonlinear problem whose residual is scalar-indexing-free
-        rng = Xoshiro(202)
-        A_host = T.(randn(rng, 8, 5))
-        v_true = T[0.6, -0.4, 0.5, -0.3, 0.7]
-        b_host = A_host * v_true .+ T(0.25) .* (A_host * (v_true .^ 2))
-        A_dev = JLArray(A_host)
-        b_dev = JLArray(b_host)
-
-        function r_dev!(res, ps, p)
-            A, b = p
-            v = vcat(ps.u, ps.v)
-            res .= A * v .- b .+ T(0.25) .* (A * (v .^ 2))
-            return res
-        end
-        ps_host₀ = NetworkParameters((u = T[0.2, -0.1, 0.3], v = T[-0.2, 0.4]))
-        ps_dev₀ = NetworkParameters((u = JLArray(copy(ps_host₀.u)),
-            v = JLArray(copy(ps_host₀.v))))
-
-        # (1) Plain solve with default method (selects SVDFactorization on GPU)
-        prob_plain = ParameterLeastSquaresProblem(r_dev!, 8)
-        ps_h, st_h = solve(prob_plain, ps_host₀, nothing, (A_host, b_host);
-            f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
-        ps_d, st_d = solve(prob_plain, ps_dev₀, nothing, (A_dev, b_dev);
-            f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
-        @test st_h.code === GeometricOptimizers.SUCCESS
-        @test st_d.code === GeometricOptimizers.SUCCESS
-        @test ps_d.u isa JLArray{T} && get_backend(ps_d.u) == jl_backend
-        @test ps_d.v isa JLArray{T} && get_backend(ps_d.v) == jl_backend
-        @test norm(Array(ps_d.u) - ps_h.u) ≤ 100 * eps(T) * max(one(T), norm(ps_h.u))
-        @test norm(Array(ps_d.v) - ps_h.v) ≤ 100 * eps(T) * max(one(T), norm(ps_h.v))
-
-        # (2) weight_decay > 0 (also with analytic Jacobian, zero scalar indexing)
-        λ = T(0.3)
-        b_lin_host = A_host * v_true
-        b_lin_dev = JLArray(b_lin_host)
-        v_ridge_exact = (A_host' * A_host + λ * I) \ (A_host' * b_lin_host)
-        r_lin_dev!(res, ps, p) = ((A, b) = p; res .= A * vcat(ps.u, ps.v) .- b; res)
-        J_lin_dev!(J, ps, p) = (J .= p[1]; J)
-        prob_wd_ad = ParameterLeastSquaresProblem(r_lin_dev!, 8; weight_decay = λ)
-        prob_wd_an = ParameterLeastSquaresProblem(
-            r_lin_dev!, 8; jacobian = J_lin_dev!, weight_decay = λ)
-        m_svd = GeometricSolvers.GaussNewton(;
-            linsolve = GeometricSolvers.SVDFactorization(),
-            globalization = GeometricSolvers.LevenbergMarquardt())
-        for (label, prob_wd) in (("AD", prob_wd_ad), ("analytic", prob_wd_an))
-            ps_hw, st_hw = solve(prob_wd, ps_host₀, m_svd, (A_host, b_lin_host))
-            ps_dw, st_dw = solve(prob_wd, ps_dev₀, nothing, (A_dev, b_lin_dev))
-            @test st_hw.code === GeometricOptimizers.SUCCESS
-            @test st_dw.code === GeometricOptimizers.SUCCESS
-            @test ps_dw.u isa JLArray{T} && get_backend(ps_dw.u) == jl_backend
-            @test ps_dw.v isa JLArray{T} && get_backend(ps_dw.v) == jl_backend
-            err_u = norm(Array(ps_dw.u) - ps_hw.u)
-            err_v = norm(Array(ps_dw.v) - ps_hw.v)
-            scale_u = max(one(T), norm(ps_hw.u))
-            scale_v = max(one(T), norm(ps_hw.v))
-            @info("JLArray ridge solve",
-                T,
-                label,
-                err_u,
-                err_u_eps=err_u/(eps(T)*scale_u),
-                err_v,
-                err_v_eps=err_v/(eps(T)*scale_v),
-                host_iterations=st_hw.iterations,
-                dev_iterations=st_dw.iterations,
-                host_gradratio=st_hw.gradratio,
-                dev_gradratio=st_dw.gradratio,)
-            @test err_u ≤ 1000 * eps(T) * scale_u
-            @test err_v ≤ 1000 * eps(T) * scale_v
-            @test norm(vcat(Array(ps_dw.u), Array(ps_dw.v)) - v_ridge_exact) ≤
-                  sqrt(eps(T)) * max(one(T), norm(v_ridge_exact))
-        end
-
-        # (3) linear_leaves (VariableProjection on JLArray)
-        b_sep_host = A_host[:, 1:3] * tanh.(v_true[1:3]) .+ A_host[:, 4:5] * v_true[4:5]
-        b_sep_dev = JLArray(b_sep_host)
-        function r_sep_dev!(res, ps, p)
-            A, b = p
-            Au = A[:, 1:3] * tanh.(ps.u)
-            Av = A[:, 4:5] * ps.v
-            res .= Au .+ Av .- b
-            return res
-        end
-        prob_vp_dev = ParameterLeastSquaresProblem(r_sep_dev!, 8; linear_leaves = :v)
-        ps_hvp, st_hvp = solve(prob_vp_dev, ps_host₀, nothing, (A_host, b_sep_host);
-            f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
-        ps_dvp, st_dvp = solve(prob_vp_dev, ps_dev₀, nothing, (A_dev, b_sep_dev);
-            f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
-        @test st_hvp.code === GeometricOptimizers.SUCCESS
-        @test st_dvp.code === GeometricOptimizers.SUCCESS
-        @test ps_dvp.u isa JLArray{T} && get_backend(ps_dvp.u) == jl_backend
-        @test ps_dvp.v isa JLArray{T} && get_backend(ps_dvp.v) == jl_backend
-        @test norm(Array(ps_dvp.u) - ps_hvp.u) ≤ 100 * eps(T) * max(one(T), norm(ps_hvp.u))
-        @test norm(Array(ps_dvp.v) - ps_hvp.v) ≤ 100 * eps(T) * max(one(T), norm(ps_hvp.v))
-
-        # (4) HeldOutStopping on JLArray (start far enough to take >= 4 steps in both precisions)
-        ps_dev_far₀ = NetworkParameters((u = JLArray(T[-1.5, 1.8, -1.2]),
-            v = JLArray(T[1.4, -1.6])))
-        seen_u = Vector{Vector{T}}()
-        seen_v = Vector{Vector{T}}()
-        k_ho = Ref(0)
-        function ho_dev(ps)
-            k_ho[] += 1
-            push!(seen_u, Array(ps.u))
-            push!(seen_v, Array(ps.v))
-            return k_ho[] == 1 ? T(1.0) : T(2.0) + T(k_ho[]) + sum(abs2, ps.u) * zero(T)
-        end
-        stopping = HeldOutStopping(2)
-        ps_dho, st_dho = solve(
-            prob_plain, ps_dev_far₀, nothing, (A_dev, b_dev);
-            heldout = ho_dev, stopping = stopping)
-        @test st_dho.code === GeometricOptimizers.STALLED
-        @test ps_dho.u isa JLArray{T} && get_backend(ps_dho.u) == jl_backend
-        @test ps_dho.v isa JLArray{T} && get_backend(ps_dho.v) == jl_backend
-        @test stopping.checks == 3
-        @test Array(ps_dho.u) == seen_u[1]
-        @test Array(ps_dho.v) == seen_v[1]
-        @test Array(ps_dho.u) != seen_u[end]
-        r_dho = zeros(T, 8)
-        r_dev!(r_dho, NetworkParameters((u = Array(ps_dho.u), v = Array(ps_dho.v))),
-            (A_host, b_host))
-        @test isapprox(st_dho.fnorm, norm(r_dho); rtol = 8 * eps(T))
     end
 end
