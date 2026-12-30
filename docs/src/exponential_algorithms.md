@@ -108,7 +108,7 @@ require only matrix products and reductions, so whether they run on a particular
 on that backend's support for those operations. [`AugmentedPade`](@ref) calls `Base.exp` on a dense
 matrix, which needs dense LAPACK, so it is CPU-only. [`ProjectedSkew`](@ref) is not: it needs a `qr`
 and a `Hermitian` `eigen` *from the backend the lift lives on*, which LAPACK supplies on the host
-and cuSOLVER supplies through CUDA.jl, untested here, while Metal and JLArrays supply neither. The
+and cuSOLVER supplies through `CUDA.jl`, untested here, while `Metal.jl` and `JLArrays.jl` supply neither. The
 requirement is a factorization, not a host.
 
 [`Geodesic`](@ref) makes the choice visible:
@@ -779,8 +779,8 @@ magnitude over [Staying on the manifold](@ref), and considerably further in [`Fl
       is computed, and the doubling identity is a statement about ``\mathfrak{A}`` alone.
 
 [^3]: "Only matrix products, norms and a kernel-written identity" is a portability requirement rather
-      than a stylistic preference, and it is why two apparently redundant helpers exist. A
-      `KernelAbstractions` array cannot serve a scalar index, so the norm is taken as the
+      than a stylistic preference, and it is why two apparently redundant helpers exist. An
+      array on a `KernelAbstractions.jl` backend cannot serve a scalar index, so the norm is taken as the
       reduction [`GeometricOptimizers.opnorm₁`](@ref) describes rather than by
       `LinearAlgebra.opnorm(X, 1)`, whose `LinearAlgebra.opnorm1` is a double loop over `X[i, j]`, and
       identities come from [`GeometricOptimizers.unit_matrix`](@ref) rather than from `Base.one`, whose
@@ -1359,8 +1359,8 @@ with the exponential to the last bit.
 and at all but the top of the sweep, see [Agreeing with the exponential](@ref). It needs a `qr` and
 an `eigen` instead of matrix products, which costs more than [`ScaledSquaring`](@ref) per retraction
 in [What they cost](@ref) and narrows the backends it runs on: it needs the backend's own `qr` and
-its `eigen` of a `Hermitian` matrix. LAPACK supplies both on the host, and CUDA.jl supplies both
-through cuSOLVER, which this package does not test; Metal and JLArrays supply neither, and there the
+its `eigen` of a `Hermitian` matrix. LAPACK supplies both on the host, and `CUDA.jl` supplies both
+through cuSOLVER, which this package does not test; `Metal.jl` and `JLArrays.jl` supply neither, and there the
 call raises inside `qr`.
 
 The trade is a real exchange rather than a ranking: orthogonality is structural here and accuracy
@@ -1688,7 +1688,7 @@ arguments:
 - the eight lifts of the sweep on this page, at ``\mathrm{St}(20, 3)``, ``\mathrm{St}(200, 10)`` and
   ``\mathrm{St}(500, 50)``;
 - the arguments ``\mathfrak{A}`` was actually handed while the symplectic autoencoder of the
-  linear-wave experiment in `scripts/linear_wave/` of GMLDatasets.jl trained, with Adam at
+  linear-wave experiment in `scripts/linear_wave/` of `GMLDatasets.jl` trained, with Adam at
   ``\eta = 10^{-3}`` and `Geodesic(ScaledSquaring())` in place of [`Cayley`](@ref), for 200 epochs at
   ``2n = 4, 10, 20, 30``. `scripts/linear_wave_lifts.jl` records them, and a sample of 32 per
   dimension is in `scripts/data/`.

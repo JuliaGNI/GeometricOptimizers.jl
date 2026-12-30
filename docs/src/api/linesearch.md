@@ -1,6 +1,6 @@
 # Linesearch API
 
-The line search problem an optimizer hands to `SimpleSolvers`, the decaying fixed step, and
+The line search problem an optimizer hands to `SimpleSolvers.jl`, the decaying fixed step, and
 `AdamOptimizerWithDecay`, which pairs that step with `Adam`.
 
 ```@autodocs

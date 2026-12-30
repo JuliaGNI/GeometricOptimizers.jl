@@ -60,7 +60,7 @@ The proof for this case proceeds analogously to the case of the time-independent
 \bar{X}: [0, T]\times\mathbb{R}^n\to{}\mathbb{R}^{n+1},\, (t, x_1, \ldots, x_n) \mapsto (1, X(x_1, \ldots, x_n)).
 ```
 
-More details on this can be found in e.g. [lang2012fundamentals](@cite). For `GeometricOptimizers` time-dependent vector fields are important because many of the optimizers we are using (such as the [Adam optimizer](@ref "The Adam Optimizer")) can be seen as approximating the flow of a time-dependent vector field.
+More details on this can be found in e.g. [lang2012fundamentals](@cite). For `GeometricOptimizers.jl` time-dependent vector fields are important because many of the optimizers we are using (such as the [Adam optimizer](@ref "The Adam Optimizer")) can be seen as approximating the flow of a time-dependent vector field.
 
 ```@raw latex
 \begin{comment}

@@ -1,0 +1,6 @@
+- **The documentation follows one house style for punctuation, package names, citations and preimages.** No code changes.
+  - Em dashes in `docs/src` are replaced by commas, colons, parentheses or full stops.
+  - Julia packages are named in typewriter font with their `.jl` suffix, also in the docstrings that name them.
+  - "proof" used as a verb is "prove"; a sentence no longer opens with a bare citation; a locator sits inside the citation.
+  - The preimage of a set is written with parentheses in the proof that continuous maps preserve compactness.
+  - Four references cite their published versions: the Grassmann manifold handbook, the Adam-on-manifolds paper, the momentum Stiefel optimizer and the random-matrix sampling note.

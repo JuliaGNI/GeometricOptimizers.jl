@@ -28,7 +28,7 @@ The gradient can have one of four forms:
 - `gradient = ∇f!`, a function that writes the gradient into its first argument;
 - `value_and_gradient`, a function `(g, x, p)` that writes the gradient into `g` and returns the value,
   for an objective whose value and gradient share their work;
-- `gradient`, a backend of ADTypes such as `AutoZygote()`;
+- `gradient`, a backend of `ADTypes.jl` such as `AutoZygote()`;
 - no keyword, for `AutoForwardDiff()`.
 
 `AutoForwardDiff()` runs on the host. A start on a device needs `gradient` or `value_and_gradient`. The
@@ -100,8 +100,8 @@ gradient test of the steps that follow is relative to the gradient at that itera
 
 ## The line search
 
-`GradientMethod` holds a line search of GeometricSolvers: `Static`, `Backtracking`, `Bisection` or
-`StrongWolfe`. The searches that this package exports under the same names are those of SimpleSolvers,
+`GradientMethod` holds a line search of `GeometricSolvers.jl`: `Static`, `Backtracking`, `Bisection` or
+`StrongWolfe`. The searches that this package exports under the same names are those of `SimpleSolvers.jl`,
 which [`Optimizer`](@ref) takes, so the ones here are qualified:
 
 ```@example problem

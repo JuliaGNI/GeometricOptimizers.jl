@@ -18,7 +18,7 @@ below).
 \gamma\eta_1``, the ``k``-th is ``\alpha(k)``, and the horizon is reached exactly at iteration `n`
 rather than one before it. ``\eta_1`` is therefore an upper bound on the step rather than the first
 one — by a factor of ``\gamma``, which for the defaults is 0.9908. The offset is deliberate: it is
-also how `GeometricMachineLearning`'s `AdamOptimizerWithDecay` counts, which is what makes
+also how the `AdamOptimizerWithDecay` of `GeometricMachineLearning.jl` counts, which is what makes
 [`AdamOptimizerWithDecay`](@ref) reproduce it step for step (`test/optimizers/decaying_static.jl`
 asserts this against a live solve).
 
@@ -149,7 +149,7 @@ The state has to be built from `method.algorithm`, so the pairing is worth bindi
 than splatting it twice.
 
 There is no new type here and no schedule of its own: this is exactly `Adam()` and
-`DecayingStatic(; η₁, η₂, n = n_epochs)`, under the name of `GeometricMachineLearning`'s pairing.
+`DecayingStatic(; η₁, η₂, n = n_epochs)`, under the name of the pairing in `GeometricMachineLearning.jl`.
 Neither carries the element type of the parameters; the optimizer converts both. In a training loop
 that passes the epoch index to [`optimization_step!`](@ref)`(x, opt, dp, epoch)`, the schedule
 advances once per epoch, holds the step size constant across the minibatches of an epoch, and
@@ -159,7 +159,7 @@ once per step.
 
 # Why it exists
 
-The name comes from `GeometricMachineLearning`, for Adam's `ρ₁`, `ρ₂`, `δ` together with a
+The name comes from `GeometricMachineLearning.jl` (GML), for Adam's `ρ₁`, `ρ₂`, `δ` together with a
 learning-rate schedule `η₁`, `η₂`, `n_epochs` and the same ``\gamma = \exp(\log(\eta_2/\eta_1)/n)``.
 Here the two halves live in different places — the direction in an [`OptimizerMethod`](@ref), the
 step size in a `SimpleSolvers.LinesearchMethod` — and this function is the one name that holds both.
@@ -176,7 +176,7 @@ step size in a `SimpleSolvers.LinesearchMethod` — and this function is the one
 `β₁`, `β₂` and `δ` — GML's `ρ₁`, `ρ₂` and `δ` — keep `Adam`'s own defaults rather than a second copy
 of them.
 
-!!! note "What a call migrated from `GeometricMachineLearning` has to change"
+!!! note "What a call migrated from `GeometricMachineLearning.jl` has to change"
     GML's signature is
     `AdamOptimizerWithDecay(n_epochs, η₁ = 1f-2, η₂ = 1f-6, ρ₁ = 9f-1, ρ₂ = 9.9f-1, δ = 1f-8; T = typeof(η₁))`.
     The step sizes and moment coefficients are keywords here, not positional arguments, and the

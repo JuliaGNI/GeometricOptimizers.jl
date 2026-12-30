@@ -7,21 +7,21 @@ CurrentModule = GeometricOptimizers
 A retraction is how every step in this package is taken. An [`OptimizerMethod`](@ref) produces a
 direction in the horizontal component ``\mathfrak{g}^\mathrm{hor}`` of the Lie algebra, and the
 retraction turns that direction back into a point of the manifold. Two of them ship with the
-package — [`Cayley`](@ref), the Cayley transform, and [`Geodesic`](@ref), the exponential map — and
+package: [`Cayley`](@ref), the Cayley transform, and [`Geodesic`](@ref), the exponential map.
 [`Geodesic`](@ref) carries an *algorithm* that says how the exponential is evaluated. There are five
 of those, and the choice between them is a numerical one: they compute the
 same map and differ in accuracy at a large step, in cost, and in which backends they run on.
 
 This page is the retractions themselves: what a retraction is, how the two of them are derived on a
 homogeneous space, where one sits in the optimizer, and how [`Cayley`](@ref) and [`Geodesic`](@ref)
-differ as maps. The numerical problem of *evaluating* the exponential — the five algorithms, what
-they trade, and which one to reach for — is on the [Exponential Algorithms](@ref) page. The
+differ as maps. The numerical problem of *evaluating* the exponential (the five algorithms, what
+they trade, and which one to reach for) is on the [Exponential Algorithms](@ref) page. The
 optimizer that uses either retraction is described on the
 [Optimization on Homogeneous Spaces](@ref) page.
 
 ## What a retraction is
 
-In practice we usually do not solve the geodesic equation exactly in each optimization step (even though this is possible and computationally feasible), but prefer approximations that are called "retractions" [absil2008optimization](@cite) for numerical stability. The definition of a retraction in `GeometricOptimizers` is slightly different from how it is usually defined in textbooks [absil2008optimization, hairer2006geometric](@cite). We discuss these differences here.
+In practice we usually do not solve the geodesic equation exactly in each optimization step (even though this is possible and computationally feasible), but prefer approximations that are called "retractions" [absil2008optimization](@cite) for numerical stability. The definition of a retraction in `GeometricOptimizers.jl` is slightly different from how it is usually defined in textbooks [absil2008optimization, hairer2006geometric](@cite). We discuss these differences here.
 
 ## Classical Retractions
 
@@ -220,11 +220,11 @@ nothing
 ![Discrepancy between the geodesic and the Cayley retraction.](retraction_discrepancy_light.png)
 ![Discrepancy between the geodesic and the Cayley retraction.](retraction_discrepancy_dark.png)
 
-## In `GeometricOptimizers`
+## In `GeometricOptimizers.jl`
 
-The way we use *retractions*[^1] in `GeometricOptimizers` is slightly different from their classical definition:
+The way we use *retractions*[^1] in `GeometricOptimizers.jl` is slightly different from their classical definition:
 
-[^1]: Classical retractions are also defined in `GeometricOptimizers` under the same name, i.e. there is e.g. a method [`cayley(::StiefelLieAlgHorMatrix)`](@ref) and a method [`cayley(::StiefelManifold, ::AbstractMatrix)`](@ref) (the latter being the classical retraction); but the user is *strongly discouraged* from using classical retractions as these are computationally inefficient.
+[^1]: Classical retractions are also defined in `GeometricOptimizers.jl` under the same name, i.e. there is e.g. a method [`cayley(::StiefelLieAlgHorMatrix)`](@ref) and a method [`cayley(::StiefelManifold, ::AbstractMatrix)`](@ref) (the latter being the classical retraction); but the user is *strongly discouraged* from using classical retractions as these are computationally inefficient.
 
 ```@eval
 Main.definition(raw"Given a section ``\lambda:\mathcal{M}\to{}G,`` where ``\mathcal{M}`` is a homogeneous space, a **retraction** is a map ``\mathrm{Retraction}:\mathfrak{g}^\mathrm{hor}\to{}G`` such that 
@@ -234,7 +234,7 @@ Main.definition(raw"Given a section ``\lambda:\mathcal{M}\to{}G,`` where ``\math
 " * Main.indentation * raw"is a classical retraction.")
 ```
 
-This map ``\mathrm{Retraction}`` is also what was visualized in the figure on [the general optimization framework](@ref "Generalization to Homogeneous Spaces"). We now discuss how the geodesic retraction (exponential map) and the Cayley retraction are implemented in `GeometricOptimizers`.
+This map ``\mathrm{Retraction}`` is also what was visualized in the figure on [the general optimization framework](@ref "Generalization to Homogeneous Spaces"). We now discuss how the geodesic retraction (exponential map) and the Cayley retraction are implemented in `GeometricOptimizers.jl`.
 
 ## Retractions for Homogeneous Spaces
 
@@ -312,7 +312,7 @@ tr(adʰᵒʳ(X, Y)' * Z) ≈ tr(X' * adʰᵒʳ(Y, Z))
 
 verifies the second.
 
-In `GeometricOptimizers` we always work with elements in ``\mathfrak{g}^\mathrm{hor}`` and the Lie group ``G`` is always ``SO(N)``. We hence use:
+In `GeometricOptimizers.jl` we always work with elements in ``\mathfrak{g}^\mathrm{hor}`` and the Lie group ``G`` is always ``SO(N)``. We hence use:
 
 ```math
     \gamma_\Delta(t) = \exp(\lambda(Y)\lambda(Y)^{-1}\Omega(\Delta)\lambda(Y)\lambda(Y)^{-1})Y = \lambda(Y)\exp(\lambda(Y)^{-1}\Omega(\Delta)\lambda(Y))E.
@@ -330,7 +330,7 @@ and
 \mathtt{cayley}: \mathfrak{g}^\mathrm{hor} \to G, \bar{B} \mapsto \mathrm{Cayley}(\bar{B}),
 ```
 
-where ``\bar{B} = \lambda(Y)^{-1}\Omega(\Delta)\lambda(Y)``. These expressions for [`geodesic`](@ref) and [`cayley`](@ref) are the ones that we typically use in `GeometricOptimizers` for computational reasons. We show how we can utilize the sparse structure of ``\mathfrak{g}^\mathrm{hor}`` for computing the geodesic retraction and the Cayley retraction (i.e. the expressions ``\exp(\bar{B})`` and ``\mathrm{Cayley}(\bar{B})`` for ``\bar{B}\in\mathfrak{g}^\mathrm{hor}``). Similar derivations can be found in [celledoni2000approximating, fraikin2007optimization, bendokat2021real](@cite).
+where ``\bar{B} = \lambda(Y)^{-1}\Omega(\Delta)\lambda(Y)``. These expressions for [`geodesic`](@ref) and [`cayley`](@ref) are the ones that we typically use in `GeometricOptimizers.jl` for computational reasons. We show how we can utilize the sparse structure of ``\mathfrak{g}^\mathrm{hor}`` for computing the geodesic retraction and the Cayley retraction (i.e. the expressions ``\exp(\bar{B})`` and ``\mathrm{Cayley}(\bar{B})`` for ``\bar{B}\in\mathfrak{g}^\mathrm{hor}``). Similar derivations can be found in [celledoni2000approximating, fraikin2007optimization, bendokat2021real](@cite).
 
 ```@eval
 Main.remark(raw"Further note that, even though the global section ``\lambda:\mathcal{M} \to G`` is not unique, the final geodesic ``\gamma_\Delta(t) = \lambda(Y)\exp(\lambda(Y)^{-1}\Omega(\Delta)\lambda(Y))E`` does not depend on the particular section we choose.")
@@ -358,7 +358,7 @@ We further use the following:
     \end{aligned}
 ```
 
-where we defined ``\mathfrak{A}(B', B'') := \sum_{n=1}^\infty \frac{1}{n!} ((B'')^TB')^{n-1}.`` Note that evaluating ``\mathfrak{A}`` relies on computing products of *small* matrices of size ``2n\times2n.`` We do this by relying on a simple Taylor expansion, implemented as `GeometricOptimizers.𝔄` (see the [`GeometricOptimizers` documentation](https://juliagni.github.io/GeometricOptimizers.jl/stable/) for its docstring). 
+where we defined ``\mathfrak{A}(B', B'') := \sum_{n=1}^\infty \frac{1}{n!} ((B'')^TB')^{n-1}.`` Note that evaluating ``\mathfrak{A}`` relies on computing products of *small* matrices of size ``2n\times2n.`` We do this by relying on a simple Taylor expansion, implemented as `GeometricOptimizers.𝔄` (see the [`GeometricOptimizers.jl` documentation](https://juliagni.github.io/GeometricOptimizers.jl/stable/) for its docstring). 
 
 The final expression we obtain is: 
 
@@ -410,8 +410,8 @@ with ``W^{(t)} \in \mathfrak{g}^\mathrm{hor}`` the direction the method produced
 retraction has to return is an element of the *group*, not of the manifold, and the point follows
 from it. This is the *extended* retraction of [Brantner:2023](@cite); `update_section!`
 performs the first line and `apply_section` the second. Because the retracted element is in ``G``, a
-retracted point is on the manifold by construction, and [`check`](@ref) — which measures
-``\|Y^TY - \mathbb{I}\|`` — returns nothing but accumulated round-off.
+retracted point is on the manifold by construction, and [`check`](@ref), which measures
+``\|Y^TY - \mathbb{I}\|``, returns nothing but accumulated round-off.
 
 An instance is passed to [`Optimizer`](@ref) as `retraction = Cayley()` or `retraction = Geodesic()`.
 The default is [`Cayley`](@ref).
@@ -428,7 +428,7 @@ manifold, [`lift_factors`](@ref) writes
         =: B'(B'')^T,
 ```
 
-with two ``N\times{}2n`` factors — for a [`GrassmannLieAlgHorMatrix`](@ref) the same expression with
+with two ``N\times{}2n`` factors; for a [`GrassmannLieAlgHorMatrix`](@ref) it is the same expression with
 ``A \equiv \mathbb{O}``. Whatever matrix function a retraction needs is then evaluated on the
 ``2n\times{}2n`` product
 
@@ -492,7 +492,7 @@ with ``\|\bar{B}\| = 2.99`` it is ``1.28`` at ``\alpha = \beta = 1``, where the 
 So the generator of the curve's velocity turns with ``\alpha`` instead of staying ``\bar{B}``. That
 is what [`retraction_differential`](@ref) supplies, and with it [`trial_slope`](@ref) is the exact
 derivative of a line search's merit function under *either* retraction. Pairing the slope against
-``\bar{B}`` regardless is only first-order accurate under [`Cayley`](@ref) — 8.9% off at
+``\bar{B}`` regardless is only first-order accurate under [`Cayley`](@ref): 8.9% off at
 ``\alpha = 0.5`` and 36% at ``\alpha = 1`` on the ``\operatorname{St}(6,3)`` problem of
 [Linesearches on Manifolds](@ref), which is where that measurement lives.
 
@@ -506,7 +506,7 @@ derivative of a line search's merit function under *either* retraction. Pairing 
     \mathrm{Cayley}(\alpha{}J) = \exp\big(2\arctan(\tfrac{\alpha}{2})\,J\big)
     ```
 
-    to the last bit — the Cayley curve is the geodesic, *exactly*, with nothing approximate about it.
+    to the last bit: the Cayley curve is the geodesic, *exactly*, with nothing approximate about it.
     It is traversed at a different speed:
 
     | ``\alpha`` | 0 | 0.5 | 1 | 2 | 4 |
@@ -517,7 +517,7 @@ derivative of a line search's merit function under *either* retraction. Pairing 
 
     and that last row is exactly ``D(\alpha) = \bar{B}(\mathbb{I} - \frac{\alpha^2}{4}\bar{B}^2)^{-1}``
     at ``J^2 = -\mathbb{I}``, i.e. ``J/(1 + \alpha^2/4)``. Pairing the gradient against ``J`` rather
-    than against ``D(\alpha)`` therefore overstates ``\varphi'`` by ``1 + \alpha^2/4`` — 6.2% at
+    than against ``D(\alpha)`` therefore overstates ``\varphi'`` by ``1 + \alpha^2/4``: 6.2% at
     ``\alpha = 0.5``, 25% at ``\alpha = 1``, 100% at ``\alpha = 2``. A curve can be exactly right and
     still give the wrong ``\varphi'``, because ``\varphi'`` is a derivative with respect to the
     *parameter*.
@@ -541,7 +541,7 @@ representative comparison.
 
 That ``2n\times{}2n`` matrix function is the whole of what remains, and it is not a formula but a
 numerical problem: which approximation to evaluate, and what to do when the argument is large. The
-[Exponential Algorithms](@ref) page takes it from here — the identity that reduces the exponential to
+[Exponential Algorithms](@ref) page takes it from here: the identity that reduces the exponential to
 ``\mathfrak{A}``, the four algorithms that evaluate it and the fifth that sidesteps it, what each of
 them measures, and how to choose between them. Everything from here on is about the retractions as maps rather than as computations.
 
@@ -549,8 +549,8 @@ them measures, and how to choose between them. Everything from here on is about 
 
 [`AbstractRetraction`](@ref), [`Geodesic`](@ref), [`Cayley`](@ref), [`geodesic`](@ref),
 [`cayley`](@ref) and [`retraction`](@ref). `geodesic` and `cayley` each have a method on an
-[`AbstractLieAlgHorMatrix`](@ref) — the efficient form this page derives, for the Stiefel, the
-Grassmann and the symplectic lift — and one on a point together with a tangent vector, which is the classical
+[`AbstractLieAlgHorMatrix`](@ref) (the efficient form this page derives, for the Stiefel, the
+Grassmann and the symplectic lift) and one on a point together with a tangent vector, which is the classical
 retraction of the footnote above. Their docstrings are on the [reference page](@ref GeometricOptimizers), where every docstring in the package is rendered once; the names above link to them.
 
 ## Reference

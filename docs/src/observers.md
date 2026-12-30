@@ -13,13 +13,13 @@ shows what else it can be used for.
 One call to `solver_step!` followed by `GeometricOptimizers.update!` is not one operation. On
 a manifold it is at least three:
 
-1. the **gradient** — the reverse pass or the automatic differentiation of the objective, evaluated in
+1. the **gradient**: the reverse pass or the automatic differentiation of the objective, evaluated in
    the flattened coordinates;
-2. the **optimizer state and direction** — the cache and state bookkeeping that turns that gradient
+2. the **optimizer state and direction**: the cache and state bookkeeping that turns that gradient
    into a direction in the [global tangent space](@ref "Global Tangent Spaces")
    ``\mathfrak{g}^\mathrm{hor}``: the moments of [`Adam`](@ref), the inverse-Hessian update of
    [`BFGS`](@ref), the secant pairs;
-3. the **retraction and its application** — [`geodesic`](@ref) or [`cayley`](@ref) on the lift, the
+3. the **retraction and its application**: [`geodesic`](@ref) or [`cayley`](@ref) on the lift, the
    [`update_section!`](@ref) that re-bases the [`GlobalSection`](@ref), and the copy of the result
    back onto the parameters.
 
@@ -52,7 +52,7 @@ trials the line search happened to take.
 
 ## Why the optimizer does not time every step automatically
 
-The obvious alternative — have the optimizer measure its own phases and hand back a table — is worse,
+The obvious alternative, to have the optimizer measure its own phases and hand back a table, is worse,
 for three reasons.
 
 *A timestamp on a device is not a timestamp.* GPU kernels are launched asynchronously, so the elapsed
@@ -131,8 +131,8 @@ or to the gradient.
 
 A caller may add phases of its own with [`observe_optimizer_phase`](@ref), which is the same helper
 the package uses internally. Bracketing the whole optimization in one and letting the three inner
-phases subtract themselves from it yields the second of the three costs above — the optimizer's own
-bookkeeping — without the package needing a phase for it:
+phases subtract themselves from it yields the second of the three costs above, the optimizer's own
+bookkeeping, without the package needing a phase for it:
 
 ```julia
 observe_optimizer_phase(observer, :bookkeeping) do
@@ -245,7 +245,7 @@ end
 `:bookkeeping` is the outer phase from above, executed, and it is what turns three measurements into
 four. The nanoseconds now split the whole optimization into the price of the geometry
 (`:retraction_application`), the price of differentiation (`:gradient`), the caller's own objective
-(`:objective`), and — as the remainder left once the three inner phases have subtracted themselves —
+(`:objective`), and, as the remainder left once the three inner phases have subtracted themselves,
 the direction computation, the cache and state updates, the line search's control flow and the
 convergence tests. Its call count is `1` because the caller opened it once: a count is a count of
 *entries into the phase*, which is why `:objective` here is close to the number of line-search trials
@@ -253,10 +253,10 @@ and not to anything measured in time.
 
 Two things are worth doing before believing the durations, neither of which the package can do for the
 caller. The warm-up is the first: Julia compiles on first call, and on a run this short that
-compilation lands in whichever phase was open when it happened — without the discarded run above,
+compilation lands in whichever phase was open when it happened. Without the discarded run above,
 `:bookkeeping` reads in the hundreds of milliseconds against microseconds for everything else, and the
 comparison the measurement was wanted for is destroyed. The second is that on a device you must
-synchronize before every timestamp — `PhaseTimer(synchronize=CUDA.synchronize)` does this — or the
+synchronize before every timestamp (`PhaseTimer(synchronize=CUDA.synchronize)` does this), or the
 intervals describe kernel launches rather than kernel execution.
 
 Even warmed, these particular numbers are a two-parameter problem measured at `time_ns` resolution, so
@@ -290,7 +290,7 @@ A trial of `Backtracking` or `StrongWolfe` emits the same two pairs, so with the
 alone does not show whether the guard shortened the direction. A fixed step such as `Static` takes
 no trials, and a second trial in a step then shows it. That the final trial shortened the direction
 shows in a [`solve!`](@ref) whenever the step takes length `1` without the line search evaluating the
-objective there — for example, a fixed step of length `1` such as `Static(1.0)`, or
+objective there: for example, a fixed step of length `1` such as `Static(1.0)`, or
 `BierlaireQuadratic` accepting `α = 1` on its stationarity check: `solve!` reuses the value of a
 finite guard trial, and where the final trial had none, an `:objective` pair follows the `:gradient`
 pair of the step. Such a step has length `1` unless the step ceiling of a manifold,
@@ -300,7 +300,7 @@ direction, including on the final trial. A long run of these trials without that
 the line search.
 
 **Tests.** Because the protocol guarantees matched, nested pairs, an observer is a way for a test to
-assert that a code path was taken at all — which is how this package's own
+assert that a code path was taken at all, which is how this package's own
 `test/integration/optimizer_observer.jl` checks that every first-order method reports the same phase structure.
 
 ## Coverage
@@ -324,7 +324,7 @@ Two boundaries need stating for a caller doing arithmetic on the totals:
   inner product. The slope at ``\alpha = 0`` comes from the gradient that the step holds and emits no
   event, so `Backtracking`, the default, which asks for no other slope, emits none for its slope.
   A consequence for `calls` rather than for `exclusive`: `:retraction_application` is entered twice
-  per slope that is evaluated — once for the trial point and once for the slope itself — so its call
+  per slope that is evaluated (once for the trial point and once for the slope itself), so its call
   count exceeds the number of retractions actually applied by one per evaluated slope.
 * For [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and
   [`ScalarMomentAdam`](@ref), the state update `solve!` makes after each accepted step is reported
@@ -336,4 +336,4 @@ Two boundaries need stating for a caller doing arithmetic on the totals:
 For a whole set of parameters, the observed gradient sits *inside* the
 [`RiemannianGradient`](@ref) wrapper. `:gradient` therefore covers the flat gradient and the
 differentiation, and the leaf-by-leaf projection onto the tangent spaces is charged to the enclosing
-phase instead — which is also what keeps the `NetworkParameters` dispatch that the projection needs.
+phase instead, which is also what keeps the `NetworkParameters` dispatch that the projection needs.

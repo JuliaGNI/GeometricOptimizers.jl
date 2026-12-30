@@ -30,7 +30,7 @@ line search has settled on ``\alpha``. The `AbstractVector` implementation still
 allocation-free [`SimpleSolvers.compute_new_iterate!`](@extref) path.
 
 The derivative has to use the same tangent-space representation as the direction, which is why
-[`trial_slope`](@ref) brings the gradient and the direction together through [`global_rep`](@ref) — on
+[`trial_slope`](@ref) brings the gradient and the direction together through [`global_rep`](@ref): on
 a manifold the two need not have matching shapes to begin with.
 
 That turns a fixed-step workaround into a genuine search:
@@ -49,7 +49,7 @@ that way would take of the order of a million iterations.
 ## Pair gradients and directions intrinsically
 
 `LinearAlgebra.dot` on an [`AbstractLieAlgHorMatrix`](@ref) is the *ambient* Frobenius product, and it
-counts each off-diagonal block of the horizontal lift twice — so it comes out at exactly twice the
+counts each off-diagonal block of the horizontal lift twice, so it comes out at exactly twice the
 product of the lift's free parameters. Those free parameters are the coordinates everything else in
 this package is expressed in: they size ``Q``, they are the coordinates [`_flat_scratch`](@ref) holds
 the flat form in before forming
@@ -76,7 +76,7 @@ Getting that scale right improved [`BFGS`](@ref) on the SVD problem from 176 to 
 ``\varphi'(\alpha) = \langle\nabla f(x(\alpha)), B\rangle`` holds only where
 ``\alpha \mapsto \mathrm{retract}(\alpha B)`` is a one-parameter subgroup. [`Geodesic`](@ref) is one;
 [`Cayley`](@ref) is not, and pairing against ``B`` there gave a slope that was exact at
-``\alpha = 0`` and drifted from there — 8.9% out at ``\alpha = 0.5``, 36% at ``\alpha = 1`` and 143%
+``\alpha = 0`` and drifted from there: 8.9% out at ``\alpha = 0.5``, 36% at ``\alpha = 1`` and 143%
 at ``\alpha = 2`` on a ``\operatorname{St}(6,3)`` problem, against a central difference of the merit
 the search itself evaluates.
 
@@ -92,14 +92,14 @@ the search itself evaluates.
 with ``W(\alpha)`` the frame the trial point was built in. Both inverses go through
 [`lift_factors`](@ref) and the Woodbury identity, exactly as [`cayley`](@ref) does, so no
 ``N \times N`` matrix is formed and the cost is ``O(Nn^2 + n^3)``. ``\alpha = 0`` returns ``\bar{B}``
-untouched, which is why the `Backtracking` default — the one search that evaluates ``\varphi'`` at
-``\alpha = 0`` only — pays nothing for this and is bit-identical across the change, as is every
+untouched, which is why the `Backtracking` default (the one search that evaluates ``\varphi'`` at
+``\alpha = 0`` only) pays nothing for this and is bit-identical across the change, as is every
 `Geodesic` figure in this package.
 
 The merit *value* was always exact for either retraction, so what this changes is the searches that
 read ``\varphi'``: `Bisection`, the two polynomial fits, and
 [`SimpleSolvers.StrongWolfe`](@extref). With the differential in place the two retractions no longer
-differ in what a derivative-based search sees, and the choice between them is the cost one — see
+differ in what a derivative-based search sees, and the choice between them is the cost one; see
 [What they cost](@ref) on the [Exponential Algorithms](@ref) page for the benchmark.
 
 ## Preserve symmetry in the DFP inverse Hessian
@@ -120,17 +120,17 @@ where ``T_2`` is built as the exact transpose of ``T_1``.
 ## A manifold step does not want ``\alpha \le 1``
 
 A shrink-only backtracking search starts at ``\alpha = 1`` and can never exceed it. That ceiling is
-right for a direction already scaled like a Newton step — [`BFGS`](@ref) accepts ``\alpha = 1`` on
-74% of its iterations — and wrong for one that is systematically *under*-scaled. [`DFP`](@ref) wants
+right for a direction already scaled like a Newton step ([`BFGS`](@ref) accepts ``\alpha = 1`` on
+74% of its iterations) and wrong for one that is systematically *under*-scaled. [`DFP`](@ref) wants
 a median ``\alpha`` of 8, so under a shrink-only search it accepts the ceiling on 100% of its
 iterations and crawls to the gradient gate in 47 115 of them. Raising only the initial trial step,
-from 1 to 3, brought the same solve to 229 — which is what identifies the ceiling rather than DFP
+from 1 to 3, brought the same solve to 229, which is what identifies the ceiling rather than DFP
 itself as the cause.
 
-The remedy is the expansion phase of SimpleSolvers: `Backtracking(T; expand = true)` lengthens an
+The remedy is the expansion phase of `SimpleSolvers.jl`: `Backtracking(T; expand = true)` lengthens an
 accepted *first* trial step for at most `nexpand = 3` rounds of at most a factor `q = 10` each,
 while every longer trial still satisfies sufficient decrease
-and strictly improves the merit. It is close to free — on the problem below, on average
+and strictly improves the merit. It is close to free: on the problem below, on average
 about one more objective evaluation per iteration or less, and *exactly* nothing on a well-scaled
 problem, because the extrapolation reuses ``\varphi(0)``, ``\varphi'(0)`` and ``\varphi(\alpha)``,
 all of which are known once the trial step has been accepted. That is why it is the default here for
@@ -138,13 +138,13 @@ every method except [`Adam`](@ref); see [`default_linesearch`](@ref) for the per
 
 The table gives the objective evaluations on the SVD problem of `test/verification/svd_optim.jl`,
 with `Geodesic`, on the starting point that the test suite uses. The figures are from
-GeometricOptimizers 0.2.0 with SimpleSolvers 0.12, and `scripts/retraction_accuracy.jl` makes them
+`GeometricOptimizers.jl` 0.2.0 with `SimpleSolvers.jl` 0.12, and `scripts/retraction_accuracy.jl` makes them
 again. That script does not make the two `StrongWolfe (c₂ = 0.9)` cells, and the `DFP` cells of
 `Backtracking` (shrink only) and `BierlaireQuadratic`; these come from an earlier measurement, before
-SimpleSolvers 0.12. With the same versions, `BFGS` with `Static` needs about 13 evaluations per
+`SimpleSolvers.jl` 0.12. With the same versions, `BFGS` with `Static` needs about 13 evaluations per
 iteration; subtract that for the cost of the search itself.
 
-After GeometricOptimizers 0.10.4, with SimpleSolvers 0.14.5, the script counts fewer evaluations than
+After `GeometricOptimizers.jl` 0.10.4, with `SimpleSolvers.jl` 0.14.5, the script counts fewer evaluations than
 this table: about 12 per iteration with `Backtracking(expand = true)`. `solve_once` of that script
 counts about 11 with `Static(1.0)` and 12 with `Static(0.1)`. Ten of them are the gradient at the new
 iterate, by automatic differentiation. The slope at the start of a search costs no second gradient,
@@ -169,11 +169,11 @@ the manifold problem rather than of any one search:
 - **Compare line searches by objective evaluations, not by iterations.**
   [`SimpleSolvers.Bisection`](@extref) takes 133 `BFGS` iterations (against 95 for
   `Backtracking(expand = true)`) and 136 `DFP` iterations (against 768), at 589 objective
-  evaluations per iteration against 26 — so on `DFP`, a nearly sixfold drop in iterations still
+  evaluations per iteration against 26, so on `DFP`, a nearly sixfold drop in iterations still
   costs four times as many evaluations (80 001 against 20 001).
   Bracketing methods refine a line *minimum*; a backtracking search returns the first ``\alpha`` that
   decreases ``f`` enough. Reach for a bracketing method when iterations rather than evaluations are
-  what you pay for — a very expensive objective, or an outer loop bounded in iterations.
+  what you pay for: a very expensive objective, or an outer loop bounded in iterations.
 - **A search that uses ``\varphi'`` quantitatively is the one that notices a bad step, not the one
   that causes it.** [`SimpleSolvers.Quadratic`](@extref) is competitive on `Geodesic` (175 iterations
   for `DFP`) and falls behind on `Cayley` (529). A slope that is only first-order correct is not the
@@ -190,7 +190,7 @@ This is the property of a compact manifold that no line search is written to exp
 [`Cayley`](@ref) converges to a fixed rotation as ``\alpha \to \infty`` and [`Geodesic`](@ref) is
 periodic in it. On ``\operatorname{St}(10,3)`` against a random target, ``\varphi`` at
 ``\alpha = 10^9`` is `5.4862` under `Cayley` and `4.7299` under `Geodesic`, against `4.8499` at
-``\alpha = 0`` — so under `Geodesic` a step of ``10^9`` is a *genuine decrease*, and a search that
+``\alpha = 0``, so under `Geodesic` a step of ``10^9`` is a *genuine decrease*, and a search that
 reports one is telling the truth.
 
 In the Euclidean case the same ``\alpha`` gives ``f(x + \alpha{}p) = 3.4\times10^{18}`` against
@@ -199,9 +199,9 @@ carries no guard of its own here: **on a vector space the merit is the guard.** 
 not, and the only thing wrong with the step is that retracting a lift of that norm loses the manifold.
 
 Measured on the SVD problem, `Quadratic` returned ``\alpha = 4.3\times10^7`` on a direction of norm
-`5.54`, a step of ``\|\alpha\delta\| = 2.4\times10^8``. Nothing about the direction was wrong there —
+`5.54`, a step of ``\|\alpha\delta\| = 2.4\times10^8``. Nothing about the direction was wrong there:
 ``\|\delta\|`` was in the same range as the two steps before it and ``Q`` was well conditioned
-(``\lambda_\mathrm{max} = 3.86``) — and two iterations later, after [`restart!`](@ref) had put ``Q``
+(``\lambda_\mathrm{max} = 3.86``). Two iterations later, after [`restart!`](@ref) had put ``Q``
 back to the identity so that the direction *was* ``-\nabla{}f``, the same search handed back
 ``8.6\times10^7`` on steepest descent. So the direction was not the cause; the missing bound on the
 step was.
@@ -209,24 +209,24 @@ step was.
 ### The bound, and why it takes two packages
 
 The bound is geometric. Retracting a lift is a rotation, so past ``\|\alpha\bar{B}\| \approx 2\pi``
-a longer step reaches nothing new — and ``2\pi/\|\delta\|`` is not a property of ``\varphi``, changes
+a longer step reaches nothing new, and ``2\pi/\|\delta\|`` is not a property of ``\varphi``, changes
 at every solver step, and cannot be measured by a line search. Hence the split:
 
-- **SimpleSolvers** takes a per-call ceiling as `params.αmax`, honoured by all six of its line
-  searches, and stops the bracketing *at* the ceiling rather than clamping afterwards — so the merit
+- **`SimpleSolvers.jl`** takes a per-call ceiling as `params.αmax`, honoured by all six of its line
+  searches, and stops the bracketing *at* the ceiling rather than clamping afterwards, so the merit
   is measured at the step that is handed back, and the evaluations past it are saved rather than
   wasted. Its own default of `65536` is a backstop against unbounded extrapolation and, upstream is
   explicit about this, is nowhere near tight enough to bound the step: at
   ``\|\delta\| \approx 5.5`` it still permits ``\|\alpha\delta\| = 3.6\times10^5``.
 - **This package** supplies the value, because choosing it is a statement about the geometry.
   [`solver_step!`](@ref) passes ``c\,2\pi/\|\delta\|`` through [`linesearch_parameters`](@ref), with
-  `c` the [`DEFAULT_STEP_CEILING`](@ref) — `1`, i.e. never more than one full turn — settable per
+  `c` the [`DEFAULT_STEP_CEILING`](@ref) (`1`, i.e. never more than one full turn), settable per
   solve as `Optimizer(x, F; step_ceiling = …)` and disabled with `Inf`.
 
   On a set of parameters the one ``\alpha`` scales every block, so the ceiling is derived *per block*
   and the smallest over the blocks that live on a manifold is the one that binds
   ([`_manifold_αmax`](@ref)). A block that is an ordinary array contributes
-  none — the ``2\pi`` is the turn of a rotation, and a vector space has no such scale either to
+  none: the ``2\pi`` is the turn of a rotation, and a vector space has no such scale either to
   impose or to tighten its neighbours with. A set with no manifold block therefore gets no ceiling at
   all, exactly as a plain vector does.
 
@@ -247,14 +247,14 @@ is what makes ``\alpha = 1`` too far. The mechanism is not confined to the searc
 polynomials; it is confined to steps that are long relative to ``2\pi/\|\delta\|``.
 
 !!! info "What the ceiling does not do"
-    It costs nothing on a solve that never approaches it — on this problem every pinned figure under
-    `Cayley` is reproduced to the digit with the ceiling on or off — and it is not a convergence
+    It costs nothing on a solve that never approaches it (on this problem every pinned figure under
+    `Cayley` is reproduced to the digit with the ceiling on or off), and it is not a convergence
     safeguard. A step that is admissible but *uphill* is [`linesearch_rejected`](@ref)'s business, and
     a direction that ascends is [`ensure_descent!`](@ref)'s. The three are independent.
 
     One interaction is worth knowing, and it is why [`linesearch_rejected`](@ref) takes the ceiling
-    as an argument. Where the ceiling binds hard, a search can report `LINESEARCH_FLOOR` — "no step
-    along this direction decreases the merit" — when what it established is only that no *permitted*
+    as an argument. Where the ceiling binds hard, a search can report `LINESEARCH_FLOOR` ("no step
+    along this direction decreases the merit") when what it established is only that no *permitted*
     step does. Read literally that is a claim about the direction, and answering it by restarting
     ``Q`` would discard a sound quasi-Newton direction over a bound the caller imposed itself. So a
     `LINESEARCH_FLOOR` returned *at* the ceiling is exempt and its step is taken; below the ceiling
@@ -267,12 +267,12 @@ with the versions of the table above.
 
 The curvature condition, and not the line search, keeps that range narrow. A ``Q`` built from secant
 pairs with ``\delta^T\gamma \leq 0`` is badly conditioned on this problem, and how quickly the
-expansion phase digs it back out is close to arbitrary. Enforcing the curvature condition — see
-[`curvature_is_usable`](@ref) — takes a factor of 92 off the spread.
+expansion phase digs it back out is close to arbitrary. Enforcing the curvature condition (see
+[`curvature_is_usable`](@ref)) takes a factor of 92 off the spread.
 
 `StrongWolfe(T; c₂ = 0.1)` and the default search divide the work of `DFP` differently. The counts
-below are from `solve_once` of `scripts/retraction_accuracy.jl`, after GeometricOptimizers 0.10.4 and
-with SimpleSolvers 0.14.5, on Julia 1.13.5. They cover 18 solves: seed 1234 and seeds 1 to 8, each
+below are from `solve_once` of `scripts/retraction_accuracy.jl`, after `GeometricOptimizers.jl` 0.10.4 and
+with `SimpleSolvers.jl` 0.14.5, on Julia 1.13.5. They cover 18 solves: seed 1234 and seeds 1 to 8, each
 with `Geodesic` and with `Cayley`.
 
 | search | iterations | evaluations | seed 1234, `Geodesic`: iters / evals |
@@ -291,8 +291,8 @@ With `DFP`, pass ``c_2 = 0.1`` and not
 a shrink-only search does. ``0.1`` is the value [nocedal2006numerical](@cite) recommends where a more
 accurate line search is needed, and it makes the expansion fire on 94.5% of iterations.
 
-There is no initial-step heuristic that serves both cases. The common ones — [nocedal2006numerical](@cite)
-equations 3.59 and 3.60, a unit first step, rescaling ``Q_0`` — all help the under-scaled method and
+There is no initial-step heuristic that serves both cases. The common ones (the choices of
+[nocedal2006numerical; Equations (3.59) and (3.60)](@cite), a unit first step, rescaling ``Q_0``) all help the under-scaled method and
 hurt the one whose direction is already well scaled, which is why the expansion phase, rather than a
 cleverer ``\alpha_0``, is what fixes this.
 
@@ -321,7 +321,7 @@ dimension rather than by `length(x)`, and ``\gamma^\mathsf{T}Q\gamma`` uses the 
 
 The same boundaries let both methods run on a bare [`Manifold`](@ref), not only on a whole set of
 parameters holding several. For ``\operatorname{St}(3,1)`` the intrinsic dimension is 2 even though the gradient and the
-direction are ambient ``3\times3`` lifts — which is exactly the mismatch the separate type parameters
+direction are ambient ``3\times3`` lifts, which is exactly the mismatch the separate type parameters
 exist for. The supporting pieces are [`_flat_scratch`](@ref) and `_flat_mul!` for
 [`AbstractLieAlgHorMatrix`](@ref), `alloc_h` for a `Manifold`, and copying a point into a
 [`GlobalSection`](@ref).
@@ -330,7 +330,7 @@ exist for. The supporting pieces are [`_flat_scratch`](@ref) and `_flat_mul!` fo
 
 [`global_section`](@ref) draws from Julia's global RNG, and both [`OptimizerState`](@ref) and each
 quasi-Newton cache construct a [`GlobalSection`](@ref). A manifold solve is therefore reproducible
-only if the RNG is seeded *before* the state and the optimizer are built — not merely before the
+only if the RNG is seeded *before* the state and the optimizer are built, not merely before the
 starting point is drawn. Unseeded, `BFGS` with `Backtracking` varied between 17 and 18 iterations on
 the sphere problem, with a final `check(x)` anywhere from ``2\times10^{-16}`` to
 ``4.5\times10^{-14}``.
