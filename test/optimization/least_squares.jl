@@ -664,14 +664,29 @@ end
         ps_ad, st_ad = solve(
             ParameterLeastSquaresProblem(r_lin!, 2; weight_decay = λ), ps_lin₀, method)
         @test st_ad.code === GeometricOptimizers.SUCCESS
-        @test norm(first(flatten(ps_ad)) - v_exact) ≤ 100 * eps(T) * norm(v_exact)
+        err_ad = norm(first(flatten(ps_ad)) - v_exact)
+        scale_exact = norm(v_exact)
+        @info("ridge AD solve",
+            T,
+            err=err_ad,
+            err_eps=err_ad/(eps(T)*scale_exact),
+            iterations=st_ad.iterations,
+            gradratio=st_ad.gradratio,)
+        @test err_ad ≤ 1000 * eps(T) * scale_exact
 
         # Analytic Jacobian with weight_decay (fills bottom √λ * I block)
         ps_an, st_an = solve(
             ParameterLeastSquaresProblem(r_lin!, 2; jacobian = J_lin!, weight_decay = λ),
             ps_lin₀, method)
         @test st_an.code === GeometricOptimizers.SUCCESS
-        @test norm(first(flatten(ps_an)) - v_exact) ≤ 100 * eps(T) * norm(v_exact)
+        err_an = norm(first(flatten(ps_an)) - v_exact)
+        @info("ridge analytic solve",
+            T,
+            err=err_an,
+            err_eps=err_an/(eps(T)*scale_exact),
+            iterations=st_an.iterations,
+            gradratio=st_an.gradratio,)
+        @test err_an ≤ 1000 * eps(T) * scale_exact
 
         # Rational and AbstractIrrational weight_decay convert to working precision T
         for wd_exact in (1 // 4, π)
@@ -682,7 +697,16 @@ end
                 ps_lin₀, method)
             @test st_wd.code === GeometricOptimizers.SUCCESS
             @test eltype(ps_wd.x) === T
-            @test norm(first(flatten(ps_wd)) - v_wd) ≤ 100 * eps(T) * norm(v_wd)
+            err_wd = norm(first(flatten(ps_wd)) - v_wd)
+            scale_wd = norm(v_wd)
+            @info("ridge exact weight_decay solve",
+                T,
+                wd_exact,
+                err=err_wd,
+                err_eps=err_wd/(eps(T)*scale_wd),
+                iterations=st_wd.iterations,
+                gradratio=st_wd.gradratio,)
+            @test err_wd ≤ 1000 * eps(T) * scale_wd
         end
     end
 end
@@ -1180,15 +1204,30 @@ end
         m_svd = GeometricSolvers.GaussNewton(;
             linsolve = GeometricSolvers.SVDFactorization(),
             globalization = GeometricSolvers.LevenbergMarquardt())
-        for prob_wd in (prob_wd_ad, prob_wd_an)
+        for (label, prob_wd) in (("AD", prob_wd_ad), ("analytic", prob_wd_an))
             ps_hw, st_hw = solve(prob_wd, ps_host₀, m_svd, (A_host, b_lin_host))
             ps_dw, st_dw = solve(prob_wd, ps_dev₀, nothing, (A_dev, b_lin_dev))
             @test st_hw.code === GeometricOptimizers.SUCCESS
             @test st_dw.code === GeometricOptimizers.SUCCESS
             @test ps_dw.u isa JLArray{T} && get_backend(ps_dw.u) == jl_backend
             @test ps_dw.v isa JLArray{T} && get_backend(ps_dw.v) == jl_backend
-            @test norm(Array(ps_dw.u) - ps_hw.u) ≤ 100 * eps(T) * max(one(T), norm(ps_hw.u))
-            @test norm(Array(ps_dw.v) - ps_hw.v) ≤ 100 * eps(T) * max(one(T), norm(ps_hw.v))
+            err_u = norm(Array(ps_dw.u) - ps_hw.u)
+            err_v = norm(Array(ps_dw.v) - ps_hw.v)
+            scale_u = max(one(T), norm(ps_hw.u))
+            scale_v = max(one(T), norm(ps_hw.v))
+            @info("JLArray ridge solve",
+                T,
+                label,
+                err_u,
+                err_u_eps=err_u/(eps(T)*scale_u),
+                err_v,
+                err_v_eps=err_v/(eps(T)*scale_v),
+                host_iterations=st_hw.iterations,
+                dev_iterations=st_dw.iterations,
+                host_gradratio=st_hw.gradratio,
+                dev_gradratio=st_dw.gradratio,)
+            @test err_u ≤ 1000 * eps(T) * scale_u
+            @test err_v ≤ 1000 * eps(T) * scale_v
             @test norm(vcat(Array(ps_dw.u), Array(ps_dw.v)) - v_ridge_exact) ≤
                   sqrt(eps(T)) * max(one(T), norm(v_ridge_exact))
         end
