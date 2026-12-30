@@ -319,6 +319,39 @@ end
         @test st_opt_init.iterations <= 1
         @test st_opt_init.code !== GeometricOptimizers.SUCCESS
 
+        # options = nothing falls back to solver.inner.options across solve! entry points
+        solver_def = init(
+            prob, ps₀, method, p₁; f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
+        ps_def, _ = solve!(solver_def)
+        solver_none = init(
+            prob, ps₀, method, p₁; f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
+        ps_none, st_none = solve!(solver_none; options = nothing)
+        @test ps_none === solver_none.ps
+        @test st_none.code === GeometricOptimizers.SUCCESS
+        @test ps_none == ps_def
+        @test ps_none != ps₀
+
+        ps_none_reuse = deepcopy(ps₀)
+        ps_none_ret, st_none_reuse = solve!(
+            solver_none, ps_none_reuse, p₂; options = nothing)
+        @test ps_none_ret === ps_none_reuse
+        @test st_none_reuse.code === GeometricOptimizers.SUCCESS
+        @test ps_none_reuse != ps₀
+        @test ps_none_reuse.L1.W[1, 1] ≈ p₂[1] rtol=sqrt(eps(T))
+        @test ps_none_reuse.branches[2].c[1] ≈ p₂[1] + p₂[2] rtol=sqrt(eps(T))
+
+        solver_cs_none = init(
+            prob, ps₀, method, p₁; f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
+        ps_cs_none, st_cs_none = CommonSolve.solve!(solver_cs_none; options = nothing)
+        @test ps_cs_none === solver_cs_none.ps
+        @test st_cs_none.code === GeometricOptimizers.SUCCESS
+        @test ps_cs_none == ps_def
+
+        solver_opt_none = init(prob, ps₀, method, p₁; options = opts_one)
+        _, st_opt_none = solve!(solver_opt_none; options = nothing)
+        @test st_opt_none.iterations <= 1
+        @test st_opt_none.code !== GeometricOptimizers.SUCCESS
+
         ps_opt_ov, st_opt_ov = solve!(
             solver_opt, deepcopy(ps₀), p₁; options = opts_tight, refactorize = true)
         @test st_opt_ov.code === GeometricOptimizers.SUCCESS
@@ -332,7 +365,7 @@ end
         saved_opt_ps = deepcopy(solver_opt.ps)
         ps_opt_probe = deepcopy(ps₀)
         for bad_opts in (
-            nothing, GeometricSolvers.Options(OtherT_opt; max_iterations = 5), "bad")
+            GeometricSolvers.Options(OtherT_opt; max_iterations = 5), "bad")
             @test_throws r"^ArgumentError: solve!: `options` must be a `GeometricSolvers\.Options\{" solve!(
                 solver_opt; options = bad_opts)
             @test_throws r"^ArgumentError: solve!: `options` must be a `GeometricSolvers\.Options\{" solve!(

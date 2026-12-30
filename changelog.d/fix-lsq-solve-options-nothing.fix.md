@@ -1,0 +1,1 @@
+- **`solve!` on `ParameterLeastSquaresSolver` accepts `options = nothing` as fallback to `solver.inner.options`.** Passing `options = nothing` to `solve!(solver; options = nothing)` or `solve!(solver, ps, p; options = nothing)` (and `CommonSolve.solve!`) uses `solver.inner.options` instead of raising an `ArgumentError`, matching `init` and `solve`.
