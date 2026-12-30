@@ -91,7 +91,8 @@ using NeuralNetworkParameters: NetworkParameters, params,
                                mapparameters, mapparameters!, mapstorage!,
                                foreachparameters,
                                foldparameters, foldstorage,
-                               parameter_eltype, parameterlayout,
+                               parameter_eltype, ParameterLayout, parameterlayout,
+                               parameterrange,
                                register_parameter_type!
 import NeuralNetworkParameters: freeparameters, rebuild, parameter_metadata,
                                 storage_gradient
@@ -296,7 +297,9 @@ include("optimizers/composite_method.jl")
 # The solve core: a problem of functions with parameters, one state with a valid value and gradient, one
 # step under `solve!` and under a caller's loop, and one status with a return code.
 export OptimizationProblem, init
+export ParameterLeastSquaresProblem, HeldOutStopping
 public OptimizationOptions, OptimizationStatus, OptimizationSolver, step!!
+public ParameterLeastSquaresSolver, reset!
 public ReturnCode, SUCCESS, STALLED, MAXITERS, NONFINITE, LINESEARCH_FAILED
 include("optimization/problem.jl")
 include("optimization/options.jl")
@@ -304,6 +307,8 @@ include("optimization/geometry.jl")
 include("optimization/linefunction.jl")
 include("optimization/gradient.jl")
 include("optimization/solver.jl")
+include("optimization/heldout.jl")
+include("optimization/least_squares.jl")
 
 # Teach `NeuralNetworkParameters.load` how to rebuild each of these types from a file, which has no
 # prototype to rebuild against. Was the extension's `__init__` before the package became a hard

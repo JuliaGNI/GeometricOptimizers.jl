@@ -67,7 +67,8 @@ const TESTS = [
         "Core: line function          " => "optimization/linefunction.jl",
         "Core: gradient method        " => "optimization/gradient.jl",
         "Core: solver                 " => "optimization/solver.jl",
-        "Core: known issues           " => "optimization/known_issues.jl"
+        "Core: known issues           " => "optimization/known_issues.jl",
+        "Core: held-out stopping      " => "optimization/heldout.jl"
     ],
     "quality" => [
         "Aqua: piracy and compat      " => "quality/aqua.jl",
@@ -87,11 +88,13 @@ const TESTS = [
         "device multiply              " => "integration/device_multiply.jl",
         "device products and sums     " => "integration/device_products.jl",
         "mixed-backend refusal        " => "integration/mixed_backend_refusal.jl",
-        "device solve!                " => "integration/device_solve.jl"
+        "device solve!                " => "integration/device_solve.jl",
+        "device least squares         " => "integration/device_least_squares.jl"
     ],
     "optimizers" => [
         "Optimizers                   " => "integration/optimizer_tests.jl",
         "Evaluations of a solve       " => "optimizers/evaluation_reuse.jl",
+        "Parameter least squares      " => "optimization/least_squares.jl",
         "Manifold Line Search         " => "integration/manifold_linesearch_tests.jl",
         "Grassmann Optimizers         " => "integration/grassmann_optimizer_tests.jl",
         "Symplectic Optimizers        " => "integration/symplectic_optimizer_tests.jl",

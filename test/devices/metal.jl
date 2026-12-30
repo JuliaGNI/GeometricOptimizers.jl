@@ -190,6 +190,107 @@ if Metal.functional()
         @test norm(Array(x) - 1 ./ d) ≤ sqrt(eps(T)) * norm(d .* x₀ .- 1)
     end
 
+    @testset "ParameterLeastSquaresProblem runs on Metal under allowscalar(false)" begin
+        T = Float32
+        allowscalar(false)
+        rng = Random.Xoshiro(303)
+        A_host = T.(randn(rng, 8, 5))
+        v_true = T[0.6, -0.4, 0.5, -0.3, 0.7]
+        b_host = A_host * v_true .+ T(0.25) .* (A_host * (v_true .^ 2))
+        A_dev = MtlArray(A_host)
+        b_dev = MtlArray(b_host)
+
+        function r_mtl!(res, ps, p)
+            A, b = p
+            v = vcat(ps.u, ps.v)
+            res .= A * v .- b .+ T(0.25) .* (A * (v .^ 2))
+            return res
+        end
+        ps_host₀ = NetworkParameters((u = T[0.2, -0.1, 0.3], v = T[-0.2, 0.4]))
+        ps_dev₀ = NetworkParameters((
+            u = MtlArray(copy(ps_host₀.u)), v = MtlArray(copy(ps_host₀.v))))
+
+        # Plain solve with GPU default method (SVDFactorization + LevenbergMarquardt)
+        prob_plain = ParameterLeastSquaresProblem(r_mtl!, 8)
+        ps_h, st_h = solve(prob_plain, ps_host₀, nothing, (A_host, b_host);
+            f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
+        ps_d, st_d = solve(prob_plain, ps_dev₀, nothing, (A_dev, b_dev);
+            f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
+        @test st_h.code === GeometricOptimizers.SUCCESS
+        @test st_d.code === GeometricOptimizers.SUCCESS
+        @test ps_d.u isa MtlArray{T} && ps_d.v isa MtlArray{T}
+        @test norm(Array(ps_d.u) - ps_h.u) ≤ 100 * eps(T) * max(one(T), norm(ps_h.u))
+        @test norm(Array(ps_d.v) - ps_h.v) ≤ 100 * eps(T) * max(one(T), norm(ps_h.v))
+
+        # weight_decay > 0 (both AD Jacobian and analytic Jacobian)
+        λ = T(0.3)
+        b_lin_host = A_host * v_true
+        b_lin_dev = MtlArray(b_lin_host)
+        r_lin_mtl!(res, ps, p) = ((A, b) = p; res .= A * vcat(ps.u, ps.v) .- b; res)
+        J_lin_mtl!(J, ps, p) = (J .= p[1]; J)
+        m_svd = GeometricOptimizers.GeometricSolvers.GaussNewton(;
+            linsolve = GeometricOptimizers.GeometricSolvers.SVDFactorization(),
+            globalization = GeometricOptimizers.GeometricSolvers.LevenbergMarquardt())
+        for prob_wd in (
+            ParameterLeastSquaresProblem(r_lin_mtl!, 8; weight_decay = λ),
+            ParameterLeastSquaresProblem(
+            r_lin_mtl!, 8; jacobian = J_lin_mtl!, weight_decay = λ))
+            ps_hw, st_hw = solve(prob_wd, ps_host₀, m_svd, (A_host, b_lin_host))
+            ps_dw, st_dw = solve(prob_wd, ps_dev₀, nothing, (A_dev, b_lin_dev))
+            @test st_hw.code === GeometricOptimizers.SUCCESS
+            @test st_dw.code === GeometricOptimizers.SUCCESS
+            @test ps_dw.u isa MtlArray{T} && ps_dw.v isa MtlArray{T}
+            @test norm(Array(ps_dw.u) - ps_hw.u) ≤ 100 * eps(T) * max(one(T), norm(ps_hw.u))
+            @test norm(Array(ps_dw.v) - ps_hw.v) ≤ 100 * eps(T) * max(one(T), norm(ps_hw.v))
+        end
+
+        # linear_leaves (VariableProjection on Metal)
+        b_sep_host = A_host[:, 1:3] * tanh.(v_true[1:3]) .+ A_host[:, 4:5] * v_true[4:5]
+        b_sep_dev = MtlArray(b_sep_host)
+        function r_sep_mtl!(res, ps, p)
+            A, b = p
+            res .= A[:, 1:3] * tanh.(ps.u) .+ A[:, 4:5] * ps.v .- b
+            return res
+        end
+        prob_vp = ParameterLeastSquaresProblem(r_sep_mtl!, 8; linear_leaves = :v)
+        ps_hvp, st_hvp = solve(prob_vp, ps_host₀, nothing, (A_host, b_sep_host);
+            f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
+        ps_dvp, st_dvp = solve(prob_vp, ps_dev₀, nothing, (A_dev, b_sep_dev);
+            f_reltol = 10 * eps(T), g_tol = 10 * eps(T))
+        @test st_hvp.code === GeometricOptimizers.SUCCESS
+        @test st_dvp.code === GeometricOptimizers.SUCCESS
+        @test ps_dvp.u isa MtlArray{T} && ps_dvp.v isa MtlArray{T}
+        @test norm(Array(ps_dvp.u) - ps_hvp.u) ≤ 100 * eps(T) * max(one(T), norm(ps_hvp.u))
+        @test norm(Array(ps_dvp.v) - ps_hvp.v) ≤ 100 * eps(T) * max(one(T), norm(ps_hvp.v))
+
+        # HeldOutStopping on Metal
+        ps_dev_far₀ = NetworkParameters((
+            u = MtlArray(T[-1.5, 1.8, -1.2]), v = MtlArray(T[1.4, -1.6])))
+        seen_u = Vector{Vector{T}}()
+        seen_v = Vector{Vector{T}}()
+        k_ho = Ref(0)
+        function ho_mtl(ps)
+            k_ho[] += 1
+            push!(seen_u, Array(ps.u))
+            push!(seen_v, Array(ps.v))
+            return k_ho[] == 1 ? T(1.0) : T(2.0) + T(k_ho[]) + sum(abs2, ps.u) * zero(T)
+        end
+        stopping = HeldOutStopping(2)
+        ps_dho, st_dho = solve(
+            prob_plain, ps_dev_far₀, nothing, (A_dev, b_dev);
+            heldout = ho_mtl, stopping = stopping)
+        @test st_dho.code === GeometricOptimizers.STALLED
+        @test ps_dho.u isa MtlArray{T} && ps_dho.v isa MtlArray{T}
+        @test stopping.checks == 3
+        @test Array(ps_dho.u) == seen_u[1]
+        @test Array(ps_dho.v) == seen_v[1]
+        @test Array(ps_dho.u) != seen_u[end]
+        r_dho = zeros(T, 8)
+        r_mtl!(r_dho, NetworkParameters((u = Array(ps_dho.u), v = Array(ps_dho.v))),
+            (A_host, b_host))
+        @test isapprox(st_dho.fnorm, norm(r_dho); rtol = 8 * eps(T))
+    end
+
     @testset "global_section and GlobalSection thread caller RNG on Metal" begin
         T = Float32
         allowscalar(false)
