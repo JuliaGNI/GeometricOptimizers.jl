@@ -235,16 +235,29 @@ function _walk_lsq_tree(node, path::Tuple, acc)
     end
 end
 
+_first_lsq_storage(t::NamedTuple) = _first_lsq_storage(values(t))
+_first_lsq_storage(::Tuple{}) = nothing
+function _first_lsq_storage(t::Tuple)
+    s = _first_lsq_storage(first(t))
+    return s === nothing ? _first_lsq_storage(Base.tail(t)) : s
+end
+function _first_lsq_storage(x)
+    inner = freeparameters(x)
+    inner !== x && return _first_lsq_storage(inner)
+    return x isa AbstractArray ? x : nothing
+end
+
 function _validate_lsq_tree(ps)
     ps isa NetworkParameters || throw(ArgumentError(
         "ParameterLeastSquaresProblem: start must be a `NetworkParameters`, got $(typeof(ps))"))
     acc = _walk_lsq_tree(params(ps), (), nothing)
     layout = parameterlayout(ps)
     n = length(layout)
-    (acc !== nothing && n >= 1) || throw(ArgumentError(
+    first_storage = _first_lsq_storage(params(ps))
+    (acc !== nothing && first_storage !== nothing && n >= 1) || throw(ArgumentError(
         "ParameterLeastSquaresProblem: parameter tree is empty (0 free parameters)"))
-    T, backend, first_storage = acc
-    return T, backend, first_storage, layout
+    return eltype(first_storage), KernelAbstractions.get_backend(first_storage),
+    first_storage, layout
 end
 
 function _weight_decay_scale(::Type{T}, weight_decay::Real) where {T <: AbstractFloat}
