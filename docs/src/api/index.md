@@ -1,9 +1,11 @@
 # API Reference
 
 Every docstring in the package: the module docstring below, those of a solve of an
-`OptimizationProblem` on the page [Optimization Problems](@ref), and the rest on six pages grouped by
-topic. The chapters explain what these are *for* and link into these pages; a docstring may only be
-rendered once, which is why they link rather than repeat.
+`OptimizationProblem` on the page [Optimization Problems](@ref), those of
+`ParameterLeastSquaresProblem` and `HeldOutStopping` on the page
+[Least-Squares Parameter Fits](@ref), and the rest on six pages grouped by topic. The chapters
+explain what these are *for* and link into these pages; a docstring may only be rendered once, which
+is why they link rather than repeat.
 
 ```@autodocs
 Modules = [GeometricOptimizers]
