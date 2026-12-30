@@ -9,7 +9,7 @@ An element of StiefelLieAlgMatrix takes the form:
 A & -B^T \\ B & \mathbb{O}
 \end{pmatrix},
 ```
-where ``A`` is skew-symmetric (this is [`SkewSymMatrix`](@ref) in `GeometricOptimizers`).
+where ``A`` is skew-symmetric (this is [`SkewSymMatrix`](@ref) in `GeometricOptimizers.jl`).
 
 Also see [`GrassmannLieAlgHorMatrix`](@ref).
 
@@ -21,7 +21,7 @@ The projection here is: ``\pi:S \to SE`` where
 ```math
 E = \begin{bmatrix} \mathbb{I}_{n} \\ \mathbb{O}_{(N-n)\times{}n}  \end{bmatrix}.
 ```
-The matrix ``E`` is implemented under [`StiefelProjection`](@ref) in `GeometricOptimizers`.
+The matrix ``E`` is implemented under [`StiefelProjection`](@ref) in `GeometricOptimizers.jl`.
 """
 mutable struct StiefelLieAlgHorMatrix{T, AT <: SkewSymMatrix{T}, ST <: AbstractMatrix{T}} <:
                AbstractLieAlgHorMatrix{T}

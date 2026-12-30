@@ -95,7 +95,7 @@ Main.indentation * raw"8. ``(a + b)x = ax + bx.``
 Main.indentation * raw"The first law is known as *associativity*, the second one as *commutativity* and the last two ones are known as *distributivity*.")
 ```
 
-The topological spaces ``\mathbb{R}`` and ``\mathbb{R}^{n}`` are (almost) trivially vector spaces. The same is true for many function spaces. One of the special aspects of `GeometricOptimizers` is that it can deal with spaces that are not vector spaces, but manifolds. All vector spaces are however manifolds.  
+The topological spaces ``\mathbb{R}`` and ``\mathbb{R}^{n}`` are (almost) trivially vector spaces. The same is true for many function spaces. One of the special aspects of `GeometricOptimizers.jl` is that it can deal with spaces that are not vector spaces, but manifolds. All vector spaces are however manifolds.  
 
 ```@raw latex
 \begin{comment}

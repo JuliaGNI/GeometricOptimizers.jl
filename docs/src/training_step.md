@@ -52,8 +52,8 @@ GeometricOptimizers.step_size(opt.linesearch, 1)
 schedule index. A training loop passes `epoch` on every minibatch of epoch `epoch`: the step size
 stays constant at ``\gamma^{\text{epoch}}\eta_1`` inside the epoch and reaches ``\eta_2`` at epoch
 `n`, while `opt.state`'s iteration counter and Adam's bias correction keep counting minibatch steps.
-[`GeometricOptimizers.epoch_number`](@ref)`(opt)` returns the stored epoch index — `0` initially,
-advancing on the first successful epoch-indexed step of an epoch — so a second training loop on the
+[`GeometricOptimizers.epoch_number`](@ref)`(opt)` returns the stored epoch index (`0` initially,
+advancing on the first successful epoch-indexed step of an epoch), so a second training loop on the
 same `opt` resumes at `epoch_number(opt) + 1`. Calling `optimization_step!(x, opt, dp)` without
 `epoch` reads the iteration counter and leaves the stored epoch index unchanged.
 

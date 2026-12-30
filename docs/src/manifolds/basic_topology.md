@@ -73,7 +73,7 @@ Main.theorem(raw"The property of a set ``F`` being closed is equivalent to the f
 ```
 
 ```@eval
-Main.proof(raw"We first proof that if a set is closed then the statement holds. Consider a closed set ``F`` and a point ``y\not\in{}F`` s.t. every open set containing ``y`` has nonempty intersection with ``F``. But the complement ``F^c`` also is such a set, which is a clear contradiction. Now assume the above statement for a set ``F`` and further assume ``F`` is not closed. Its complement ``F^c`` is thus not open. Now consider the *interior* of this set: ``\mathrm{int}(F^c):=\cup\{U:U\subset{}F^c\text{ and $U$ open}\}``, i.e. the biggest open set contained within ``F^c``. Hence there must be a point ``y`` which is in ``F^c`` but is not in its interior, else ``F^c`` would be equal to its interior, i.e. would be open. We further must be able to find an open set ``U`` that contains ``y`` but is also contained in ``F^c``, else ``y`` would be an element of ``F``. A contradiction.")
+Main.proof(raw"We first prove that if a set is closed then the statement holds. Consider a closed set ``F`` and a point ``y\not\in{}F`` s.t. every open set containing ``y`` has nonempty intersection with ``F``. But the complement ``F^c`` also is such a set, which is a clear contradiction. Now assume the above statement for a set ``F`` and further assume ``F`` is not closed. Its complement ``F^c`` is thus not open. Now consider the *interior* of this set: ``\mathrm{int}(F^c):=\cup\{U:U\subset{}F^c\text{ and $U$ open}\}``, i.e. the biggest open set contained within ``F^c``. Hence there must be a point ``y`` which is in ``F^c`` but is not in its interior, else ``F^c`` would be equal to its interior, i.e. would be open. We further must be able to find an open set ``U`` that contains ``y`` but is also contained in ``F^c``, else ``y`` would be an element of ``F``. A contradiction.")
 ```
 
 Next we define *open covers*, a concept that is very important in developing a theory of manifolds: 
@@ -97,7 +97,7 @@ Main.theorem(raw"Consider a continuous function ``f:\mathcal{M}\to\mathcal{N}`` 
 ```
 
 ```@eval
-Main.proof(raw"Consider an open cover of ``f(K)``: ``\{U_i\}_{i\in\mathcal{I}}``. Then ``\{f^{-1}\{U_i\}\}_{i\in\mathcal{I}}`` is an open cover of ``K`` and hence reducible to a finite cover ``\{f^{-1}\{U_i\}\}_{i\in\{i_1,\ldots,i_n\}}``. But then ``\{{U_i\}_{i\in\{i_1,\ldots,i_n}}`` also covers ``f(K)``.")
+Main.proof(raw"Consider an open cover of ``f(K)``: ``\{U_i\}_{i\in\mathcal{I}}``. Then ``\{f^{-1}(U_i)\}_{i\in\mathcal{I}}`` is an open cover of ``K`` and hence reducible to a finite cover ``\{f^{-1}(U_i)\}_{i\in\{i_1,\ldots,i_n\}}``. But then ``\{{U_i\}_{i\in\{i_1,\ldots,i_n}}`` also covers ``f(K)``.")
 ```
 
 Moreover compactness is a property that is *inherited* by closed subspaces:
@@ -117,10 +117,10 @@ Main.theorem(raw"A compact subset of a Hausdorff space is closed.")
 ```
 
 ```@eval
-Main.proof(raw"Consider a compact subset ``K``. If ``K`` is not closed, then there has to be a point ``y\not\in{}K`` s.t. every open set containing ``y`` intersects ``K``. Because the surrounding space is Hausdorff we can now find the following two collections of open sets: ``\{(U_z, U_{z,y}: U_z\cap{}U_{z,y}=\{\})\}_{z\in{}K}``. The open cover ``\{U_z\}_{z\in{}K}`` is then reducible to a finite cover ``\{U_z\}_{z\in\{z_1, \ldots, z_n\}}``. The intersection ``\cap_{z\in{z_1, \ldots, z_n}}U_{z,y}`` is then an open set that contains ``y`` but has no intersection with ``K``. A contraction.")
+Main.proof(raw"Consider a compact subset ``K``. If ``K`` is not closed, then there has to be a point ``y\not\in{}K`` s.t. every open set containing ``y`` intersects ``K``. Because the surrounding space is Hausdorff we can now find the following two collections of open sets: ``\{(U_z, U_{z,y}: U_z\cap{}U_{z,y}=\{\})\}_{z\in{}K}``. The open cover ``\{U_z\}_{z\in{}K}`` is then reducible to a finite cover ``\{U_z\}_{z\in\{z_1, \ldots, z_n\}}``. The intersection ``\cap_{z\in{z_1, \ldots, z_n}}U_{z,y}`` is then an open set that contains ``y`` but has no intersection with ``K``. A contradiction.")
 ```
 
-This last theorem we will use in proofing the [inverse function theorem](@ref "The Inverse Function Theorem"):
+This last theorem we will use in proving the [inverse function theorem](@ref "The Inverse Function Theorem"):
 
 ```@eval
 Main.theorem(raw"If ``\mathcal{M}`` is compact and ``\mathcal{N}`` is Hausdorff, then the inverse of a continuous injective function ``f:\mathcal{M}\to\mathcal{N}`` is again continuous, i.e. ``f(V)`` is an open set in ``\mathcal{N}`` for ``V\in\mathcal{T}``.")

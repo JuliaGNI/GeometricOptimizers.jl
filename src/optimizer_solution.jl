@@ -75,7 +75,7 @@ to intersect.
 !!! note "A caller holding a bare `NamedTuple` wraps it"
     `NetworkParameters(ps)` shares the leaf arrays rather than copying them, so an in-place solve
     still writes through to the caller's own arrays and nothing has to be copied back. That is what
-    `GeometricMachineLearning` and `GMLDatasets` do at the boundary.
+    `GeometricMachineLearning.jl` and `GMLDatasets.jl` do at the boundary.
 """
 const OptimizerSolution{T} = Union{AbstractVector{T}, Manifold{T}, NetworkParameters{T}}
 

@@ -25,8 +25,8 @@ live next to the rest of their family in
 `optimizers/named_tuple_wrapper.jl`, `l2norm` in `optimizers/optimizer_status.jl`; `update_section!`
 in `global_sections/global_sections.jl` splits on this alias for the same reason.
 
-This is what lets a `SymmetricMatrix` or a triangular matrix be an optimizer parameter — which is
-what `GeometricMachineLearning`'s SympNet, symplectic-attention and volume-preserving layers need,
+This is what lets a `SymmetricMatrix` or a triangular matrix be an optimizer parameter, which is
+what the SympNet, symplectic-attention and volume-preserving layers of `GeometricMachineLearning.jl` need,
 and what this package could not do before.
 
 The alias lives in a file of its own because it is needed by `global_sections.jl`, which is included

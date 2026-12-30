@@ -4,13 +4,13 @@ CurrentModule = GeometricOptimizers
 
 # Optimization on Homogeneous Spaces
 
-The manifold optimizers in this package implement [Brantner:2023](@cite). This page summarizes that paper: what problem it solves, how it solves it, and which function in `GeometricOptimizers` corresponds to which operation in the algorithm.
+The manifold optimizers in this package implement [Brantner:2023](@cite). This page summarizes that paper: what problem it solves, how it solves it, and which function in `GeometricOptimizers.jl` corresponds to which operation in the algorithm.
 
 ## The problem: Adam has no coordinate-free formulation
 
 Standard optimizers such as gradient descent generalize to Riemannian manifolds without much trouble: they only need a gradient and a retraction, both of which are defined intrinsically. Adam does not. Adam assigns *one learning rate per coordinate*, because its second moment ``\mathcal{B}^\mathtt{cache}_2`` is accumulated and divided entry by entry. On a manifold there is no intrinsic coordinate system, so "coordinate-wise update" is not a well-defined operation, and the cache cannot simply be carried from one tangent space ``T_{Y^{(t)}}\mathcal{M}`` to the next.
 
-Existing generalizations resolve this either by restricting to Lie groups — where the Lie algebra ``\mathfrak{g}`` is a global tangent space and the cache can live there — or by keeping the cache in an ambient vector space and projecting back onto the manifold at every step, which either loses the vector-valued second moment or introduces a projection.
+Existing generalizations resolve this either by restricting to Lie groups, where the Lie algebra ``\mathfrak{g}`` is a global tangent space and the cache can live there, or by keeping the cache in an ambient vector space and projecting back onto the manifold at every step, which either loses the vector-valued second moment or introduces a projection.
 
 ## The idea: a global tangent space for homogeneous spaces
 
@@ -33,7 +33,7 @@ which is the same space for every ``Y``. For the Stiefel manifold it has the spa
 \right\},
 ```
 
-which is what [`StiefelLieAlgHorMatrix`](@ref) stores — only ``A`` and ``B``, never the full ``N \times N`` matrix. The analogue for the Grassmann manifold is [`GrassmannLieAlgHorMatrix`](@ref).
+which is what [`StiefelLieAlgHorMatrix`](@ref) stores: only ``A`` and ``B``, never the full ``N \times N`` matrix. The analogue for the Grassmann manifold is [`GrassmannLieAlgHorMatrix`](@ref).
 
 **This is the key point of the paper.** The Adam cache is kept in ``\mathfrak{g}^\mathrm{hor}``, a fixed vector space that does not depend on the current iterate. Coordinate-wise operations are meaningful there, so the Adam update can be written down unchanged. And because
 
@@ -41,7 +41,7 @@ which is what [`StiefelLieAlgHorMatrix`](@ref) stores — only ``A`` and ``B``, 
 \dim{}St(n, N) = \dim\mathfrak{g}^{\mathrm{hor},Y} = \dim\mathfrak{g}^\mathrm{hor} = n(N - n) + \tfrac{1}{2}n(n-1),
 ```
 
-no dimensions are added anywhere and **no projection is needed** — unlike approaches that carry the cache in ``\mathbb{R}^{N \times n} \times \mathfrak{so}(n)``.
+no dimensions are added anywhere and **no projection is needed**, unlike approaches that carry the cache in ``\mathbb{R}^{N \times n} \times \mathfrak{so}(n)``.
 
 ## The algorithm
 
@@ -58,7 +58,7 @@ Y^{(t+1)}        &\gets \Lambda^{(t+1)}E &&
 \end{aligned}
 ```
 
-Only the first, second and last two lines are new relative to a Euclidean optimizer; `update` and `velocity` — that is, the *definition* of Adam, momentum or plain gradient descent — are untouched.
+Only the first, second and last two lines are new relative to a Euclidean optimizer; `update` and `velocity`, that is, the *definition* of Adam, momentum or plain gradient descent, are untouched.
 
 ### The Riemannian gradient
 
@@ -72,7 +72,7 @@ For the Stiefel manifold with the canonical metric ``g_Y(V_1, V_2) = \mathrm{Tr}
 
 ### The lift to the global tangent space
 
-Maps ``T_Y\mathcal{M} \to \mathfrak{g}^\mathrm{hor}``. It is the composition of two isomorphisms — ``\Omega: T_Y\mathcal{M} \to \mathfrak{g}^{\mathrm{hor},Y}``,
+Maps ``T_Y\mathcal{M} \to \mathfrak{g}^\mathrm{hor}``. It is the composition of two isomorphisms: ``\Omega: T_Y\mathcal{M} \to \mathfrak{g}^{\mathrm{hor},Y}``,
 
 ```math
 \Omega(V_Y) = \left(\mathbb{I} - \tfrac{1}{2}YY^T\right)V_YY^T - YV_Y^T\left(\mathbb{I} - \tfrac{1}{2}YY^T\right),
@@ -86,7 +86,7 @@ A classical retraction maps ``T_Y\mathcal{M} \to \mathcal{M}``. Here the argumen
 
 Two choices ship with the package: [`Geodesic`](@ref), the closed-form geodesic of the Stiefel manifold, and [`Cayley`](@ref), the Cayley transform. Both exploit the sparsity of ``\mathfrak{g}^\mathrm{hor}``: a horizontal lift factors as ``\bar{B} = B'(B'')^T`` into two ``N\times{}2n`` matrices ([`lift_factors`](@ref)), so the only matrix function either of them evaluates is on a ``2n\times{}2n`` argument.
 
-For [`Geodesic`](@ref) that function is ``\mathfrak{A}(X) = \sum_{n\geq1} X^{n-1}/n!``, and *how* it is evaluated is a choice in its own right — the argument ``X`` has norm ``\approx\|\bar{B}\|^2/4``, so summing the series directly loses everything to cancellation once the step is large. [`Geodesic`](@ref) therefore takes an [`AbstractExponentialAlgorithm`](@ref); the default [`ScaledSquaring`](@ref) is accurate at every lift norm and needs only matrix products and reductions, while [`NativePade`](@ref) provides an independent cross-check on the same footing. The [Retractions](@ref) page has the theory of the two retractions; the [Exponential Algorithms](@ref) page has the five algorithms and the measurements that separate them.
+For [`Geodesic`](@ref) that function is ``\mathfrak{A}(X) = \sum_{n\geq1} X^{n-1}/n!``, and *how* it is evaluated is a choice in its own right: the argument ``X`` has norm ``\approx\|\bar{B}\|^2/4``, so summing the series directly loses everything to cancellation once the step is large. [`Geodesic`](@ref) therefore takes an [`AbstractExponentialAlgorithm`](@ref); the default [`ScaledSquaring`](@ref) is accurate at every lift norm and needs only matrix products and reductions, while [`NativePade`](@ref) provides an independent cross-check on the same footing. The [Retractions](@ref) page has the theory of the two retractions; the [Exponential Algorithms](@ref) page has the five algorithms and the measurements that separate them.
 
 Note that the section is *not* recomputed at every step. It is built once, when the optimizer is initialized (the ``QR`` decomposition above), and thereafter parallel-transported along the optimization trajectory by `update_section`.
 
@@ -121,17 +121,17 @@ The lines are those of the Stiefel manifold one by one; only what [`rgrad(::Symp
 
 If ``\mathcal{M}`` is a vector space ``\mathcal{V}`` then ``\mathcal{M} \equiv T_Y\mathcal{M} \equiv \mathfrak{g}^\mathrm{hor} = \mathcal{V}``, the distinct element is ``E = \mathbb{O}``, `rgrad` and `global_rep` are the identity, and the extended retraction is addition. The algorithm above collapses to textbook Adam. This is why the same [`Adam`](@ref), [`MomentumMethod`](@ref) and `GradientMethod` in this package work on a plain `Array` and on a [`StiefelManifold`](@ref) without any change on the caller's side: the method supplies `update` and `velocity`, the parameter type supplies everything else.
 
-The construction is not specific to Adam either. Any first-order method whose cache is a vector space element — RMSProp, AdaGrad, BFGS — generalizes the same way, and it applies to any homogeneous space, including the [`GrassmannManifold`](@ref) and the symplectic Stiefel and Grassmann manifolds.
+The construction is not specific to Adam either. Any first-order method whose cache is a vector space element (RMSProp, AdaGrad, BFGS) generalizes the same way, and it applies to any homogeneous space, including the [`GrassmannManifold`](@ref) and the symplectic Stiefel and Grassmann manifolds.
 
 ## The numerical experiment
 
-The paper validates all of this by training a vision transformer on MNIST and Fashion-MNIST — 16 transformer blocks, 7 attention heads, the projection matrices ``W^Q_i, W^K_i, W^V_i`` of the multi-head attention layers constrained to ``St(7, 49)`` — and finds that the unconstrained baseline does not learn at all while the three Stiefel runs do, with [`Adam`](@ref) fastest among them. Constraining the projections is what makes the network trainable: with 16 blocks and none of the usual remedies (layer normalization, dropout, regularization, pre-training) the gradient that reaches the early blocks dies, whereas an orthonormal ``Y`` neither amplifies nor damps what passes through a block.
+The paper validates all of this by training a vision transformer on MNIST and Fashion-MNIST (16 transformer blocks, 7 attention heads, the projection matrices ``W^Q_i, W^K_i, W^V_i`` of the multi-head attention layers constrained to ``St(7, 49)``) and finds that the unconstrained baseline does not learn at all while the three Stiefel runs do, with [`Adam`](@ref) fastest among them. Constraining the projections is what makes the network trainable: with 16 blocks and none of the usual remedies (layer normalization, dropout, regularization, pre-training) the gradient that reaches the early blocks dies, whereas an orthonormal ``Y`` neither amplifies nor damps what passes through a block.
 
-The experiment does not live here. It needs an image data set, and `GeometricOptimizers` is a library for scientific machine learning that should not pull one into its documentation build. The scripts that run it — on the CPU, on an NVIDIA GPU and on Apple silicon — the results of a 500-epoch run on an RTX 4090, and the figures for the training loss, the test accuracy and the drift off the manifold are all in the companion package [GMLDatasets.jl](https://juliagni.github.io/GMLDatasets.jl/latest/homogeneous_spaces_experiment/).
+The experiment does not live here. It needs an image data set, and `GeometricOptimizers.jl` is a library for scientific machine learning that should not pull one into its documentation build. The scripts that run it (on the CPU, on an NVIDIA GPU and on Apple silicon), the results of a 500-epoch run on an RTX 4090, and the figures for the training loss, the test accuracy and the drift off the manifold are all in the companion package [`GMLDatasets.jl`](https://juliagni.github.io/GMLDatasets.jl/latest/homogeneous_spaces_experiment/).
 
 ## The optimizer framework, step by step
 
-In this section we present the general Optimizer framework used in `GeometricOptimizers`. For more information on the particular steps involved in this consult the documentation on the various optimizer methods such as the gradient optimizer, the momentum optimizer and the [Adam optimizer](@ref "The Adam Optimizer"), and the documentation on [retractions](@ref "Retractions").
+In this section we present the general Optimizer framework used in `GeometricOptimizers.jl`. For more information on the particular steps involved in this consult the documentation on the various optimizer methods such as the gradient optimizer, the momentum optimizer and the [Adam optimizer](@ref "The Adam Optimizer"), and the documentation on [retractions](@ref "Retractions").
 
 During *optimization* we aim at changing the neural network parameters in such a way to minimize the loss function. A loss function assigns a scalar value to the weights that [parametrize the neural network](@extref GeometricMachineLearning Structure-Preserving-Neural-Networks):
 
@@ -150,7 +150,7 @@ Main.definition(raw"Given a neural network ``\mathcal{NN}`` parametrized by ``\T
 ```
 
 The past history of the optimization is stored in the [`OptimizerState`](@ref), and the scratch a
-single step needs in the optimizer cache. [`GeometricMachineLearning`](@extref
+single step needs in the optimizer cache. [`GeometricMachineLearning.jl`](@extref
 GeometricMachineLearning :doc:`index`) wraps both in an optimizer of its own, which walks the
 parameter tree of a neural network; the pieces this page describes are what it walks it with.
 
@@ -187,7 +187,7 @@ When introducing the notion of a [global tangent space](@ref "Global Tangent Spa
 
 [^1]: By the *adjoint operation* ``\mathrm{ad}_A:\mathfrak{g}\to\mathfrak{g}`` for an element ``A\in{}G`` we mean ``B \mapsto A^{-1}BA``.
 
-The two steps together are performed as `global_rep` in `GeometricOptimizers.` So we lift to ``\mathfrak{g}^\mathrm{hor}``:
+The two steps together are performed as `global_rep` in `GeometricOptimizers.jl`. So we lift to ``\mathfrak{g}^\mathrm{hor}``:
 
 ```math
 \mathtt{global\_rep}: T_Y\mathcal{M} \to \mathfrak{g}^\mathrm{hor},

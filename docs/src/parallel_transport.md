@@ -194,7 +194,7 @@ In this chapter we introduced our \textit{optimizer framework} which will be use
     \mathrm{Retraction}: \mathfrak{g}^\mathrm{hor} \to G.
 \end{equation*}
 
-We further discussed what the operations \texttt{rgrad}, \texttt{global\_rep} and ``Retraction'' look like in practice and concluded by introducing the concept of \textit{parallel transport}. The presentation was accompanied by code snippets that demonstrate the application interface of \texttt{GeometricOptimizers} throughout the chapter.
+We further discussed what the operations \texttt{rgrad}, \texttt{global\_rep} and ``Retraction'' look like in practice and concluded by introducing the concept of \textit{parallel transport}. The presentation was accompanied by code snippets that demonstrate the application interface of \texttt{GeometricOptimizers.jl} throughout the chapter.
 
 \begin{comment}
 ```

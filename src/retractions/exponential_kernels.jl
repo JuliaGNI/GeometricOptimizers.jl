@@ -65,11 +65,11 @@ The ``[6/6]`` Padé approximant with the denominator applied by
 [`SimpleSolvers.LU`](@extref), factorized once and back-substituted for each right-hand side.
 
 !!! warning "CPU only, and column by column"
-    `SimpleSolvers`' `LinearSolver` is built around a single right-hand-side vector, so the
+    The `LinearSolver` of `SimpleSolvers.jl` is built around a single right-hand-side vector, so the
     factorization is reused across the ``2n`` columns but each column is a separate `ldiv!`. The
     solver holds a host vector, so this kernel does not run on a device array either.
 
-The package already depends on `SimpleSolvers`, so this is the solve available without reaching for
+The package already depends on `SimpleSolvers.jl`, so this is the solve available without reaching for
 LAPACK directly. Issue #67 asks what it costs against [`PadeLAPACKLU`](@ref), which is the same
 factorization with all the columns in one call;
 [The kernel, the denominator and the balancing](@ref) has the result.

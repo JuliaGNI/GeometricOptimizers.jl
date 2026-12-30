@@ -1,6 +1,6 @@
 ## Linesearches for Optimizers
 
-In `GeometricOptimizers` we typically build the search direction by applying the inverse [Hessian](@extref SimpleSolvers Hessians) to the negative gradient. When starting at ``x_k`` we take:
+In `GeometricOptimizers.jl` we typically build the search direction by applying the inverse [Hessian](@extref SimpleSolvers Hessians) to the negative gradient. When starting at ``x_k`` we take:
 
 ```math
     p_k = -H_{x_k}^{-1}(\nabla_{x_k}f),
@@ -86,7 +86,7 @@ nothing # hide
     A line search only ever returns a step ``\alpha \geq 0``, so it can minimise ``f^\mathrm{ls}``
     only along a direction that *descends*. The test is ``\nabla{}f\cdot{}p < 0``, and the Newton
     direction ``p = -H^{-1}\nabla{}f`` passes it wherever ``H`` is positive definite. Started from
-    ``x_0 = (0, 0.1, 0.2)`` — where ``f''`` is about ``-6`` in every component — this same
+    ``x_0 = (0, 0.1, 0.2)``, where ``f''`` is about ``-6`` in every component, this same
     construction gives ``(f^\mathrm{ls})'(0) = +6.45`` and a *concave* ``f^\mathrm{ls}``, which no
     quadratic fit can minimise;
     [`SimpleSolvers.Quadratic`](@extref) reports `LINESEARCH_NO_DESCENT` on it without taking a
@@ -109,7 +109,7 @@ p₁ = ∂fˡˢ∂α(0.)
 using SimpleSolvers: bracket_minimum_with_fixed_point, compute_new_iterate! # hide
 params = (x = state.x, state = state)
 # the second return value: the bracket's *right* end. The first is the left end, which is the
-# fixed point the bracketing starts from, i.e. `0.` here — and `p₂` divides by `α₀²`.
+# fixed point the bracketing starts from, i.e. `0.` here, and `p₂` divides by `α₀²`.
 α₀ = bracket_minimum_with_fixed_point(ls_obj, params, 0.)[2]
 @assert α₀ > 0. # hide
 y = fˡˢ(α₀)

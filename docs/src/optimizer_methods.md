@@ -23,7 +23,7 @@ where addition has to be replaced with appropriate operations in the manifold ca
 [^2]: In the manifold case the expression ``-\eta\cdot\mathrm{gradient}`` is an element of the [global tangent space](@ref "Global Tangent Spaces") ``\mathfrak{g}^\mathrm{hor}`` and a retraction maps from ``\mathfrak{g}^\mathrm{hor}``. We then still have to compose it with the [updated global section](@ref "Parallel Transport") ``\Lambda^{(t)}``.
 
 A method carries no learning rate: it produces a *direction*, and how far to go along it is a
-[`SimpleSolvers.LinesearchMethod`](@extref) — [`Static`](@extref SimpleSolvers.Static) for a fixed
+[`SimpleSolvers.LinesearchMethod`](@extref): [`Static`](@extref SimpleSolvers.Static) for a fixed
 step, [`DecayingStatic`](@ref) for one that decays.
 
 ```@example optimizer_methods
@@ -35,7 +35,7 @@ method = GradientMethod()
 
 What a method *does* hold between steps is its [`OptimizerState`](@ref), built from the method and
 the parameters it will be applied to. The parameters may be a vector, one of the manifolds, or a
-whole set of network parameters — a `NetworkParameters`, which is what the rest of this ecosystem
+whole set of network parameters, i.e. a `NetworkParameters`, which is what the rest of this ecosystem
 keeps them in and the only shape a *set* arrives in:
 
 ```@example optimizer_methods
@@ -45,8 +45,8 @@ state = OptimizerState(method, weight)
 typeof(state)
 ```
 
-For gradient descent that state is trivial — the direction is the gradient itself, scaled by ``-\eta``
-— so there is nothing in it to look at. The two methods below are where it starts to matter.
+For gradient descent that state is trivial: the direction is the gradient itself, scaled by ``-\eta``,
+so there is nothing in it to look at. The two methods below are where it starts to matter.
 
 ## The Momentum Optimizer
 
@@ -128,7 +128,7 @@ GeometricOptimizers.second_moment(state).A
 The problem with generalizing Adam to manifolds is that the Hadamard product ``\odot`` and the
 other element-wise operations (``/``, ``\sqrt{}`` and ``+``) are coordinate-dependent: changing the
 basis changes the update, so these operations do not define intrinsic operations on tangent vectors.
-`GeometricOptimizers` applies them for [`Adam`](@ref) in the
+`GeometricOptimizers.jl` applies them for [`Adam`](@ref) in the
 [global tangent space representation](@ref "Global Tangent Spaces"), which moves the choice of
 basis into the choice of a section; the warning below says what that leaves open. A similar
 approach is shown in [kong2023momentum](@cite).
@@ -194,7 +194,7 @@ W_t \gets -\frac{m_1}{\sqrt{m_2 + \delta}}.
 ```
 
 So the whole matrix gets one adaptive learning rate instead of one per coordinate, and the second
-moment carries no direction — which is what the method is named for. It is a reproduction of a
+moment carries no direction, which is what the method is named for. It is a reproduction of a
 published algorithm, and which of it and [`Adam`](@ref) reaches a lower loss depends on the
 objective, the step size and the number of steps.
 
@@ -207,13 +207,13 @@ By default, ``\lVert\bar{G}\rVert^2`` is the norm of that horizontal lift. This 
 quantity naturally available to the optimizer and avoids another gradient evaluation.
 `ScalarMomentAdam(; ambient_norm = true)` instead uses the squared Frobenius norm of the ambient
 Euclidean gradient ``\nabla{}L``, as the source does. These norms come from different views of the
-Stiefel manifold — as a homogeneous quotient and as an embedded matrix manifold — and need not agree.
+Stiefel manifold, as a homogeneous quotient and as an embedded matrix manifold, and need not agree.
 
 !!! info "Why the source is Cayley-specific"
     A retraction is a two-argument map: its update depends on both the current point and a tangent
     vector at that point. Algorithm 2 specializes this map to the Cayley retraction and evaluates the
     resulting implicit equation with two fixed-point iterations. Its step-length cap guarantees that
-    this iteration is a contraction. `GeometricOptimizers` separates the optimizer from the
+    this iteration is a contraction. `GeometricOptimizers.jl` separates the optimizer from the
     retraction, evaluates [`Cayley`](@ref) directly, and enforces admissible step lengths through
     [`GeometricOptimizers.step_αmax`](@ref); consequently any [`AbstractRetraction`](@ref) may be used.
 
@@ -245,8 +245,8 @@ below.
 15  X_{k+1} ← Y^s
 ```
 
-Lines 8–10 are its equation (2), and lines 12–15 are ``s`` fixed-point iterations of its equation (5)
-— its closed-form Cayley transform (3) written implicitly. Line 11 *enforces* the contraction
+Lines 8–10 are its Equation (2), and lines 12–15 are ``s`` fixed-point iterations of its Equation (5),
+which is its closed-form Cayley transform (3) written implicitly. Line 11 *enforces* the contraction
 condition of its Theorem 1, and does so conservatively rather than exactly: the theorem asks for
 ``\alpha \in (0, \min\{1, 2/\lVert{}W\rVert\})``, while line 11 at ``q = 0.5`` caps ``\alpha`` at
 ``1/(\lVert{}W\rVert + \varepsilon)``, half of that bound, and puts the learning rate ``l`` where
@@ -268,11 +268,11 @@ For a single `Y::StiefelManifold{T}`, ``Y \in \mathbb{R}^{N\times{}n}``, at iter
 | ``\mathcal{G}(X_k)`` | horizontal lift in ``\mathfrak{g}^\mathrm{hor}`` | `gradient_array(cache)`, i.e. `global_rep(section(state), ∇L)` |
 | ``M_{k+1}`` | horizontal lift | `cache.m₁`, `state.m₁`, bias-corrected |
 | ``v_{k+1}`` | scalar | `cache.m₂`, `state.m₂`, bias-corrected |
-| ``\hat{m}``, ``\hat{v}`` | — | absorbed into the bias-corrected storage |
+| ``\hat{m}``, ``\hat{v}`` | none | absorbed into the bias-corrected storage |
 | ``r`` | scalar | `cache.m̃₂ = √(m₂ + δ)`; the ``(1-\beta_1^k)`` half is absorbed |
 | ``W_k`` | horizontal lift | `-direction(cache)` |
 | ``\alpha`` | scalar | the line search's step length, capped by [`GeometricOptimizers.step_αmax`](@ref) |
-| lines 12–15 | — | [`update_section!`](@ref)`(section, α⋅direction, retraction)` |
+| lines 12–15 | none | [`update_section!`](@ref)`(section, α⋅direction, retraction)` |
 | ``\varepsilon`` | scalar | `method.δ` |
 | ``k`` | iteration counter | `state.iterations` |
 
@@ -286,9 +286,9 @@ and line 9 is ``W = \hat{m}/\sqrt{\hat{v}+\varepsilon}``. Lines 9 and 10 divide 
 
 #### The source's projection *is* `global_rep`
 
-Algorithm 2 spends three of its lines building the tangent-space projection it needs — an auxiliary
+Algorithm 2 spends three of its lines building the tangent-space projection it needs: an auxiliary
 matrix ``\hat{W} = ZY^T - \frac{1}{2}Y(Y^TZY^T)``, its skew-symmetrization ``W = \hat{W} - \hat{W}^T``
-and the projection ``\pi_{T_Y}(Z) = WY`` (its equation (2)). None of it has to be implemented here,
+and the projection ``\pi_{T_Y}(Z) = WY`` (its Equation (2)). None of it has to be implemented here,
 because that map is [`GeometricOptimizers.Ω`](@ref) and its conjugate is
 [`global_rep`](@ref). Writing ``\hat{W} = (\mathbb{I} - \frac{1}{2}YY^T)ZY^T``,
 
@@ -308,14 +308,14 @@ and conjugating by the global section ``\lambda(Y) = [\,Y \mid \lambda\,]`` give
 | ``Y^TW\lambda`` | ``-(\lambda^TZ)^T`` | ``-B^T`` |
 | ``\lambda^TW\lambda`` | ``\mathbb{O}`` | the zero block |
 
-which is exactly `global_rep(GlobalSection(Y), Z)` — for *any* ``Z``, tangent or not. So
+which is exactly `global_rep(GlobalSection(Y), Z)`, for *any* ``Z``, tangent or not. So
 ``W = \lambda(Y)\bar{G}\lambda(Y)^T`` for ``\bar{G} = `` `global_rep(λY, Z)`, the source's ``W_k`` *is*
 the horizontal lift the first-order caches already receive their gradient in, and its ``\pi_{T_Y}(Z)``
 is that lift read back at ``Y``. `test/manifold_optimizers/scalar_moment_adam_optimizer.jl` pins the identity numerically against a
 literal transcription of the source's formula, so it cannot silently stop holding.
 
-What the source needs those lines for a *second* time — re-projecting the momentum onto the tangent
-space at the new iterate, its equation (6) — is [`update_section!`](@ref)'s job here, and that one is
+What the source needs those lines for a *second* time (re-projecting the momentum onto the tangent
+space at the new iterate, its Equation (6)) is [`update_section!`](@ref)'s job here, and that one is
 a genuine departure: transport by the global section and transport by re-projection agree for a Lie
 group and differ on a proper homogeneous space.
 
@@ -379,8 +379,8 @@ of the whole set, and [`Optimizer`](@ref) does not take one.
 [`OptimizerState`](@ref). Their docstrings are on the [reference page](@ref GeometricOptimizers), where every docstring in the
 package is rendered once; the names above link to them.
 
-Taking a step with one of these over the parameter tree of a *neural network* is
-[`GeometricMachineLearning`](@extref GeometricMachineLearning :doc:`index`)'s job: it wraps an
+Taking a step with one of these over the parameter tree of a *neural network* is the job of
+[`GeometricMachineLearning.jl`](@extref GeometricMachineLearning :doc:`index`): it wraps an
 [`OptimizerState`](@ref) and a cache in an optimizer of its own and walks the tree with them. The
 framework it does that within is described [here](@ref "The optimizer framework, step by step").
 

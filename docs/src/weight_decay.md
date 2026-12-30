@@ -101,8 +101,8 @@ cache and state; `OptimizerState(AdamWithEuclideanDecay(), ps)` returns an [`Ada
 ## Which line search
 
 The decay is applied to the *direction*, and the line search then scales that direction by its
-``\alpha``, so the decay per step is ``\alpha\lambda``. That is deliberate — it is how
-[loshchilov2019decoupled](@cite) couples the decay to the learning-rate schedule and nothing else —
+``\alpha``, so the decay per step is ``\alpha\lambda``. That is deliberate (it is how
+[loshchilov2019decoupled](@cite) couples the decay to the learning-rate schedule and nothing else),
 but it means the choice of line search is part of the method's semantics rather than a performance
 knob. See [`default_linesearch`](@ref):
 
@@ -128,12 +128,12 @@ Euclidean penalty has something to act on again. Whether the decay vanishes is t
 about the iterates, and it has to be asked of each method separately.
 
 That distinction matters because manifold-flavoured optimizers for large language models are an
-active area — Mano ([gu2026mano](@cite)) projects the momentum onto the tangent space of the
+active area: Mano ([gu2026mano](@cite)) projects the momentum onto the tangent space of the
 parameters and constrains it on a rotational oblique manifold, and the paper compares Mano with
 AdamW and Muon, memory and compute cost included. This package takes the other route, following
 [Brantner:2023](@cite): the constraint is part of the model, maintained at every
 iterate, rather than a projection wrapped around an essentially unconstrained solution. Its cost
-is kept down in the retraction instead — [`cayley`](@ref) needs only a ``2n\times{}2n`` solve, not
+is kept down in the retraction instead: [`cayley`](@ref) needs only a ``2n\times{}2n`` solve, not
 an SVD or a QR decomposition of the full weight.
 
 ## The name
@@ -143,8 +143,8 @@ The qualifier in `AdamWithEuclideanDecay` describes the decay, ``\lambda{}x``; t
 ## Two unrelated decays
 
 Three names in this package contain the word *decay*, and only one of them decays weights. The
-collision is worth spelling out, because the two that are easiest to confuse —
-[`AdamWithEuclideanDecay`](@ref) and [`AdamOptimizerWithDecay`](@ref) — differ in what they act on,
+collision is worth spelling out, because the two that are easiest to confuse,
+[`AdamWithEuclideanDecay`](@ref) and [`AdamOptimizerWithDecay`](@ref), differ in what they act on,
 in what parameterizes them, and in which half of the optimizer they live in.
 
 | | acts on | parameterized by | lives in | effect |
@@ -155,11 +155,11 @@ in what parameterizes them, and in which half of the optimizer they live in.
 Neither implies the other and they compose freely: a run may decay its weights, its learning rate,
 both, or neither. `AdamWithEuclideanDecay` has a *fixed* learning rate by default
 ([`default_linesearch`](@ref) gives it `Static`), and `AdamOptimizerWithDecay` never touches a
-weight — it is [`Adam`](@ref), which has no ``\lambda``.
+weight: it is [`Adam`](@ref), which has no ``\lambda``.
 
-### Where `GeometricMachineLearning`'s method belongs
+### Where the method of `GeometricMachineLearning.jl` belongs
 
-`GeometricMachineLearning` re-exports the `AdamOptimizerWithDecay` of this package. Its own method of
+`GeometricMachineLearning.jl` (GML) re-exports the `AdamOptimizerWithDecay` of this package. Its own method of
 that name stored ``\eta_1``, ``\eta_2``, ``n_\mathrm{epochs}`` alongside Adam's ``\rho_1``, ``\rho_2``,
 ``\delta``, and stepped by ``\eta_1\gamma^t`` with ``\gamma = \exp(\log(\eta_2/\eta_1)/n_\mathrm{epochs})``.
 Despite the name it was the **second** row of the table: an exponential decay of the learning rate,
@@ -177,9 +177,9 @@ The left column was GML's *code*; its docstring stated the reciprocal,
 it. The third row matters as much as the second: an equality of formulas is not an equality of
 schedules unless the two also count ``t`` alike, and both start at ``t = 1``.
 
-So migrating it here splits it across the two halves it was bundling —
+So migrating it here splits it across the two halves it was bundling,
 ``\rho_1``, ``\rho_2``, ``\delta`` to [`Adam`](@ref) and ``\eta_1``, ``\eta_2``,
-``n_\mathrm{epochs}`` to the line search — which is what [`AdamOptimizerWithDecay`](@ref) does under
+``n_\mathrm{epochs}`` to the line search, which is what [`AdamOptimizerWithDecay`](@ref) does under
 the original name, and GML has no copy of it. The name is all that carries
 over unchanged: GML derived the element type from ``\eta_1``, whose default was a `Float32` literal, and
 took the step sizes and moment coefficients positionally, so migrated call sites still need editing

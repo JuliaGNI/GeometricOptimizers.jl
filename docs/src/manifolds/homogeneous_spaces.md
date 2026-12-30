@@ -1,6 +1,6 @@
 # Homogeneous Spaces
 
-*Homogeneous spaces* are very important in `GeometricOptimizers` as we can generalize existing neural network optimizers from vector spaces to such homogenous spaces. They are intricately linked to the notion of a *Lie Group* and its *Lie Algebra*[^1].
+*Homogeneous spaces* are very important in `GeometricOptimizers.jl` as we can generalize existing neural network optimizers from vector spaces to such homogenous spaces. They are intricately linked to the notion of a *Lie Group* and its *Lie Algebra*[^1].
 
 [^1]: Recall that a Lie group is a manifold that also has group structure. We say that a Lie group ``G`` *acts* on a manifold ``\mathcal{M}`` if there is a map ``G\times\mathcal{M} \to \mathcal{M}`` such that ``(ab)x = a(bx)`` for ``a,b\in{}G`` and ``x\in\mathcal{M}``. For us the Lie algebra belonging to a Lie group, denoted by ``\mathfrak{g}``, is the tangent space to the identity element ``T_\mathbb{I}G``. 
 
@@ -33,7 +33,7 @@ We will refer to the isomorphism from ``T_Y\mathcal{M}`` to ``\mathfrak{g}^{\mat
 g_Y(\Delta_1, \Delta_2) = \langle\Omega(Y,\Delta_1),\Omega(Y,\Delta_2)\rangle\text{ for $\Delta_1,\Delta_2\in{}T_Y\mathcal{M}$.}
 ```
 
-Two examples of homogeneous spaces implemented in `GeometricOptimizers` are the [Stiefel manifold](@ref "The Stiefel Manifold") and the [Grassmann manifold](@ref "The Grassmann Manifold"). The Lie group ``SO(N)`` acts transitively on both of these manifolds, i.e. turns them into homogeneous spaces. We give its Lie algebra as an example here: 
+Two examples of homogeneous spaces implemented in `GeometricOptimizers.jl` are the [Stiefel manifold](@ref "The Stiefel Manifold") and the [Grassmann manifold](@ref "The Grassmann Manifold"). The Lie group ``SO(N)`` acts transitively on both of these manifolds, i.e. turns them into homogeneous spaces. We give its Lie algebra as an example here: 
 
 ```@eval
 Main.example(raw"The Lie algebra of ``SO(N)`` are the skew-symmetric matrices ``\mathfrak{so}(N):=\{V\in\mathbb{R}^{N\times{}N}:V^T + V = 0\}`` and the canonical metric associated with it is simply ``(V_1,V_2)\mapsto\frac{1}{2}\mathrm{Tr}(V_1^TV_2)``.")
@@ -64,7 +64,7 @@ T_YSt(n,N)=\{BY : B\in\mathfrak{g}\} = \{\Delta\in\mathbb{R}^{N\times{}n}: \Delt
 
 where the last equality[^2] can be established through the isomorphism:
 
-[^2]: Note that we can easily check ``\{BY : B\in\mathfrak{g}\} \subset \{\Delta\in\mathbb{R}^{N\times{}n}: \Delta^TY + Y^T\Delta = \mathbb{O}\}.`` The isomorphism is used to proof ``\{\Delta\in\mathbb{R}^{N\times{}n}: \Delta^TY + Y^T\Delta = \mathbb{O}\} \subset \{BY : B\in\mathfrak{g}\}`` as ``\Omega(\Delta)\in\mathfrak{g}^{\mathrm{hor},Y}\subset\mathfrak{g}`` and ``\Delta = \Omega(\Delta)Y.``
+[^2]: Note that we can easily check ``\{BY : B\in\mathfrak{g}\} \subset \{\Delta\in\mathbb{R}^{N\times{}n}: \Delta^TY + Y^T\Delta = \mathbb{O}\}.`` The isomorphism is used to prove ``\{\Delta\in\mathbb{R}^{N\times{}n}: \Delta^TY + Y^T\Delta = \mathbb{O}\} \subset \{BY : B\in\mathfrak{g}\}`` as ``\Omega(\Delta)\in\mathfrak{g}^{\mathrm{hor},Y}\subset\mathfrak{g}`` and ``\Delta = \Omega(\Delta)Y.``
 
 ```math
 \Omega: T_YSt(n, N) \to \mathfrak{g}^{\mathrm{hor}, Y}, \Delta \mapsto (\mathbb{I} - \frac{1}{2}YY^T)\Delta{}Y^T - Y\Delta^T(\mathbb{I} - \frac{1}{2}YY^T).
@@ -76,7 +76,7 @@ That this is an isomorphism can be easily checked:
     \Omega(\Delta)Y = (\mathbb{I} - \frac{1}{2}YY^T)\Delta - \frac{1}{2}Y\Delta^TY = \Delta.
 ```
 
-This isomorphism is implemented in `GeometricOptimizers`:
+This isomorphism is implemented in `GeometricOptimizers.jl`:
 
 ```@example omega_metric
 using GeometricOptimizers # hide
@@ -187,7 +187,7 @@ We can also define the Grassmann manifold based on the Stiefel manifold since el
     Y_1 \sim Y_2 \iff \exists{}C\in{}SO(n)\text{ s.t. }Y_1C = Y_2.
 ```
 
-In `GeometricOptimizers` elements of the Grassmann manifold are drawn the same way as elements of the Stiefel manifold:
+In `GeometricOptimizers.jl` elements of the Grassmann manifold are drawn the same way as elements of the Stiefel manifold:
 
 ```@example
 using GeometricOptimizers # hide

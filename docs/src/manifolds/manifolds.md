@@ -1,6 +1,6 @@
 # (Matrix) Manifolds
 
-Manifolds are topological spaces that locally look like vector spaces. In the following we restrict ourselves to finite-dimensional smooth[^1] manifolds. In this section we routinely denote points on a manifold by lower case letters like ``x, y`` and ``z`` if we speak about general properties and by upper case letters like ``A`` and ``B`` if we talk about specific examples of matrix manifolds. All manifolds that can be used to build neural networks in `GeometricOptimizers`, such as the [Stiefel manifold](@ref "The Stiefel Manifold") and the [Grassmann manifold](@ref "The Grassmann Manifold") are matrix manifolds.
+Manifolds are topological spaces that locally look like vector spaces. In the following we restrict ourselves to finite-dimensional smooth[^1] manifolds. In this section we routinely denote points on a manifold by lower case letters like ``x, y`` and ``z`` if we speak about general properties and by upper case letters like ``A`` and ``B`` if we talk about specific examples of matrix manifolds. All manifolds that can be used to build neural networks in `GeometricOptimizers.jl`, such as the [Stiefel manifold](@ref "The Stiefel Manifold") and the [Grassmann manifold](@ref "The Grassmann Manifold") are matrix manifolds.
 
 [^1]: *Smooth* here means ``C^\infty``.
 
@@ -8,13 +8,13 @@ Manifolds are topological spaces that locally look like vector spaces. In the fo
 Main.definition(raw"A **finite-dimensional smooth manifold** of dimension ``n`` is a second-countable Hausdorff space ``\mathcal{M}`` for which ``\forall{}x\in\mathcal{M}`` we can find a neighborhood ``U``, that contains ``x,`` and a corresponding homeomorphism ``\varphi_U:U\cong{}W\subset\mathbb{R}^n`` where ``W`` is an open subset. The homeomorphisms ``\varphi_U`` are referred to as *coordinate charts*. If two such coordinate charts overlap, i.e. if ``U_1\cap{}U_2\neq\{\}``, then the map ``\varphi_{U_2}\circ\varphi_{U_1}^{-1}`` has to be ``C^\infty`` on ``varphi_{U_1}(U_1\cap{}U_2).`` We call the collection of coordinate charts ``\{\varphi_U\}_{U\subset\mathcal{M}}`` an **atlas** for ``\mathcal{M}.``")
 ```
 
-One example of a manifold that is also important for `GeometricOptimizers` is the Lie group[^2] of orthonormal matrices ``SO(N)``. Before we can proof that ``SO(N)`` is a manifold we first need the *preimage theorem*.
+One example of a manifold that is also important for `GeometricOptimizers.jl` is the Lie group[^2] of orthonormal matrices ``SO(N)``. Before we can prove that ``SO(N)`` is a manifold we first need the *preimage theorem*.
 
 [^2]: Lie groups are manifolds that also have a *group structure*, i.e. there is an operation ``\mathcal{M}\times\mathcal{M}\to\mathcal{M},(a,b)\mapsto{}ab`` s.t. ``(ab)c = a(bc)`` and  there exists a neutral element``e\mathcal{M}`` s.t. ``ae`` = ``a`` ``\forall{}a\in\mathcal{M}`` as well as an (for every ``a``) inverse element ``a^{-1}`` s.t. ``a(a^{-1}) = e``. The neutral element ``e`` we refer to as ``\mathbb{I}`` when dealing with matrix manifolds.
 
 ## The Preimage Theorem
 
-The preimage theorem is crucial for treating the specific manifolds that are part of `GeometricOptimizers`; the preimage theorem gives spaces like the [Stiefel manifold](@ref "The Stiefel Manifold") the structure of a manifold. Before we can state the preimage theorem we need another definition:
+The preimage theorem is crucial for treating the specific manifolds that are part of `GeometricOptimizers.jl`; the preimage theorem gives spaces like the [Stiefel manifold](@ref "The Stiefel Manifold") the structure of a manifold. Before we can state the preimage theorem we need another definition:
 
 ```@eval
 Main.definition(raw"Consider a smooth mapping ``g: \mathcal{M}\to\mathcal{N}`` from one manifold to another. A point ``y\in\mathcal{N}`` is called **regular point of ``g``** if ``\forall{}x\in{}g^{-1}\{y\}`` the map ``T_xg:T_x\mathcal{M}\to{}T_{y}\mathcal{N}`` is surjective.")
@@ -31,7 +31,7 @@ Main.theorem(raw"Consider a smooth map ``g:\mathcal{M}\to\mathcal{N}`` from one 
 ```
 
 ```@eval
-Main.proof(raw"Because ``\mathcal{N}`` has manifold structure we can find a chart ``\psi_U:U\to\mathbb{R}^m`` for some neighborhood ``U`` that contains ``y``. We further consider a point ``x\in{}g^{-1}\{y\}`` and a chart around it ``\varphi_V:V\to\mathbb{R}^{m+n}``. By the implicit function theorem we can then find a mapping ``h`` that turns ``\psi_U\circ{}g\circ\varphi_V^{-1}`` into a projection ``(x_1, \ldots, x_{n+m}) \mapsto (x_{n+1}, \ldots, x_{n+m})``. We now consider the neighborhood ``V_1\times\{0\} = \varphi(V \cup f^{-1}\{y\})`` for ``\varphi(V) = V_1\times{}V_2`` with the coordinate chart ``(x_1, \ldots, x_n) \mapsto \varphi(x_1, \ldots, x_n, 0, \ldots, 0).`` As this map is also smooth by the implicit function theorem this proofs our assertion.")
+Main.proof(raw"Because ``\mathcal{N}`` has manifold structure we can find a chart ``\psi_U:U\to\mathbb{R}^m`` for some neighborhood ``U`` that contains ``y``. We further consider a point ``x\in{}g^{-1}\{y\}`` and a chart around it ``\varphi_V:V\to\mathbb{R}^{m+n}``. By the implicit function theorem we can then find a mapping ``h`` that turns ``\psi_U\circ{}g\circ\varphi_V^{-1}`` into a projection ``(x_1, \ldots, x_{n+m}) \mapsto (x_{n+1}, \ldots, x_{n+m})``. We now consider the neighborhood ``V_1\times\{0\} = \varphi(V \cup f^{-1}\{y\})`` for ``\varphi(V) = V_1\times{}V_2`` with the coordinate chart ``(x_1, \ldots, x_n) \mapsto \varphi(x_1, \ldots, x_n, 0, \ldots, 0).`` As this map is also smooth by the implicit function theorem this proves our assertion.")
 ```
 
 We now give some examples of manifolds that can be constructed this way:
@@ -41,10 +41,10 @@ Main.example(raw"The group ``SO(N)`` is a Lie group (i.e. has manifold structure
 ```
 
 ```@eval
-Main.proof(raw"The vector space ``\mathbb{R}^{N\times{}N}`` clearly has manifold structure. The group ``SO(N)`` is equivalent to one of the level sets of the mapping: ``g:\mathbb{R}^{N\times{}N}\to\mathcal{S}(N), A\mapsto{}A^TA - \mathbb{I}``, i.e. it is the component of ``f^{-1}\{\mathbb{I}\}`` that contains ``\mathbb{I}``; the image of ``f`` is contained in ``\mathcal{S}(N),`` the symmetric matrices of size ``N\times{}N.`` We still need to proof that ``\mathbb{I}`` is a regular point of ``g``, i.e. that for ``A\in{}SO(N)`` the mapping ``T_Ag`` is surjective. This means that ``\forall{}B\in\mathcal{S}(N)`` ``\exists{}C\in\mathbb{R}^{N\times{}N}`` s.t. ``C^TA + A^TC = B``. The element ``C=\frac{1}{2}AB\in\mathcal{R}^{N\times{}N}`` satisfies this property. The dimension of ``SO(N)`` is ``N(N-1)/2`` as ``\mathrm{dim}(\mathcal{S}(N))=N(N+1)/2.``")
+Main.proof(raw"The vector space ``\mathbb{R}^{N\times{}N}`` clearly has manifold structure. The group ``SO(N)`` is equivalent to one of the level sets of the mapping: ``g:\mathbb{R}^{N\times{}N}\to\mathcal{S}(N), A\mapsto{}A^TA - \mathbb{I}``, i.e. it is the component of ``f^{-1}\{\mathbb{I}\}`` that contains ``\mathbb{I}``; the image of ``f`` is contained in ``\mathcal{S}(N),`` the symmetric matrices of size ``N\times{}N.`` We still need to prove that ``\mathbb{I}`` is a regular point of ``g``, i.e. that for ``A\in{}SO(N)`` the mapping ``T_Ag`` is surjective. This means that ``\forall{}B\in\mathcal{S}(N)`` ``\exists{}C\in\mathbb{R}^{N\times{}N}`` s.t. ``C^TA + A^TC = B``. The element ``C=\frac{1}{2}AB\in\mathcal{R}^{N\times{}N}`` satisfies this property. The dimension of ``SO(N)`` is ``N(N-1)/2`` as ``\mathrm{dim}(\mathcal{S}(N))=N(N+1)/2.``")
 ```
 
-Similarly we can also proof: 
+Similarly we can also prove:
 
 ```@eval
 Main.example(raw"The sphere ``S^n:=\{x\in\mathbb{R}^{n+1}: x^Tx = 1\}`` is a manifold of dimension ``n``.")
@@ -241,7 +241,7 @@ Coordinate charts on this manifold can be constructed in a straightforward manne
 
 ## Library functions
 
-[`Manifold`](@ref), [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) — the last two are the
+[`Manifold`](@ref), [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref); the last two are the
 two manifolds this package implements, and `rand` on either of them draws a random point. Their docstrings are on the [reference page](@ref GeometricOptimizers), where every docstring in the package is rendered once; the names above link to them.
 
 ```@raw latex
