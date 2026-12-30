@@ -1,5 +1,5 @@
 - **Mathematical errors and typos in the manifold and topology pages are corrected.** No code changes.
   - The proof of the preimage theorem intersects the chart domain with the fiber, ``V \cap g^{-1}\{y\}``, in place of a union, names the theorem's map ``g`` throughout, defines the chart ``\varphi`` it uses and takes its inverse as the local parametrization.
-  - The proof that ``SO(N)`` is a manifold takes the fiber of ``g(A) = A^TA - \mathbb{I}`` over ``\mathbb{O}``, not over ``\mathbb{I}``, and checks surjectivity of ``T_Ag`` on that whole fiber.
+  - The proof that ``SO(N)`` is a manifold takes the fiber of ``g(A) = A^TA - \mathbb{I}`` over ``\mathbb{O}``, not over ``\mathbb{I}``, checks surjectivity of ``T_Ag`` on that whole fiber ``O(N)``, and obtains ``SO(N)`` as its component that contains ``\mathbb{I}``.
   - Malformed index-set braces in two proofs of the topology page are closed, the proof that a compact subset of a Hausdorff space is closed requires ``z\in{}U_z`` and ``y\in{}U_{z,y}``, and the line search figure of the Newton optimizer has an alt text describing it.
   - The `bishop1980tensor` reference separates its two authors with `and`.
