@@ -1,10 +1,11 @@
 # The standard test set
 
-`test/verification/standard.jl` runs eleven problems with known minimum values under eleven columns, a
-method with its line search, in `Float32` and `Float64`. `Newton` and the two columns
-`GradientMethod core`, which solve an `OptimizationProblem`, run on the seven problems on a `Vector`
-only, so there are 218 cells. The test compares each cell with the reference table
-`test/verification/standard_reference.csv`. The problems are in
+`test/verification/standard.jl` runs eleven problems with known minimum values under twelve columns,
+a method with its line search or least-squares solver, in `Float32` and `Float64`. `Newton` and the
+two columns `GradientMethod core`, which solve an `OptimizationProblem`, run on the seven problems
+on a `Vector` only, and `LevenbergMarquardt` runs on problems with a residual (`network`) through
+`ParameterLeastSquaresProblem`, so there are 220 cells. The test compares each cell with the
+reference table `test/verification/standard_reference.csv`. The problems are in
 `test/helpers/standard_problems.jl`, and the columns, the runner and the comparison in
 `test/helpers/standard_cells.jl`.
 
@@ -42,10 +43,10 @@ machine first, and compare with that table.
 | field | meaning |
 |:--|:--|
 | `problem`, `column`, `eltype` | the key of the cell |
-| `code` | the first that holds of `ERROR` (an exception, named in `comment`), `G`, `F`, `X` (the test on the gradient, on the change of the objective, on the change of the iterate), `MAXITERS` (the iteration cap) and `STOPPED` (a stop at a non-finite value); in the columns `GradientMethod core`, `G` for `SUCCESS` and the name of the return code otherwise |
+| `code` | the first that holds of `ERROR` (an exception, named in `comment`), `G`, `F`, `X` (the test on the gradient, on the change of the objective, on the change of the iterate), `MAXITERS` (the iteration cap) and `STOPPED` (a stop at a non-finite value); in the columns `GradientMethod core` and `LevenbergMarquardt`, `G` for `SUCCESS` and the name of the return code otherwise |
 | `solved` | the objective is within `√eps(T) · max(1, abs(f(x₀)))` of the minimum value, whatever `code` is |
 | `iterations` | the iterations of the solve |
-| `f_evals`, `f_repeated`, `f_dual`, `g_evals` | the calls of the objective, those of them at a point that the solve had evaluated before, the calls of the objective with dual numbers (the Hessian of `Newton`), and the calls of the gradient |
+| `f_evals`, `f_repeated`, `f_dual`, `g_evals` | the calls of the objective (or residual for `LevenbergMarquardt`), those of them at a point that the solve had evaluated before, the calls with dual numbers (the Hessian of `Newton` and the Jacobian of `LevenbergMarquardt`), and the calls of the gradient |
 | `ferror`, `gnorm`, `heldout` | the error of the objective divided by its scale, the norm of the Riemannian gradient, and the error of `network` on held-out points; the comparison does not read them |
 | `unstable`, `unstable_counts`, `perturbed_solved`, `platform` | the flags below |
 | `comment` | the name of an exception, the second local minimum of `rosenbrock10` where a solve ends there, or the text set by hand for `platform` |
@@ -56,9 +57,10 @@ A cell with a code `G`, `F` or `X` and `solved = false` reports convergence away
 
 The script makes 72 perturbed runs of each cell. Eight begin from a point with each entry moved by one
 unit in the last place, and an entry 0 by `eps(T)`. The other 64 begin from the start itself, and move
-each value of the objective and each entry of the gradient by one unit in the last place down, not at
-all, or up, with equal probability. The move depends on the seed of the run and on the point only, so
-a repeated evaluation returns the same value. Evaluations with dual numbers stay exact.
+each value of the objective, each entry of the gradient and (for problems with a residual) each entry
+of the residual by one unit in the last place down, not at all, or up, with equal probability. The
+move depends on the seed of the run and on the point only, so a repeated evaluation returns the same
+value. Evaluations with dual numbers stay exact.
 
 - **`unstable`**: rounding decides the outcome. The script sets it where one of the 72 perturbed runs
   changes `code` or `solved`, or changes `iterations` by more than one.

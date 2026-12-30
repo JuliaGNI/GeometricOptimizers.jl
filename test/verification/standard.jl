@@ -1,6 +1,6 @@
-# The standard test set: eleven problems with known minimum values × eleven columns of a method and its
-# line search × the element types of `REAL_ELTYPES`, compared with the reference table
-# `test/verification/standard_reference.csv`.
+# The standard test set: eleven problems with known minimum values × twelve columns of a method and its
+# line search or least-squares solver × the element types of `REAL_ELTYPES`, compared with the reference
+# table `test/verification/standard_reference.csv`.
 #
 # The table records what the code does, right or wrong. `scripts/standard/update_reference.jl`
 # regenerates it, and `scripts/standard/README.md` says what its flags mean and what a pull request
@@ -227,6 +227,43 @@ const BFGS_COLUMN = StandardColumn("BFGS", BFGS(), T -> Backtracking(T), 200, fa
         @test (F.primal, F.repeated, F.dual) == (3, 1, 0)
         F(ForwardDiff.Dual.([0.0, 1.0], 1.0))
         @test (F.primal, F.repeated, F.dual) == (3, 1, 1)
+
+        R = CountedResidual(v -> 2 .* v)
+        res = zeros(2)
+        ps = NetworkParameters((θ = [0.0, 1.0],))
+        R(res, ps, nothing)
+        @test res == [0.0, 2.0]
+        ps.θ[2] = 2.0
+        R(res, ps, nothing)
+        @test (R.primal, R.repeated, R.dual) == (2, 0, 0)
+        R(res, NetworkParameters((θ = [-0.0, 2.0],)), nothing)
+        @test (R.primal, R.repeated, R.dual) == (3, 1, 0)
+        dres = similar(ForwardDiff.Dual.([0.0, 1.0], 1.0))
+        R(dres, NetworkParameters((θ = ForwardDiff.Dual.([0.0, 1.0], 1.0),)), nothing)
+        @test (R.primal, R.repeated, R.dual) == (3, 1, 1)
+    end
+
+    @testset "The LevenbergMarquardt residual_only column" begin
+        lm_col = standard_column("LevenbergMarquardt")
+        @test lm_col.residual_only
+        @test !lm_col.vector_only
+        @test lm_col.max_iterations == 200
+        # Skips problems with `residual === nothing`
+        only_lm = run_standard_cells(;
+            problems = (standard_problem("quadratic"), standard_problem("network")),
+            columns = (lm_col,), eltypes = REAL_ELTYPES)
+        @test length(only_lm) == 2
+        @test all(c -> c.problem == "network" && c.column == "LevenbergMarquardt", only_lm)
+        for c in only_lm
+            @test c.code == "G"
+            @test c.solved
+            @test c.iterations <= 200
+            @test c.f_evals > 0
+            @test c.f_repeated == 0
+            @test c.f_dual > 0
+            @test c.g_evals == 0
+            @test !ismissing(c.heldout)
+        end
     end
 
     @testset "A false report of convergence" begin
@@ -376,13 +413,20 @@ const CELLS = run_standard_cells()
 const REFERENCE = read_table(STANDARD_REFERENCE)
 
 @testset "The table" begin
-    @test [(c.name, c.max_iterations, c.vector_only) for c in STANDARD_COLUMNS] == [
-        ("GradientMethod Backtracking", 200, false), ("BFGS Backtracking", 200, false),
-        ("DFP Backtracking", 200, false), ("LBFGS Backtracking", 200, false),
-        ("BFGS StrongWolfe", 200, false), ("BFGS Bisection", 200, false),
-        ("MomentumMethod Static", 1000, false), ("Adam Static", 1000, false),
-        ("Newton default", 200, true), ("GradientMethod core", 200, true),
-        ("GradientMethod core Backtracking", 200, true)]
+    @test [(c.name, c.max_iterations, c.vector_only, c.residual_only)
+           for c in STANDARD_COLUMNS] == [
+        ("GradientMethod Backtracking", 200, false, false),
+        ("BFGS Backtracking", 200, false, false),
+        ("DFP Backtracking", 200, false, false),
+        ("LBFGS Backtracking", 200, false, false),
+        ("BFGS StrongWolfe", 200, false, false),
+        ("BFGS Bisection", 200, false, false),
+        ("MomentumMethod Static", 1000, false, false),
+        ("Adam Static", 1000, false, false),
+        ("Newton default", 200, true, false),
+        ("GradientMethod core", 200, true, false),
+        ("GradientMethod core Backtracking", 200, true, false),
+        ("LevenbergMarquardt", 200, false, true)]
     for T in REAL_ELTYPES
         for name in ("GradientMethod", "BFGS", "DFP", "LBFGS")
             ls = standard_column("$name Backtracking").linesearch(T)
@@ -393,15 +437,21 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         end
     end
     for cells in (CELLS, REFERENCE)
-        @test length(cells) == (11 * 8 + 7 * 3) * 2 == 218
+        @test length(cells) == (11 * 8 + 7 * 3 + 1) * 2 == 220
         core = filter(c -> startswith(c.column, "GradientMethod core"), cells)
         @test length(core) == 28
         @test all(c -> c.f_repeated == 0, core)
         # a success away from the minimum value says that the gradient test holds there
         @test all(c -> c.code != "G" || c.solved || !isempty(c.comment), core)
+        lm = filter(c -> c.column == "LevenbergMarquardt", cells)
+        @test length(lm) == 2
+        @test all(
+            c -> c.problem == "network" && c.code == "G" && c.solved &&
+                 c.iterations <= 200 && c.f_repeated == 0 && c.g_evals == 0,
+            lm)
         @test allunique(cell_key.(cells))
         @test !any(c -> c.code == "ERROR", cells)
-        @test count(c -> !ismissing(c.heldout), cells) == 22
+        @test count(c -> !ismissing(c.heldout), cells) == 24
         @test all(c -> ismissing(c.heldout) == (c.problem != "network"), cells)
         # `StrongWolfe` can try two step lengths near the round-off floor that round to one point
         @test [cell_key(c)
@@ -587,6 +637,24 @@ end
             @test ForwardDiff.value(q.f(T)(dual)) === ForwardDiff.value(p.f(T)(dual))
             @test ForwardDiff.value.(q.g(T)(dual)) == ForwardDiff.value.(p.g(T)(dual))
         end
+
+        # Residual noise on `network`: 1-ULP primal nudges across 64 seeds, reproducible per
+        # (point, seed), and exact on dual evaluations.
+        pnet = standard_problem("network")
+        net_points = [T.(NETWORK_START) .+ T(0.05) .* T.(randn(Xoshiro(300 + i), 9))
+                      for i in 1:10]
+        res_exact(q) = reduce(vcat, q.residual(T).(net_points))
+        @test shares(moves(res_exact(pnet), res_exact(noisy(pnet, 1))))
+        @test allunique([[res_exact(pnet)];
+                         [res_exact(noisy(pnet, seed)) for seed in 1:64]])
+        r1 = noisy(pnet, 1).residual(T)
+        for v in net_points
+            @test r1(v) == r1(copy(v)) == noisy(pnet, 1).residual(T)(v)
+            @test ForwardDiff.jacobian(r1, v) == ForwardDiff.jacobian(pnet.residual(T), v)
+            dual = ForwardDiff.Dual.(v, one(T))
+            @test ForwardDiff.value.(r1(dual)) == ForwardDiff.value.(pnet.residual(T)(dual))
+        end
+        @test noisy(p, 1).residual === nothing
     end
 
     for T in REAL_ELTYPES

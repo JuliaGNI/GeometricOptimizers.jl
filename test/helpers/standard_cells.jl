@@ -17,20 +17,30 @@ include(joinpath(@__DIR__, "standard_problems.jl"))
 const STANDARD_REFERENCE = joinpath(@__DIR__, "..", "verification", "standard_reference.csv")
 
 """
-    StandardColumn(name, algorithm, linesearch, max_iterations, vector_only)
+    StandardColumn(name, algorithm, linesearch, max_iterations, vector_only; residual_only = false)
 
 One column of the standard test set. `linesearch(T)` builds the line search in the element type of
 the iterate, and gives `nothing` for the default of the method.
 
-An `algorithm` that holds a line search of GeometricSolvers runs as an `OptimizationProblem`, every
-other one in an `Optimizer`; see [`solve_cell`](@ref).
+An `algorithm` that holds a line search of GeometricSolvers runs as an `OptimizationProblem`, a
+`GeometricSolvers.NonlinearMethod` runs as a `ParameterLeastSquaresProblem` on problems with a
+residual (`residual_only = true`), and every other one runs in an `Optimizer`; see
+[`solve_cell`](@ref).
 """
-struct StandardColumn{A <: OptimizerMethod, L}
+struct StandardColumn{A, L}
     name::String
     algorithm::A
     linesearch::L
     max_iterations::Int
     vector_only::Bool
+    residual_only::Bool
+end
+
+function StandardColumn(name::String, algorithm::A, linesearch::L,
+        max_iterations::Int, vector_only::Bool;
+        residual_only::Bool = false) where {A, L}
+    StandardColumn{A, L}(name, algorithm, linesearch, max_iterations, vector_only,
+        residual_only)
 end
 
 expanding_backtracking(T) = Backtracking(T; expand = true)
@@ -39,9 +49,10 @@ standard_fixed_step(T) = Static(T(1e-3))
 """
     STANDARD_COLUMNS
 
-The eleven columns of the standard test set, all with the default retraction. `Newton` and the two
+The twelve columns of the standard test set, all with the default retraction. `Newton` and the two
 columns `GradientMethod core`, which solve an `OptimizationProblem`, run on the problems on a `Vector`
-only. The first of these two has the default line search of `GradientMethod`.
+only. The first of these two has the default line search of `GradientMethod`. `LevenbergMarquardt`
+runs on problems with a residual (`residual_only = true`) through `ParameterLeastSquaresProblem`.
 """
 const STANDARD_COLUMNS = (
     StandardColumn(
@@ -59,7 +70,11 @@ const STANDARD_COLUMNS = (
         GeometricOptimizers.core_method(Float64, GradientMethod()), T -> nothing, 200, true),
     StandardColumn("GradientMethod core Backtracking",
         GradientMethod(; linesearch = GeometricSolvers.Backtracking(; expand = true)),
-        T -> nothing, 200, true)
+        T -> nothing, 200, true),
+    StandardColumn("LevenbergMarquardt",
+        GeometricSolvers.GaussNewton(;
+            globalization = GeometricSolvers.LevenbergMarquardt()),
+        T -> nothing, 200, false; residual_only = true)
 )
 
 standard_column(name) = only(filter(c -> c.name == name, STANDARD_COLUMNS))
@@ -114,6 +129,35 @@ function (c::CountedGradient)(h, v)
 end
 
 """
+    CountedResidual(r)
+
+An in-place residual `R!(res, ps, p)` wrapping a flat residual `r(v)` that counts primal, repeated,
+and dual residual evaluations, matching [`CountedObjective`](@ref).
+"""
+mutable struct CountedResidual{R} <: Function
+    r::R
+    primal::Int
+    repeated::Int
+    dual::Int
+    seen::Set{Vector{Float64}}
+end
+
+CountedResidual(r) = CountedResidual(r, 0, 0, 0, Set{Vector{Float64}}())
+
+function (c::CountedResidual)(res, ps, p)
+    v = flat_storage(ps)
+    if eltype(v) <: AbstractFloat
+        c.primal += 1
+        point = Float64.(v) .+ 0.0
+        point in c.seen ? (c.repeated += 1) : push!(c.seen, point)
+    else
+        c.dual += 1
+    end
+    copyto!(res, c.r(v))
+    return res
+end
+
+"""
     StandardCell
 
 One row of the reference table: the outcome and the cost of one solve.
@@ -121,10 +165,12 @@ One row of the reference table: the outcome and the cost of one solve.
 - `code` is the first of `ERROR`, `G`, `F`, `X`, `MAXITERS` and `STOPPED` that holds: an exception,
   the gradient test, the test on the change of the objective, the test on the change of the iterate,
   the iteration cap, or none of them, which is a stop at a non-finite value. A solve of an
-  `OptimizationProblem` gives `G` for `SUCCESS` and the name of its return code otherwise.
+  `OptimizationProblem` or `ParameterLeastSquaresProblem` gives `G` for `SUCCESS` and the name of
+  its return code otherwise.
 - `solved` says whether the objective is within `√eps(T) · fscale` of the minimum, whatever `code` is.
-- `f_evals`, `f_repeated`, `f_dual` and `g_evals` count the calls of the objective, those at a repeated
-  point, those with dual numbers, and the calls of the gradient.
+- `f_evals`, `f_repeated`, `f_dual` and `g_evals` count the calls of the objective (or residual for
+  a `ParameterLeastSquaresProblem`), those at a repeated point, those with dual numbers, and the
+  calls of the gradient.
 - `ferror` is `(f(x) − fmin) / fscale`, `gnorm` the norm of the Riemannian gradient, and `heldout` the
   held-out error of `network`, `missing` for every other problem. The comparison reads none of them.
 - `unstable` marks a cell whose outcome a perturbed run changes, see [`moved`](@ref),
@@ -167,9 +213,11 @@ is_converged_code(code) = code in ("G", "F", "X")
 
 """
     solve_cell(algorithm, column, T, x, F, G)
+    solve_cell(algorithm::GeometricSolvers.NonlinearMethod, column, T, x, R, m, g_exact)
 
-Solve from `x`, with the element type `T`, for the counted objective `F` and gradient `G`. Return the
-solution, and the code, the iterations and the norm of the gradient of the cell.
+Solve from `x`, with the element type `T`, for the counted objective `F` and gradient `G` (or the
+counted residual `R` of length `m` and exact gradient `g_exact` for a least-squares method). Return
+the solution, and the code, the iterations and the norm of the gradient of the cell.
 """
 function solve_cell(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) where {T}
     opt = Optimizer(x, F; ∇F! = G, algorithm,
@@ -191,6 +239,15 @@ function solve_cell(algorithm::GradientMethod{<:GeometricSolvers.LineSearch}, co
     code = s.code === GeometricOptimizers.SUCCESS ? "G" : string(s.code)
     (; x, code, s.iterations, s.gnorm)
 end
+function solve_cell(algorithm::GeometricSolvers.NonlinearMethod, column,
+        ::Type{T}, x, R::CountedResidual, m::Int, g_exact) where {T}
+    ps₀ = x isa NetworkParameters ? x : NetworkParameters((θ = x,))
+    prob = ParameterLeastSquaresProblem(R, m)
+    ps, s = solve(prob, ps₀, algorithm; max_iterations = column.max_iterations)
+    v = flat_storage(ps)
+    code = s.code === GeometricOptimizers.SUCCESS ? "G" : string(s.code)
+    (; x = ps, code, iterations = Int(s.iterations), gnorm = Float64(norm(g_exact(v))))
+end
 
 """
     run_cell(p, column, T; raw = p.raw(T))
@@ -202,6 +259,35 @@ the cell. A solve that throws gives the code `ERROR` with the name of the except
 The global generator is seeded before the solve, because a `GlobalSection` completes its frame from it.
 """
 function run_cell(p::StandardProblem, column::StandardColumn, ::Type{T}; raw = p.raw(T)) where {T}
+    if column.algorithm isa GeometricSolvers.NonlinearMethod
+        r_fn = p.residual === nothing ?
+               throw(ArgumentError("$(column.name) requires a problem with a residual")) :
+               p.residual(T)
+        R = CountedResidual(r_fn)
+        function lsq_cell(code; kw...)
+            StandardCell(;
+                problem = p.name, column = column.name, eltype = string(T), code,
+                f_evals = R.primal, f_repeated = R.repeated, f_dual = R.dual, g_evals = 0,
+                kw...)
+        end
+        try
+            seed!(1234)
+            x₀ = p.point(copy(raw))
+            m = length(r_fn(flat_storage(x₀)))
+            (; x, code, iterations, gnorm) = solve_cell(
+                column.algorithm, column, T, x₀, R, m, p.g(T))
+            v = flat_storage(x)
+            fx = p.f(T)(v)
+            fscale = p.fscale(T)
+            solved = isfinite(fx) && abs(fx - p.fmin(T)) ≤ sqrt(eps(T)) * fscale
+            return lsq_cell(code; solved, iterations, ferror = (fx - p.fmin(T)) / fscale,
+                gnorm, heldout = p.heldout === nothing ? missing : p.heldout(v),
+                comment = is_converged_code(code) && !solved ? p.remark(v) : "")
+        catch e
+            e isa InterruptException && rethrow()
+            return lsq_cell("ERROR"; comment = string(nameof(typeof(e))))
+        end
+    end
     F, G = CountedObjective(p.f(T)), CountedGradient(p.g(T))
     function cell(code; kw...)
         StandardCell(; problem = p.name, column = column.name, eltype = string(T), code,
@@ -255,9 +341,10 @@ end
 """
     noisy(p, seed)
 
-The problem `p` with rounding noise: [`nudge`](@ref) moves each value of the objective and each entry
-of the gradient down, not at all or up, with equal probability. The move is a function of `seed` and
-of the point, so a repeated call at a point returns the same value. A call with dual numbers is exact.
+The problem `p` with rounding noise: [`nudge`](@ref) moves each value of the objective, each entry
+of the gradient, and (where `p.residual !== nothing`) each entry of the residual down, not at all or
+up, with equal probability. The move is a function of `seed` and of the point, so a repeated call at
+a point returns the same value. A call with dual numbers is exact.
 """
 function noisy(p::StandardProblem, seed)
     is_primal(v) = eltype(v) <: AbstractFloat
@@ -276,7 +363,17 @@ function noisy(p::StandardProblem, seed)
             map(a -> nudge(a, rand(rng, 0:2)), exact(v))
         end
     end
-    StandardProblem(p.name, p.raw, p.point, p.x₀, f, g, p.fmin, p.fscale, p.residual,
+    residual = p.residual === nothing ? nothing :
+               function (T)
+        exact = p.residual(T)
+        function (v)
+            is_primal(v) || return exact(v)
+            # a stream apart from those of the objective and the gradient
+            rng = Xoshiro(point_hash(v, seed + 2000))
+            map(a -> nudge(a, rand(rng, 0:2)), exact(v))
+        end
+    end
+    StandardProblem(p.name, p.raw, p.point, p.x₀, f, g, p.fmin, p.fscale, residual,
         p.heldout, p.remark)
 end
 
@@ -295,7 +392,8 @@ end
     perturbed_runs(p, column, T)
 
 The 72 perturbed runs of a cell: eight from a start moved by [`perturb`](@ref), and 64 from its own
-start with the rounding noise of [`noisy`](@ref) in the objective and the gradient.
+start with the rounding noise of [`noisy`](@ref) in the objective, the gradient and (where present)
+the residual.
 """
 function perturbed_runs(p::StandardProblem, column::StandardColumn, ::Type{T}) where {T}
     vcat(start_runs(p, column, T), noise_runs(p, column, T))
@@ -338,15 +436,17 @@ end
 """
     run_standard_cells(; problems, columns, eltypes, marked = false)
 
-Run every problem × column × element type, the columns with `vector_only` on the problems on a
-`Vector` only, and return the cells. With `marked = true`, each cell also runs its
-[`perturbed_runs`](@ref) and carries the three fields that they decide.
+Run every problem × column × element type, skipping columns with `vector_only` on non-`Vector`
+problems and columns with `residual_only` on problems without a residual, and return the cells. With
+`marked = true`, each cell also runs its [`perturbed_runs`](@ref) and carries the three fields that
+they decide.
 """
 function run_standard_cells(; problems = STANDARD_PROBLEMS, columns = STANDARD_COLUMNS,
         eltypes = REAL_ELTYPES, marked = false)
     cells = StandardCell[]
     for p in problems, T in eltypes, column in columns
         column.vector_only && !(p.x₀(T) isa Vector) && continue
+        column.residual_only && p.residual === nothing && continue
         c = run_cell(p, column, T)
         push!(cells, marked ? mark(c, perturbed_runs(p, column, T)) : c)
     end
