@@ -49,8 +49,9 @@ init_method_state(_, geo, pt) = nothing
 """
     reset_method!!(state, method)
 
-Reset `state.method_state` to its initial values at the start of a new `solve!`. Not called by
-`step!!(solver, p)`, so minibatch training preserves moments across steps.
+Reset `state.method_state` to its initial values at the start of a new `solve!`. A `step!!(solver, p)`
+that changes the parameters alone does not reset it, so minibatch training preserves moments across
+steps.
 """
 reset_method!!(state, _) = state
 

@@ -71,15 +71,19 @@ method's default):
 | [`ScalarMomentAdam`](@ref) | `Static(1e-3)` | `Ambient(; transport = RotationTransport())` | `Ambient`, `Lift` | section-invariant; default `Ambient` holds no ``N \times N`` `GlobalSection` |
 | [`FactoredStiefelAdam`](@ref) | `Static(1e-3)` | ambient from `(metric, transport)` | `StiefelManifold` only | section-free and left ``O(M)``-equivariant; supports `ProjectionTransport`, `DifferentiatedCayleyTransport`, and `RotationTransport` |
 
-[`MomentumMethod`](@ref) resets its momentum (`p ← 0`) and retries with steepest descent if a
-searching line search rejects the momentum direction. [`ScalarMomentAdam`](@ref) accepts an optional
+[`MomentumMethod`](@ref) retries with steepest descent if a searching line search rejects the
+momentum direction. A step taken there restarts the momentum from `p = 0`, and a failed retry keeps
+the momentum as it was. [`ScalarMomentAdam`](@ref) accepts an optional
 `α_max` keyword that caps the step length by `α_max / (riemannian_norm(geo, pt, ξ) + δ)`, and
 computes `ambient_norm = true` from the already-held Euclidean gradient without an extra gradient
 evaluation.
 
 `solve!(solver)` and `solve!(solver, x, p)` reset the method state before starting a fresh solve.
 `step!!(solver, p)` preserves the method state across calls so minibatch loops retain their moments
-and step counter.
+and step counter. A caller that changes a manifold leaf of `solver.state.x` between two steps resets
+the momentum or the tangent moments of that leaf, which belong to the tangent space at the old point.
+Where the iterate is a single manifold point, the whole method state is reset, with the step counter.
+A change of an array leaf keeps its moments.
 
 In exact arithmetic, `Lift(; retraction = Cayley())` and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` produce the same
@@ -113,7 +117,7 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start or at the next step |
+| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step |
 | `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``

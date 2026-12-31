@@ -270,8 +270,8 @@ and the direction is ``-p``.
 `linesearch` is the line search of a solve of an [`OptimizationProblem`](@ref): `Static`,
 `Backtracking`, `Bisection` or `StrongWolfe` of GeometricSolvers, whose numbers the solve converts to
 the element type of its iterate. `nothing` stands for `GeometricSolvers.Backtracking(; expand = true)`.
-When a searching line search rejects a momentum direction, the solve resets `p ← 0` and retries with
-steepest descent.
+When a searching line search rejects a momentum direction, the solve retries with steepest descent. A
+step taken there restarts the momentum from `p = 0`, and a failed retry keeps `p` as it was.
 
 `representation` is the [`GeometricOptimizers.Representation`](@ref) of a manifold solve of an
 [`OptimizationProblem`](@ref): [`GeometricOptimizers.Lift`](@ref) or

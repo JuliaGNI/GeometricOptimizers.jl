@@ -227,7 +227,7 @@ function accept!!(state, method::MomentumMethod, prob, p)
     end
     ms = state.method_state
     if !iszero(method.α) && !iszero(riemannian_norm(geo, pt, ms.p))
-        # Reset momentum to steepest descent and retry the line search along `-g_tan`.
+        # Retry the line search along steepest descent, `-g_tan`. Only a step taken there restarts `ms.p`.
         state.ξ = gradient_rep!!(state.ξ, geo, pt, g)
         state.ξ = scale!!(state.ξ, geo, -one(f))
         clear_trials!!(state)

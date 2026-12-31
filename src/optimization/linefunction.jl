@@ -34,9 +34,10 @@ end
 What a solve carries from step to step: the user-facing iterate view `x` backed by the internal
 geometry point `pt`, with its value `f` and Euclidean gradient `g`, which are valid where `held` is
 `true`; `needs_refresh`, which is `true` while a point refresh is pending; the tangent direction
-`ξ`; the geometry buffer object `geo`; the method-specific state `method_state`; the counters; and
-the reference values of the stop tests. `ad` is the preparation of an automatic gradient, or
-`nothing`.
+`ξ`; the geometry buffer object `geo`; the method-specific state `method_state`, with `prev_pt`, a copy
+of the point it belongs to, which shows a change of `x` by the caller (both are `nothing` for a method
+without state); the counters; and the reference values of the stop tests. `ad` is the preparation of
+an automatic gradient, or `nothing`.
 
 The two [`TrialRecord`](@ref GeometricOptimizers.trial!!)s, the trial point `y` (with its
 user-facing view `y_x`), reached with the step `yα` and retraction factors `y_step`, belong to the
