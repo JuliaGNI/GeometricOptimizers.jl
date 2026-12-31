@@ -82,7 +82,7 @@ end
 
         @test_throws supported entry(prob, x₀, GradientMethod())
     end
-    # Empty trees, mixed backends (mixed eltypes are refused by NetworkParameters itself and by _check_tree_leaf)
+    # Empty trees (mixed eltypes are refused by NetworkParameters itself and by _check_tree_leaf)
     @test_throws r"^ArgumentError: the leaves of a parameter set have one element type" NetworkParameters((
         a = Float32[1, 2], b = Float64[1, 2]))
     for bad_tree in (
