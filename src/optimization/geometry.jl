@@ -351,8 +351,16 @@ function _tree_geometry(nt::NamedTuple{K}, rep::Representation) where {K}
                 "mixed backends in `NetworkParameters` tree: $B and $b"))
         end,
         Val(K), leaves, nt)
-    grad_tmp = _tree_map(_tree_grad_tmp, Val(K), leaves, nt)
+    grad_tmp = _tree_grad_tmp_nt(Val(K), leaves, nt)
     TreeGeometry{T, typeof(leaves), typeof(grad_tmp)}(leaves, grad_tmp)
+end
+
+@generated function _tree_grad_tmp_nt(
+        ::Val{K}, leaves::NamedTuple{K}, nt::NamedTuple{K}) where {K}
+    vals = [:(_tree_grad_tmp(
+                getfield(leaves, $(QuoteNode(k))), getfield(nt, $(QuoteNode(k)))))
+            for k in K]
+    :(NamedTuple{K}(($(vals...),)))
 end
 
 _tree_grad_tmp(geo::EuclideanGeometry, x) = zero_vector(geo, x)
