@@ -1,6 +1,7 @@
 # 10-step oracle comparisons for first-order methods on the solve core against old-core
 # `TrainingOptimizer` (`MomentumMethod`, `DirectMomentum`, `Adam`, `AdamWithEuclideanDecay`,
-# `ScalarMomentAdam`, and `FactoredStiefelAdam`).
+# `ScalarMomentAdam`, and `FactoredStiefelAdam`), and the step with the cap switched off by
+# `α_max = Inf` in both cores.
 
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, GeometricSolvers, Lift, step!!
@@ -287,5 +288,35 @@ end
         _oracle_rayleigh_st_g!(g_f0, Y_f0_old, p_st)
         optimization_step!(Y_f0_old, opt_f0, g_f0)
         @test norm(s_f0.state.x.A - Y_f0_old.A) ≤ 64 * eps(T)
+    end
+end
+
+@testset "`α_max = Inf` switches the step cap off, $T" for T in REAL_ELTYPES
+    # `1e8` is above every step length here, so its step is the step without a cap.
+    fx = _make_oracle_fixtures(T, 8, 3, 402)
+    η = T(3)
+    for scale in (0.0, 3e-8, 1.0, 3e8)
+        p = (T(scale) .* fx.M, fx.W)
+        g = similar(fx.Y_st.A)
+        _oracle_rayleigh_st_g!(g, fx.Y_st, p)
+        for M in (DirectScalarMomentAdam, FactoredStiefelAdam)
+            Y_capped, Y_large, Y_inf = map((1.0, 1e8, Inf)) do α_max
+                Y = StiefelManifold(copy(fx.Y_st.A))
+                opt = TrainingOptimizer(Y; algorithm = M(; α_max), linesearch = η)
+                optimization_step!(Y, opt, g)
+                Y.A
+            end
+            @test all(isfinite, Y_inf) && Y_inf == Y_large
+            iszero(scale) || @test Y_inf != Y_capped
+        end
+
+        (Y_large, _), (Y_inf, st_inf) = map((1e8, Inf)) do α_max
+            s = init(OR_PROB_RAY_ST, fx.Y_st,
+                FactoredStiefelAdam(; α_max, linesearch = GeometricSolvers.Static(η)), p)
+            st = step!!(s)
+            (s.state.x.A, st)
+        end
+        @test all(isfinite, Y_inf) && Y_inf == Y_large
+        isone(scale) && @test st_inf.stepnorm > one(T)
     end
 end

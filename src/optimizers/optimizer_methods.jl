@@ -182,7 +182,7 @@ end
 function _check_positive(name, ::Type{T}, given) where {T}
     _check_not_bool(name, given)
     x = T(given)
-    isfinite(x) && x > 0 ||
+    x > 0 ||
         throw(ArgumentError(_range_message("$(name) must be positive", name, x, given)))
     nothing
 end
@@ -190,7 +190,8 @@ function _check_nonnegative(name, ::Type{T}, given) where {T}
     _check_not_bool(name, given)
     x = T(given)
     isfinite(x) && x ≥ 0 ||
-        throw(ArgumentError(_range_message("$(name) must be nonnegative", name, x, given)))
+        throw(ArgumentError(_range_message(
+            "$(name) must be finite and nonnegative", name, x, given)))
     nothing
 end
 function _range_message(text, name, x, given)
@@ -538,6 +539,8 @@ struct ScalarMomentAdam{
             (α_max isa Real && !(α_max isa Bool)) || throw(ArgumentError(
                 "`α_max` must be a finite positive real number or `nothing`, got a $(typeof(α_max))"))
             _check_positive("α_max", T, α_max)
+            isfinite(T(α_max)) || throw(ArgumentError(_range_message(
+                "α_max must be finite", "α_max", T(α_max), α_max)))
             T(α_max)
         end
         _check_core_linesearch(linesearch)
@@ -750,12 +753,12 @@ Y \gets \mathtt{cayley\_direct}(Y, \Delta).
 ``\mathcal{T}`` is the vector transport `transport` that carries ``B_1`` from the previous point.
 The ``\delta`` is outside the square root, as in [`Adam`](@ref) and [`FactoredStiefelAdam`](@ref);
 [`ScalarMomentAdam`](@ref) puts it inside. The cap ``\alpha_\mathrm{max}`` bounds the Frobenius norm
-of the step.
+of the step, and `α_max = Inf` switches it off.
 
-``0 \le \beta_1, \beta_2 < 1``, and ``\delta > 0`` and ``\alpha_\mathrm{max} > 0`` are finite; another
-value is an `ArgumentError`, also where the conversion of a coefficient to the element type of the
-parameters takes it out of its range. The coefficients carry no element type of the parameters, and
-the learning rate is the `linesearch` of [`TrainingOptimizer`](@ref), which is the only optimizer that
+``0 \le \beta_1, \beta_2 < 1``, ``\delta > 0`` and ``\alpha_\mathrm{max} > 0``; another value is an
+`ArgumentError`, also where the conversion of a coefficient to the element type of the parameters
+takes it out of its range. The coefficients carry no element type of the parameters, and the
+learning rate is the `linesearch` of [`TrainingOptimizer`](@ref), which is the only optimizer that
 steps this method. Only a single `StiefelManifold` is a leaf of it.
 
 ``\lVert{}D\rVert_F \approx 1``, so at the step size of [`Adam`](@ref), whose direction has

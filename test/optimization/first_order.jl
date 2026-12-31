@@ -234,10 +234,14 @@ end
             β₂ = bad_unit)
     end
     for bad_nonneg in (-1e-8, -1.0, NaN, Inf, -Inf)
-        @test_throws r"^ArgumentError: δ must be" Adam(; δ = bad_nonneg)
-        @test_throws r"^ArgumentError: δ must be" ScalarMomentAdam(; δ = bad_nonneg)
-        @test_throws r"^ArgumentError: δ must be" AdamWithEuclideanDecay(; δ = bad_nonneg)
-        @test_throws r"^ArgumentError: λ must be" AdamWithEuclideanDecay(; λ = bad_nonneg)
+        @test_throws r"^ArgumentError: δ must be finite and nonnegative$" Adam(;
+            δ = bad_nonneg)
+        @test_throws r"^ArgumentError: δ must be finite and nonnegative$" ScalarMomentAdam(;
+            δ = bad_nonneg)
+        @test_throws r"^ArgumentError: δ must be finite and nonnegative$" AdamWithEuclideanDecay(;
+            δ = bad_nonneg)
+        @test_throws r"^ArgumentError: λ must be finite and nonnegative$" AdamWithEuclideanDecay(;
+            λ = bad_nonneg)
     end
     # Reject `Bool` for numeric coefficients in both outer and inner constructors.
     bool_pat = r"^ArgumentError: .*not a Bool"
@@ -268,12 +272,23 @@ end
     @test ScalarMomentAdam(; δ = 0.0).δ === 0.0
     @test AdamWithEuclideanDecay(; δ = 0.0, λ = 0.0).λ === 0.0
 
-    # ScalarMomentAdam `α_max` validation (`α_max ≤ 0`, `NaN`, `Inf`, non-Real, `Bool`).
-    for bad_amax in (0.0, -0.0, -1.0, NaN, Inf, -Inf)
+    # `α_max` validation (`α_max ≤ 0`, `NaN`, `Inf`, non-Real, `Bool`). `ScalarMomentAdam` refuses
+    # `Inf`, because `nothing` switches its cap off.
+    for bad_amax in (0.0, -0.0, -1.0, NaN, -Inf)
         @test_throws r"^ArgumentError: α_max must be positive" ScalarMomentAdam(;
             α_max = bad_amax)
         @test_throws r"^ArgumentError: α_max must be positive" FactoredStiefelAdam(;
             α_max = bad_amax)
+    end
+    @test_throws r"^ArgumentError: α_max must be finite$" ScalarMomentAdam(; α_max = Inf)
+    @test_throws r"^ArgumentError: α_max = 1.0e300 is Inf in Float32, and α_max must be finite$" core_method(
+        Float32, ScalarMomentAdam(; α_max = 1e300))
+    # `FactoredStiefelAdam` and `DirectScalarMomentAdam` accept an infinite `α_max` or `δ`.
+    for M in (FactoredStiefelAdam, DirectScalarMomentAdam)
+        @test M(; α_max = Inf).α_max === Inf
+        @test M(; δ = Inf).δ === Inf
+        @test change_precision(Float32, M(; α_max = Inf)).α_max === Inf32
+        @test change_precision(Float32, M(; δ = Inf)).δ === Inf32
     end
     for bad_amax_type in (true, false, "1.0", :max)
         @test_throws r"^ArgumentError: `α_max`" ScalarMomentAdam(; α_max = bad_amax_type)
@@ -600,31 +615,43 @@ end
         ScalarMomentAdam(; linesearch = ls_st, representation = Lift()))
         s42 = init(PROB_PROC, Y42_0, m_42, C42_vert; rng = Xoshiro(42))
         step!!(s42)
+        ms42 = s42.state.method_state
+        if m_42 isa MomentumMethod
+            @test !iszero(ms42.p.v)
+        elseif m_42 isa Adam
+            @test !iszero(ms42.m₁.v) && !iszero(ms42.rms₂.v) && ms42.t == 1
+        else
+            @test !iszero(ms42.m₁.v) && !iszero(ms42.rms₂) && ms42.t == 1
+        end
         λ_42_before = copy(s42.state.pt.λ)
         copyto!(s42.state.x.A, Y42_rot.A)
         GeometricOptimizers.evaluate!!(s42)
         @test s42.state.pt.λ == λ_42_before
-        ms42 = s42.state.method_state
         if m_42 isa MomentumMethod
             @test iszero(ms42.p.v)
+        elseif m_42 isa Adam
+            @test iszero(ms42.m₁.v) && iszero(ms42.rms₂.v) && ms42.t == 0
         else
-            @test iszero(ms42.m₁.v) && ms42.t == 0
+            @test iszero(ms42.m₁.v) && iszero(ms42.rms₂) && ms42.t == 0
         end
     end
 
-    # Frame invalidation on `Ambient` `MomentumMethod` and `FactoredStiefelAdam`:
-    # `St(2, 2)` `I -> -I` and `St(4, 2)` `[I; 0] -> [0; I]`.
+    # Frame invalidation on `Ambient` `MomentumMethod`, `ScalarMomentAdam` and
+    # `FactoredStiefelAdam`: `St(2, 2)` `I -> -I` and `St(4, 2)` `[I; 0] -> [0; I]`.
     Y42_bot = StiefelManifold(T[0 0; 0 0; 1 0; 0 1])
     C42_gen = T[0.5 -1.2; 0.8 0.3; -0.4 0.7; 0.9 -0.6]
     for (Y_a0, Y_a1, C_a) in ((Y22_I, Y22_negI, C22), (Y42_0, Y42_bot, C42_gen))
         for m_amb in (
             MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Ambient()),
+            ScalarMomentAdam(; linesearch = ls_st),
             FactoredStiefelAdam(; linesearch = ls_st))
             sa = init(PROB_PROC, Y_a0, m_amb, C_a)
             step!!(sa)
             msa = sa.state.method_state
             if m_amb isa MomentumMethod
                 @test !iszero(msa.p)
+            elseif m_amb isa ScalarMomentAdam
+                @test msa.t == 1 && !iszero(msa.m₁) && !iszero(msa.rms₂)
             else
                 @test msa.t == 1 && (!iszero(msa.A₁) || !iszero(msa.K₁))
             end
@@ -632,6 +659,8 @@ end
             GeometricOptimizers.evaluate!!(sa)
             if m_amb isa MomentumMethod
                 @test iszero(msa.p)
+            elseif m_amb isa ScalarMomentAdam
+                @test iszero(msa.m₁) && iszero(msa.rms₂) && msa.t == 0
             else
                 @test iszero(msa.A₁) && iszero(msa.K₁) && iszero(msa.V_W) &&
                       iszero(msa.v_K) && msa.t == 0
@@ -686,6 +715,7 @@ end
         MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Lift()),
         MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Ambient()),
         Adam(; linesearch = ls_st, representation = Lift()),
+        ScalarMomentAdam(; linesearch = ls_st),
         FactoredStiefelAdam(; linesearch = ls_st))
         # (a) After step 1
         s_p1 = init(PROB_PROC, fx.Y_st, m_pres, fx.C; rng = Xoshiro(45))
@@ -705,6 +735,14 @@ end
         else
             @test ms_p1.t == 2
         end
+        if m_pres isa ScalarMomentAdam
+            s_p1_sma = init(PROB_PROC, fx.Y_st, m_pres, fx.C)
+            step!!(s_p1_sma)
+            ms_p1_sma = deepcopy(s_p1_sma.state.method_state)
+            @test !iszero(ms_p1_sma.m₁) && !iszero(ms_p1_sma.rms₂) && ms_p1_sma.t == 1
+            GeometricOptimizers.evaluate!!(s_p1_sma)
+            _assert_ms_equal(s_p1_sma.state.method_state, ms_p1_sma)
+        end
 
         # (b) After a drifting `reorthonormalize_every = 2` step
         s_re = init(PROB_PROC, Y_drifted, m_pres, fx.C;
@@ -714,7 +752,12 @@ end
         p_re_before = m_pres isa MomentumMethod ?
                       (m_pres.representation isa Lift ? copy(s_re.state.method_state.p.v) :
                        copy(s_re.state.method_state.p)) : nothing
+        ms_re_before = deepcopy(s_re.state.method_state)
         GeometricOptimizers.evaluate!!(s_re)
+        if m_pres isa ScalarMomentAdam
+            @test !iszero(ms_re_before.m₁) && !iszero(ms_re_before.rms₂)
+            _assert_ms_equal(s_re.state.method_state, ms_re_before)
+        end
         if m_pres isa MomentumMethod
             @test (m_pres.representation isa Lift ? s_re.state.method_state.p.v :
                    s_re.state.method_state.p) == p_re_before
@@ -737,9 +780,14 @@ end
         p_r5_before = m_pres isa MomentumMethod ?
                       (m_pres.representation isa Lift ? copy(s_r5.state.method_state.p.v) :
                        copy(s_r5.state.method_state.p)) : nothing
+        ms_r5_before = deepcopy(s_r5.state.method_state)
         cnt_r5[] = 0
         s_r5.p = (C_alt, cnt_r5, 100, T(NaN))
         GeometricOptimizers.evaluate!!(s_r5)
+        if m_pres isa ScalarMomentAdam
+            @test !iszero(ms_r5_before.m₁) && !iszero(ms_r5_before.rms₂)
+            _assert_ms_equal(s_r5.state.method_state, ms_r5_before)
+        end
         if m_pres isa MomentumMethod
             @test (m_pres.representation isa Lift ? s_r5.state.method_state.p.v :
                    s_r5.state.method_state.p) == p_r5_before
@@ -859,6 +907,19 @@ end
         @test st_nr.code in (STALLED, LINESEARCH_FAILED)
         @test st_nr.linesearch_failures == 1
     end
+
+    # With a nonzero momentum the search is retried along `-g_tan`, and where the retry fails too,
+    # `x` and the momentum stay unchanged.
+    s_fr = init(PROB_BAD_V, T[1, 1],
+        MomentumMethod(; α = T(0.5),
+            linesearch = GeometricSolvers.Backtracking(; expand = true)))
+    GeometricOptimizers.evaluate!!(s_fr)
+    s_fr.state.method_state.p .= T[0.25, -0.5]
+    st_fr = step!!(s_fr)
+    @test st_fr.code in (STALLED, LINESEARCH_FAILED) && st_fr.iterations == 0
+    @test st_fr.linesearch_failures == 2
+    @test s_fr.state.x == T[1, 1]
+    @test s_fr.state.method_state.p == T[0.25, -0.5]
 
     # `Backtracking(; expand = true)` encountering a `NONFINITE` trial returns `NONFINITE` without
     # advancing `state.x` or `state.method_state`.
