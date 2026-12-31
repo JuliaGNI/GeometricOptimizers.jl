@@ -756,6 +756,18 @@ end
 function inner(geo::AmbientGeometry{MT, T}, x::StiefelManifold, ξ::AbstractMatrix,
         η::AbstractMatrix) where {MT, T}
     if geo.metric isa CanonicalMetric
+        d_euc = T(dot(ξ, η))
+        mul!(geo.S, x.A', ξ)
+        if ξ === η
+            d_proj = T(dot(geo.S, geo.S))
+        else
+            mul!(geo.ws.A, x.A', η)
+            d_proj = T(dot(geo.S, geo.ws.A))
+        end
+        if isfinite(d_euc) && isfinite(d_proj)
+            val = T(d_euc - d_proj / 2)
+            isfinite(val) && return val
+        end
         nξ = T(norm(ξ))
         nη = T(norm(η))
         (isfinite(nξ) && isfinite(nη)) || return T(NaN)

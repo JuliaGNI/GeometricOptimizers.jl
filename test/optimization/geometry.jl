@@ -921,6 +921,19 @@ end
     @test isinf(inner_huge_self) && inner_huge_self > zero(T)
     @test inner(geo, pt, ξ_huge, η_tiny) ≈ ref_inner rtol = 32 * eps(T)
 
+    # Representable mixed-scale and near-floatmax pairings are preserved by the direct fast path
+    Y_e1 = StiefelManifold(reshape(T[1, 0, 0], 3, 1))
+    geo_e1 = geometry(Y_e1, Ambient(; metric = CanonicalMetric()))
+    big_mix = T === Float32 ? T(1e20) : T(1e200)
+    small_mix = one(T) / big_mix
+    @test inner(geo_e1, Y_e1, reshape(T[0, big_mix, small_mix], 3, 1),
+        reshape(T[0, small_mix, big_mix], 3, 1)) ≈ T(2) rtol = 8 * eps(T)
+    near_max = T === Float32 ? T(2.5e38) : T(1.5e308)
+    near_min = one(T) / (T === Float32 ? T(1e38) : T(1e308))
+    @test inner(geo_e1, Y_e1, reshape(T[0, near_max, near_max], 3, 1),
+        reshape(T[0, near_min, near_min], 3, 1)) ≈ T(2) * (near_max * near_min) rtol = 8 *
+                                                                                       eps(T)
+
     # Zero and non-finite inputs to canonical inner
     z = zero_vector(geo, pt)
     @test inner(geo, pt, z, η) === zero(T)
