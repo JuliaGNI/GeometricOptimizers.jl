@@ -239,14 +239,27 @@ function GeometricSolvers.φφ′(line::ObjectiveLine, α)
     (trial.f, trial.slope)
 end
 
+_finite_point(::EuclideanGeometry, pt::AbstractArray) = all(isfinite, pt)
+function _finite_point(
+        ::AmbientGeometry, pt::Union{StiefelManifold, GrassmannManifold})
+    all(isfinite, pt.A)
+end
+function _finite_point(::LiftGeometry, pt::GlobalSection)
+    all(isfinite, pt.Y.A) && all(isfinite, pt.λ)
+end
+function _finite_point(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
+    pt_nt = _check_tree_container(Val(K), pt)
+    _tree_fold(&, true, _finite_point, Val(K), geo.leaves, pt_nt)
+end
+
 """
     take_step!!(state, prob, p, α, φα = NaN)
     take_step!!(state, method, prob, p, α, φα = NaN)
 
 Move `state` to the point at the step `α` along its direction, update `state.method_state` via
 [`GeometricOptimizers.update_method!!`](@ref) when `method` carries state, and return the
-`ReturnCode`: `SUCCESS`, or `NONFINITE` where the value or the gradient there is not finite, which
-leaves both the iterate and `state.method_state` as they were.
+`ReturnCode`: `SUCCESS`, or `NONFINITE` where the trial point, value, or gradient there is not
+finite, which leaves both the iterate and `state.method_state` as they were.
 
 The value and the gradient of the trial at `α` become those of the new iterate, and what no trial has is
 evaluated. `φα` is the value at `α` where a search returned it, and `NaN` otherwise.
@@ -254,8 +267,9 @@ evaluated. `φα` is the value at `α` where a search returned it, and `NaN` oth
 function take_step!!(state, method, prob, p, α, φα = oftype(α, NaN))
     trial = trial!!(state, α, false)
     trial.has_f || isnan(φα) || _record_value!!(trial, φα)
-    complete!!(state, trial, prob, p)
     trial_point!!(state, trial)
+    _finite_point(state.geo, state.y) || return NONFINITE
+    complete!!(state, trial, prob, p)
     gnorm = _riemannian_gradient_norm(state.geo, state.y, trial.g)
     isfinite(trial.f) && isfinite(gnorm) || return NONFINITE
     state.stepnorm = α * riemannian_norm(state.geo, state.pt, state.ξ)

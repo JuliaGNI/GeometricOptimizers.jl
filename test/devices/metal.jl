@@ -519,10 +519,21 @@ if Metal.functional()
                 FactoredStiefelAdam(; transport = RotationTransport(), linesearch = ls))
         )
         @testset "Stiefel: $name" for (name, method) in st_methods
-            Y_sol_h, _ = solve(prob_st, Y_h, method, C_h;
+            s_h = init(prob_st, Y_h, method, C_h;
                 rng = Random.Xoshiro(17), max_iterations = 5)
-            Y_sol_d, st_d = solve(prob_st, Y_d, method, C_d;
+            s_d = init(prob_st, Y_d, method, C_d;
                 rng = Random.Xoshiro(17), max_iterations = 5)
+            ms = s_d.state.method_state
+            for fn in fieldnames(typeof(ms))
+                val = getfield(ms, fn)
+                if val isa AbstractArray
+                    @test val isa MtlArray{T}
+                elseif val isa GeometricOptimizers.LiftVector
+                    @test val.v isa MtlArray{T}
+                end
+            end
+            Y_sol_h, _ = solve!(s_h)
+            Y_sol_d, st_d = solve!(s_d)
             @test Y_sol_d.A isa MtlMatrix{T}
             @test st_d isa GeometricOptimizers.OptimizationStatus{T}
             @test st_d.iterations == 5
@@ -533,17 +544,47 @@ if Metal.functional()
         vec_methods = (
             ("MomentumMethod", MomentumMethod(; α = T(0.5), linesearch = ls)),
             ("Adam", Adam(; linesearch = ls)),
+            ("Adam δ = 0", Adam(; δ = zero(T), linesearch = ls)),
             ("ScalarMomentAdam", ScalarMomentAdam(; linesearch = ls)),
+            ("ScalarMomentAdam δ = 0 ambient_norm",
+                ScalarMomentAdam(; δ = zero(T), ambient_norm = true, linesearch = ls)),
             ("AdamWithEuclideanDecay",
-                AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls))
+                AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls)),
+            ("AdamWithEuclideanDecay δ = 0",
+                AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls))
         )
         @testset "Vector: $name" for (name, method) in vec_methods
-            v_sol_h, _ = solve(prob_v, v_h, method, d_h; max_iterations = 5)
-            v_sol_d, st_d = solve(prob_v, v_d, method, d_d; max_iterations = 5)
+            s_h = init(prob_v, v_h, method, d_h; max_iterations = 5)
+            s_d = init(prob_v, v_d, method, d_d; max_iterations = 5)
+            ms = s_d.state.method_state
+            for fn in fieldnames(typeof(ms))
+                val = getfield(ms, fn)
+                val isa AbstractArray && @test val isa MtlArray{T}
+            end
+            v_sol_h, _ = solve!(s_h)
+            v_sol_d, st_d = solve!(s_d)
             @test v_sol_d isa MtlVector{T}
             @test st_d isa GeometricOptimizers.OptimizationStatus{T}
             @test st_d.iterations == 5
             @test norm(Array(v_sol_d) - v_sol_h) ≤ T(1e-4)
+        end
+
+        # Verify `hypot.` and `ifelse.` with inactive zero-gradient coordinate and `δ = 0` on Metal.
+        prob_inact = OptimizationProblem(
+            (x, p) -> sum(p .* x .^ 2) / 2;
+            gradient = (g, x, p) -> (g .= p .* x; nothing))
+        x_in_h, p_in_h = T[1, 2], T[1, 0]
+        for method in (
+            Adam(; δ = zero(T), linesearch = ls),
+            AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls))
+            sol_h, st_h = solve(prob_inact, x_in_h, method, p_in_h; max_iterations = 2)
+            sol_d, st_d = solve(
+                prob_inact, MtlArray(copy(x_in_h)), method, MtlArray(copy(p_in_h));
+                max_iterations = 2)
+            @test sol_d isa MtlVector{T}
+            @test st_d.code === st_h.code
+            @test all(isfinite, Array(sol_d))
+            @test norm(Array(sol_d) - sol_h) ≤ T(1e-4)
         end
     end
 else

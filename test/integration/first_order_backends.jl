@@ -1,10 +1,10 @@
 # `JLArray` backend tests for first-order methods on the solve core under `allowscalar(false)`.
 
 using GeometricOptimizers
-using GeometricOptimizers: GeometricSolvers, Lift, step!!
+using GeometricOptimizers: GeometricSolvers, Lift, LiftVector, step!!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using LinearAlgebra: Diagonal, norm, tr
+using LinearAlgebra: norm, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Xoshiro
 using Test
@@ -13,6 +13,69 @@ include("../helpers/eltypes.jl")
 include("../helpers/jlarray_cholesky.jl")
 
 allowscalar(false)
+
+function _assert_method_state_backend(ms, ::Type{AT}, ::Type{T}) where {AT, T}
+    for fn in fieldnames(typeof(ms))
+        _assert_value_backend(getfield(ms, fn), AT, T)
+    end
+end
+function _assert_value_backend(v::AbstractArray, ::Type{AT}, ::Type{T}) where {AT, T}
+    @test v isa AT{T}
+end
+function _assert_value_backend(v::LiftVector, ::Type{AT}, ::Type{T}) where {AT, T}
+    @test v.v isa AT{T}
+end
+function _assert_value_backend(v::NamedTuple, ::Type{AT}, ::Type{T}) where {AT, T}
+    for x in values(v)
+        _assert_value_backend(x, AT, T)
+    end
+end
+_assert_value_backend(_, ::Type, ::Type) = nothing
+
+@testset "JLArray vector backend keeps method state on device, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem(
+        (x, p) -> sum(p .* x .^ 2) / 2 - sum(x);
+        gradient = (g, x, p) -> (g .= p .* x .- 1; nothing))
+    x0, d = T[1, -2, 3], T[1, 4, 10]
+    ls = GeometricSolvers.Static(T(1e-2))
+    for m in (
+        MomentumMethod(; α = T(0.5), linesearch = ls),
+        Adam(; linesearch = ls),
+        Adam(; δ = zero(T), linesearch = ls),
+        ScalarMomentAdam(; linesearch = ls),
+        ScalarMomentAdam(; δ = zero(T), ambient_norm = true, linesearch = ls),
+        AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls),
+        AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls))
+        s_h = init(prob, x0, m, d)
+        s_d = init(prob, JLArray(copy(x0)), m, JLArray(copy(d)))
+        _assert_method_state_backend(s_d.state.method_state, JLArray, T)
+        for _ in 1:5
+            step!!(s_h)
+            step!!(s_d)
+            @test s_d.state.x isa JLArray{T, 1}
+            @test norm(Array(s_d.state.x) - s_h.state.x) ≤
+                  64 * eps(T) * max(one(T), norm(x0))
+        end
+    end
+
+    # Verify `hypot.` and `ifelse.` with inactive zero-gradient coordinate and `δ = 0` under `allowscalar(false)`.
+    prob_inact = OptimizationProblem(
+        (x, p) -> sum(p .* x .^ 2) / 2;
+        gradient = (g, x, p) -> (g .= p .* x; nothing))
+    x_in = T[1, 2]
+    p_in = T[1, 0]
+    for m in (
+        Adam(; δ = zero(T), linesearch = ls),
+        AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls))
+        sol_h, st_h = solve(prob_inact, x_in, m, p_in; max_iterations = 2)
+        sol_d, st_d = solve(prob_inact, JLArray(copy(x_in)), m, JLArray(copy(p_in));
+            max_iterations = 2)
+        @test sol_d isa JLArray{T, 1}
+        @test st_d.code === st_h.code
+        @test all(isfinite, Array(sol_d))
+        @test norm(Array(sol_d) - sol_h) ≤ 16 * eps(T) * norm(sol_h)
+    end
+end
 
 @testset "First-order methods on JLArray manifolds and trees, $T" for T in REAL_ELTYPES
     rng = Xoshiro(701)
@@ -66,6 +129,7 @@ allowscalar(false)
         # StiefelManifold
         s_st_h = init(prob_st, Y_h, method, C_h; rng = Xoshiro(71))
         s_st_d = init(prob_st, Y_d, method, C_d; rng = Xoshiro(71))
+        _assert_method_state_backend(s_st_d.state.method_state, JLArray, T)
         for _ in 1:5
             step!!(s_st_h)
             step!!(s_st_d)
@@ -76,6 +140,7 @@ allowscalar(false)
         # GrassmannManifold
         s_gr_h = init(prob_gr, Z_h, method, M_h; rng = Xoshiro(72))
         s_gr_d = init(prob_gr, Z_d, method, M_d; rng = Xoshiro(72))
+        _assert_method_state_backend(s_gr_d.state.method_state, JLArray, T)
         for _ in 1:5
             step!!(s_gr_h)
             step!!(s_gr_d)
@@ -86,6 +151,7 @@ allowscalar(false)
         # NetworkParameters tree
         s_tr_h = init(prob_tr, ps_h, method, (C = C_h, M = M_h); rng = Xoshiro(73))
         s_tr_d = init(prob_tr, ps_d, method, (C = C_d, M = M_d); rng = Xoshiro(73))
+        _assert_method_state_backend(s_tr_d.state.method_state, JLArray, T)
         for _ in 1:5
             step!!(s_tr_h)
             step!!(s_tr_d)

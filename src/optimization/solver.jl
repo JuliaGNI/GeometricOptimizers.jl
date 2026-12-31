@@ -299,12 +299,38 @@ function step!!(solver::OptimizationSolver, p)
     step!!(solver)
 end
 
+# Refresh any `Lift` complement `pt.λ` invalidated by an external write to `state.x` and report
+# per leaf whether `pt.λ` was replaced so stateful methods can invalidate stale lift coordinates.
+_refresh_point_changed!!(pt::AbstractArray, ::EuclideanGeometry, ::AbstractRNG) = false
+function _refresh_point_changed!!(
+        pt::Union{StiefelManifold, GrassmannManifold}, ::AmbientGeometry, ::AbstractRNG)
+    false
+end
+function _refresh_point_changed!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T},
+        rng::AbstractRNG) where {MT, T}
+    isempty(pt.λ) && return false
+    d = all(isfinite, pt.Y.A) ? _orthonormality_drift(geo.S, pt.Y.A) : T(NaN)
+    if isfinite(d)
+        _section_valid(pt, d) && return false
+        copyto!(pt.λ, global_section(rng, pt.Y))
+        return true
+    end
+    fill!(pt.λ, T(NaN))
+    false
+end
+function _refresh_point_changed!!(pt::NamedTuple, geo::TreeGeometry{T, <:NamedTuple{K}},
+        rng::AbstractRNG) where {T, K}
+    pt_nt = _align_nt(Val(K), pt)
+    _tree_map((pᵢ, gᵢ) -> _refresh_point_changed!!(pᵢ, gᵢ, rng), Val(K), pt_nt, geo.leaves)
+end
+
 # Evaluate the value and the gradient at the iterate, and start the stop tests there. `held` is set
 # last, so that an objective that throws leaves a state that the next step evaluates again.
 function evaluate!!(solver::OptimizationSolver)
     (; state, method, prob, p) = solver
     state.held = false
-    _refresh_point!!(state.pt, state.geo, solver.rng)
+    changed = _refresh_point_changed!!(state.pt, state.geo, solver.rng)
+    _invalidate_method_frame!!(state, method, changed)
     state.f = both_at!!(state.g, state, prob, state.x, p)
     state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
     state.measure = state.reference = state.smallest = stationarity(state, method)

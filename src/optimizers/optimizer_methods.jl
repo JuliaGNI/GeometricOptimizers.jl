@@ -166,7 +166,13 @@ LBFGS(; memory::Integer = 10, initial::Symbol = :scaled) = LBFGS(memory, initial
 
 # The range checks of method coefficients on `given` converted to `T`. Where the conversion takes
 # `given` out of its range, the message says so.
+function _check_not_bool(name, given)
+    given isa Bool && throw(ArgumentError(
+        "$(name) must be a real number, not a Bool ($(given))"))
+    nothing
+end
 function _check_unit_interval(name, ::Type{T}, given) where {T}
+    _check_not_bool(name, given)
     x = T(given)
     0 ≤ x < 1 ||
         throw(ArgumentError(_range_message(
@@ -174,12 +180,14 @@ function _check_unit_interval(name, ::Type{T}, given) where {T}
     nothing
 end
 function _check_positive(name, ::Type{T}, given) where {T}
+    _check_not_bool(name, given)
     x = T(given)
     isfinite(x) && x > 0 ||
         throw(ArgumentError(_range_message("$(name) must be positive", name, x, given)))
     nothing
 end
 function _check_nonnegative(name, ::Type{T}, given) where {T}
+    _check_not_bool(name, given)
     x = T(given)
     isfinite(x) && x ≥ 0 ||
         throw(ArgumentError(_range_message("$(name) must be nonnegative", name, x, given)))
@@ -294,6 +302,7 @@ end
 
 function MomentumMethod(;
         α = DEFAULT_MOMENTUM_α, linesearch = nothing, representation = nothing)
+    _check_not_bool("α", α)
     αf = float(α)
     MomentumMethod{typeof(αf)}(αf, linesearch, representation)
 end
@@ -392,6 +401,9 @@ end
 # not a `Float32` rounded from a `Float32` literal.
 function Adam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8,
         linesearch = nothing, representation = nothing)
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
     β₁, β₂, δ = promote(float(β₁), float(β₂), float(δ))
     Adam{typeof(δ)}(β₁, β₂, δ, linesearch, representation)
 end
@@ -538,6 +550,9 @@ end
 function ScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8,
         ambient_norm::Bool = false, α_max = nothing,
         linesearch = nothing, representation = nothing)
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
     if α_max === nothing
         β₁, β₂, δ = promote(float(β₁), float(β₂), float(δ))
         ScalarMomentAdam{typeof(δ)}(
@@ -646,6 +661,10 @@ end
 function AdamWithEuclideanDecay(;
         β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, λ = DEFAULT_WEIGHT_DECAY,
         linesearch = nothing, representation = nothing)
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
+    _check_not_bool("λ", λ)
     β₁, β₂, δ, λ = promote(float(β₁), float(β₂), float(δ), float(λ))
     AdamWithEuclideanDecay{typeof(δ)}(β₁, β₂, δ, λ, linesearch, representation)
 end
@@ -876,6 +895,10 @@ function FactoredStiefelAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, α_m
         metric::StiefelMetric = CanonicalMetric(),
         transport::AbstractVectorTransport = ProjectionTransport(),
         linesearch = nothing)
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
+    _check_not_bool("α_max", α_max)
     β₁, β₂, δ, α_max = promote(float(β₁), float(β₂), float(δ), float(α_max))
     FactoredStiefelAdam{typeof(δ)}(β₁, β₂, δ, α_max, metric, transport, linesearch)
 end
