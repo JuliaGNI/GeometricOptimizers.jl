@@ -538,8 +538,9 @@ function _run_lsq_solve!(
         options = solver.inner.options, refactorize::Bool = false) where {
         PR, L, PS, S, T, B, P}
     use_heldout = _validate_heldout(heldout, stopping)
-    options isa GeometricSolvers.Options{T} || throw(ArgumentError(
-        "solve!: `options` must be a `GeometricSolvers.Options{$T}`, got $(typeof(options))"))
+    opts = options === nothing ? solver.inner.options : options
+    opts isa GeometricSolvers.Options{T} || throw(ArgumentError(
+        "solve!: `options` must be a `GeometricSolvers.Options{$T}` or `nothing`, got $(typeof(opts))"))
     v_start = similar(solver.inner.x)
     flatten!(v_start, ps_target, solver.layout)
     cb = if use_heldout
@@ -551,7 +552,7 @@ function _run_lsq_solve!(
     use_heldout && reset!(stopping)
     v_out, status = CommonSolve.solve!(
         solver.inner, v_start, p;
-        options = options, refactorize = refactorize, callback = cb)
+        options = opts, refactorize = refactorize, callback = cb)
     solver.p = p
     if cb !== nothing && cb.stopped_early &&
        status.code === GeometricSolvers.STALLED && cb.has_best
@@ -578,6 +579,8 @@ Run a least-squares solve using `solver` and return `(ps, status)`, where `statu
 `solve!(solver)` solves from `solver.ps` in place. `solve!(solver, ps, p)` validates `ps` (layout,
 element type, backend, non-overlapping leaf storage, and absence of manifold leaves) and `p` before
 mutating `solver`, `ps`, or `stopping`, writes the solution into `ps`, and returns `(ps, status)`.
+Passing `options = nothing` uses `solver.inner.options`; passing a `GeometricSolvers.Options{T}`
+overrides the solver options for that call.
 
 When both `heldout` and `stopping::HeldOutStopping` are given, `stopping` is reset at the start of
 the solve and `heldout(ps)` is evaluated after each accepted step. If `stopping` triggers an early
