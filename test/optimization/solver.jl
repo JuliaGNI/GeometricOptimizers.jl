@@ -871,6 +871,10 @@ end
     # Non-finite drift alone triggers NONFINITE in `_is_finite` without taking a trial step
     huge_s = T === Float32 ? T(1e20) : T(1e200)
     Y_huge = StiefelManifold(huge_s .* Y_st₀.A)
+    A_huge_orth = copy(Y_st₀.A)
+    A_huge_orth[1, :] .= zero(T)
+    A_huge_orth[2:end, :] .*= huge_s
+    Y_huge_orth = StiefelManifold(A_huge_orth)
     const_prob = OptimizationProblem((Y, p) -> one(T);
         gradient = (g, Y, p) -> (fill!(g, zero(T)); g[1, 1] = one(T); nothing))
     for rep in (Lift(), Ambient())
@@ -880,6 +884,16 @@ end
         @test st_h.code === NONFINITE && st_h.iterations == 0
         @test (st_h.f_calls, st_h.g_calls) == (1, 1)
         @test y_h.A == Y_huge.A
+    end
+    for rep in (Ambient(), Ambient(; metric = EuclideanMetric()))
+        s_h = init(const_prob, Y_huge_orth,
+            GradientMethod(; linesearch = GeometricSolvers.Static(one(T)), representation = rep),
+            nothing; rng = Xoshiro(224))
+        st_h = step!!(s_h)
+        @test isfinite(s_h.state.f) && isfinite(s_h.state.gnorm) && !isfinite(st_h.drift)
+        @test st_h.code === NONFINITE && st_h.iterations == 0
+        @test (st_h.f_calls, st_h.g_calls) == (1, 1)
+        @test s_h.state.x.A == Y_huge_orth.A
     end
 end
 
@@ -1001,6 +1015,8 @@ end
         @test isfinite(st_nan.f) && st_nan.f == procrustes_f(Y_st_drifted, C_mat)
 
         # Post-projection exception restores pre-step valid triple so a subsequent step recovers cleanly
+        g_ref_drifted = similar(Y_st_drifted.A)
+        procrustes_g!(g_ref_drifted, Y_st_drifted, C_mat)
         throw_calls = Ref(0)
         prob_throw = OptimizationProblem(
             (Y, p) -> (throw_calls[] += 1; throw_calls[] == 3 && error("boom");
@@ -1012,9 +1028,18 @@ end
         @test_throws "boom" step!!(s_th)
         @test s_th.state.held && s_th.state.x.A == Y_st_drifted.A
         @test s_th.state.f == procrustes_f(Y_st_drifted, C_mat)
+        @test s_th.state.g == g_ref_drifted
         @test s_th.state.iterations == 0 && s_th.state.stepnorm === zero(T)
         st_rec = step!!(s_th)
+        s_ctrl = init(OptimizationProblem(procrustes_f; gradient = procrustes_g!),
+            Y_st_drifted, GradientMethod(; linesearch = fixed_ls, representation = rep),
+            C_mat; reorthonormalize_every = 1, rng = Xoshiro(33))
+        st_ctrl = step!!(s_ctrl)
         @test st_rec.iterations == 1 && st_rec.drift ≤ 100 * eps(T)
+        @test isapprox(s_th.state.x.A, s_ctrl.state.x.A; rtol = 8 * eps(T), atol = 8 *
+                                                                                   eps(T))
+        @test isapprox(st_rec.gnorm, st_ctrl.gnorm; rtol = 8 * eps(T), atol = 8 * eps(T))
+        @test isapprox(st_rec.f, st_ctrl.f; rtol = 8 * eps(T), atol = 8 * eps(T))
     end
 
     # Plain Vector with `reorthonormalize_every = 1` skips projection and extra evaluations

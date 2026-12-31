@@ -252,10 +252,12 @@ end
                 @test isapprox(drift(geo, y_pt), norm(y_out.A' * y_out.A - I);
                     atol = 8 * eps(T), rtol = 8 * eps(T))
 
+                η_imm = nothing
                 if α == T(0.3)
                     # Transport check immediately after retract!! (while step factors are live in geo)
                     η_t = copy!!(zero_vector(geo, pt1), geo, η)
                     @test transport!!(η_t, geo, pt1, step, y_pt) === η_t
+                    η_imm = η_t
                     if keeps_inner(geo)
                         ξ_t = copy!!(zero_vector(geo, pt1), geo, ξ)
                         transport!!(ξ_t, geo, pt1, step, y_pt)
@@ -276,13 +278,13 @@ end
                     η_late = copy!!(zero_vector(geo, pt1), geo, η)
                     transport!!(η_late, geo, pt1, step, y_pt)
                     η_ref = copy!!(zero_vector(geo, pt1), geo, η)
+                    ref_t = transport(y_out, Y, α .* ξ_dir, η_ref, rep.transport)
+                    @test norm(η_late - η_imm) ≤ 100 * eps(T) * max(one(T), norm(η_imm))
+                    @test norm(η_late - ref_t) ≤ 100 * eps(T) * max(one(T), norm(ref_t))
                     if keeps_inner(geo)
                         @test isapprox(inner(geo, y_pt, η_late, η_late),
                             inner(geo, pt1, η, η);
                             rtol = 100 * eps(T), atol = 100 * eps(T))
-                    else
-                        ref_t = transport(y_out, Y, α .* ξ_dir, η_ref, rep.transport)
-                        @test norm(η_late - ref_t) ≤ 100 * eps(T) * max(one(T), norm(ref_t))
                     end
                 end
                 geo_fd = geometry(Y, rep)
