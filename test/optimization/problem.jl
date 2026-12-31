@@ -170,6 +170,11 @@ Base.similar(x::HostVector) = HostVector(similar(x.data))
 
         @test_throws r"^ArgumentError: .*keyword `gradient`"s entry(prob, x₀, GradientMethod())
     end
+    # Other `ADTypes` backends (such as `AutoZygote()`) are also refused on `NetworkParameters`
+    for entry in (init, solve)
+        @test_throws r"^ArgumentError: .*keyword `gradient`"s entry(
+            OptimizationProblem(square; gradient = AutoZygote()), tree, GradientMethod())
+    end
     for kw in ((; gradient = square!), (; value_and_gradient = square_combined!))
         x, status = solve(OptimizationProblem(square; kw...), device, GradientMethod())
         @test x isa JLArray{T, 1} && status.code === SUCCESS
@@ -180,7 +185,8 @@ Base.similar(x::HostVector) = HostVector(similar(x.data))
         @test eltype(x) === T && status.code === SUCCESS
     end
 
-    # `AutoForwardDiff()` works on CPU `StiefelManifold` and `GrassmannManifold`, refused on GPU manifolds
+    # `AutoForwardDiff()` and `AutoZygote()` work on CPU `StiefelManifold` and `GrassmannManifold`;
+    # `AutoForwardDiff()` is refused on GPU manifolds
     rng = Xoshiro(91)
     M = T.(randn(rng, 5, 5))
     M = (M + M') / 2
@@ -189,13 +195,22 @@ Base.similar(x::HostVector) = HostVector(similar(x.data))
     for MT in (StiefelManifold, GrassmannManifold)
         Y₀ = rand(rng, MT{T}, 5, 2)
         prob_ad = OptimizationProblem(rayleigh)
+        prob_zyg = OptimizationProblem(rayleigh; gradient = AutoZygote())
         prob_an = OptimizationProblem(rayleigh; gradient = rayleigh!)
-        s_ad = init(prob_ad, Y₀, GradientMethod(), M; rng = Xoshiro(7))
-        s_an = init(prob_an, Y₀, GradientMethod(), M; rng = Xoshiro(7))
-        for _ in 1:5
-            step!!(s_ad)
-            step!!(s_an)
-            @test norm(s_ad.state.x.A - s_an.state.x.A) ≤ 100 * eps(T)
+        for rep in (Lift(), Ambient())
+            s_ad = init(prob_ad, Y₀, GradientMethod(; representation = rep), M;
+                rng = Xoshiro(7))
+            s_zyg = init(prob_zyg, Y₀, GradientMethod(; representation = rep), M;
+                rng = Xoshiro(7))
+            s_an = init(prob_an, Y₀, GradientMethod(; representation = rep), M;
+                rng = Xoshiro(7))
+            for _ in 1:5
+                step!!(s_ad)
+                step!!(s_zyg)
+                step!!(s_an)
+                @test norm(s_ad.state.x.A - s_an.state.x.A) ≤ 100 * eps(T)
+                @test norm(s_zyg.state.x.A - s_an.state.x.A) ≤ 100 * eps(T)
+            end
         end
         # GPU manifold with AutoForwardDiff() is refused naming `gradient`
         Y_dev = MT(JLArray(copy(Y₀.A)))

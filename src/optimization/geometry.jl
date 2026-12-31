@@ -256,6 +256,12 @@ end
 Build the geometry and scratch-buffer object for iterates of the type, shape and backend of `x`
 under representation `rep`.
 """
+function geometry(x, ::Representation = Lift())
+    throw(ArgumentError(
+        "`geometry` does not support $(typeof(x)); supported starts are plain `AbstractArray`s, " *
+        "`StiefelManifold`, `GrassmannManifold`, and `NetworkParameters` trees of them"))
+end
+
 function geometry(x::AbstractArray{T}, ::Representation = Lift()) where {T}
     T <: AbstractFloat && isconcretetype(T) || throw(ArgumentError(
         "`geometry` requires a concrete `AbstractFloat` element type, got $(typeof(x))"))
@@ -339,10 +345,6 @@ function _tree_geometry(nt::NamedTuple{K}, rep::Representation) where {K}
     isempty(K) && throw(ArgumentError("a `NetworkParameters` tree cannot be empty"))
     leaves = _tree_map(v -> _leaf_geometry(v, rep), Val(K), nt)
     T = _geo_eltype(first(leaves))
-    _tree_foreach(
-        g -> _geo_eltype(g) === T || throw(ArgumentError(
-            "mixed element types in `NetworkParameters` tree: $T and $(_geo_eltype(g))")),
-        Val(K), leaves)
     B = _geo_leaf_backend(first(leaves), first(nt))
     _tree_foreach(
         (g, x) -> begin
@@ -402,9 +404,7 @@ function point(::EuclideanGeometry, x::AbstractArray, ::AbstractRNG = Random.def
     copyto!(similar(x), x)
 end
 
-function point(
-        geo::LiftGeometry{MT, T}, Y::Union{StiefelManifold{T}, GrassmannManifold{T}},
-        rng::AbstractRNG = Random.default_rng()) where {MT, T}
+function _lift_point(geo::LiftGeometry{MT, T}, Y, rng::AbstractRNG) where {MT, T}
     size(Y) == (geo.ws.N, geo.ws.n) || throw(DimensionMismatch(
         "point of size $(size(Y)) does not match geometry size $((geo.ws.N, geo.ws.n))"))
     Y_owned = _wrap_manifold(Y, copy(Y.A))
@@ -418,12 +418,28 @@ function point(
     Λ
 end
 
-function point(
-        geo::AmbientGeometry{MT, T}, Y::Union{StiefelManifold{T}, GrassmannManifold{T}},
-        ::AbstractRNG = Random.default_rng()) where {MT, T}
+function point(geo::LiftGeometry{<:StiefelManifold, T}, Y::StiefelManifold{T},
+        rng::AbstractRNG = Random.default_rng()) where {T}
+    _lift_point(geo, Y, rng)
+end
+function point(geo::LiftGeometry{<:GrassmannManifold, T}, Y::GrassmannManifold{T},
+        rng::AbstractRNG = Random.default_rng()) where {T}
+    _lift_point(geo, Y, rng)
+end
+
+function _ambient_point(geo::AmbientGeometry, Y)
     size(Y) == size(geo.ws.Y_out) || throw(DimensionMismatch(
         "point of size $(size(Y)) does not match geometry size $(size(geo.ws.Y_out))"))
     _wrap_manifold(Y, copy(Y.A))
+end
+
+function point(geo::AmbientGeometry{<:StiefelManifold, T}, Y::StiefelManifold{T},
+        ::AbstractRNG = Random.default_rng()) where {T}
+    _ambient_point(geo, Y)
+end
+function point(geo::AmbientGeometry{<:GrassmannManifold, T}, Y::GrassmannManifold{T},
+        ::AbstractRNG = Random.default_rng()) where {T}
+    _ambient_point(geo, Y)
 end
 
 function point(geo::TreeGeometry{T, <:NamedTuple{K}}, x,
@@ -493,8 +509,16 @@ function _copy_euclidean!!(dest, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, src)
     dest
 end
 
-# Refresh any `Lift` complement `pt.λ` after an external write to `state.x` (e.g. before
-# `evaluate!!` in `solve!(solver)` or `step!!(solver, p)`). No-op on vector and `Ambient` leaves.
+function _section_valid(pt::GlobalSection{T}, d::T) where {T}
+    all(isfinite, pt.λ) || return false
+    orth = T(norm(pt.Y.A' * pt.λ))
+    tol = max(sqrt(eps(T)), min(T(0.1), T(16) * d * d)) * max(one(T), T(norm(pt.Y.A)))
+    isfinite(orth) && orth ≤ tol
+end
+
+# Refresh any `Lift` complement `pt.λ` when an external write to `state.x` invalidated it
+# (e.g. before `evaluate!!` in `solve!(solver)` or `step!!(solver, p)`). No-op when `pt.λ` is
+# already a valid orthogonal complement of `pt.Y`, or on vector and `Ambient` leaves.
 _refresh_point!!(pt::AbstractArray, ::EuclideanGeometry, ::AbstractRNG) = pt
 function _refresh_point!!(pt::Union{StiefelManifold, GrassmannManifold}, ::AmbientGeometry,
         ::AbstractRNG)
@@ -503,8 +527,9 @@ end
 function _refresh_point!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T},
         rng::AbstractRNG) where {MT, T}
     if !isempty(pt.λ)
-        if all(isfinite, pt.Y.A) && isfinite(_orthonormality_drift(geo.S, pt.Y.A))
-            copyto!(pt.λ, global_section(rng, pt.Y))
+        d = all(isfinite, pt.Y.A) ? _orthonormality_drift(geo.S, pt.Y.A) : T(NaN)
+        if isfinite(d)
+            _section_valid(pt, d) || copyto!(pt.λ, global_section(rng, pt.Y))
         else
             fill!(pt.λ, T(NaN))
         end
@@ -522,13 +547,26 @@ end
 function _reset_point!!(pt::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ::AbstractRNG)
     (copyto!(pt, x); pt)
 end
-function _reset_point!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T},
-        x::Union{StiefelManifold{T}, GrassmannManifold{T}}, rng::AbstractRNG) where {MT, T}
+function _reset_point!!(pt::GlobalSection{T, <:StiefelManifold},
+        geo::LiftGeometry{<:StiefelManifold, T}, x::StiefelManifold{T},
+        rng::AbstractRNG) where {T}
     copyto!(pt.Y.A, x.A)
     _refresh_point!!(pt, geo, rng)
 end
-function _reset_point!!(pt::MT, ::AmbientGeometry, x::MT,
-        ::AbstractRNG) where {MT <: Union{StiefelManifold, GrassmannManifold}}
+function _reset_point!!(pt::GlobalSection{T, <:GrassmannManifold},
+        geo::LiftGeometry{<:GrassmannManifold, T}, x::GrassmannManifold{T},
+        rng::AbstractRNG) where {T}
+    copyto!(pt.Y.A, x.A)
+    _refresh_point!!(pt, geo, rng)
+end
+function _reset_point!!(pt::StiefelManifold{T}, ::AmbientGeometry{<:StiefelManifold, T},
+        x::StiefelManifold{T}, ::AbstractRNG) where {T}
+    copyto!(pt.A, x.A)
+    pt
+end
+function _reset_point!!(
+        pt::GrassmannManifold{T}, ::AmbientGeometry{<:GrassmannManifold, T},
+        x::GrassmannManifold{T}, ::AbstractRNG) where {T}
     copyto!(pt.A, x.A)
     pt
 end
@@ -798,8 +836,8 @@ function retract!!(y::GlobalSection, geo::LiftGeometry{MT, T}, x::GlobalSection,
     (y, nothing)
 end
 
-function retract!!(y::MT, geo::AmbientGeometry{MT2, T}, x::MT, ξ::AbstractMatrix,
-        α) where {MT2, T, MT <: Union{StiefelManifold, GrassmannManifold}}
+function _ambient_retract!!(y, geo::AmbientGeometry{<:Any, T}, x, ξ::AbstractMatrix,
+        α) where {T}
     geo.scaled .= T(α) .* ξ
     F = _cayley_system!(geo.ws, x, geo.scaled)
     mul!(geo.ws.VY, geo.ws.Vᵗ', x.A)
@@ -808,6 +846,15 @@ function retract!!(y::MT, geo::AmbientGeometry{MT2, T}, x::MT, ξ::AbstractMatri
     mul!(geo.ws.Y_out, geo.ws.U, geo.ws.VY, one(T), one(T))
     copyto!(y.A, geo.ws.Y_out)
     (y, AmbientStep(geo.scaled, F))
+end
+
+function retract!!(y::StiefelManifold{T}, geo::AmbientGeometry{<:StiefelManifold, T},
+        x::StiefelManifold{T}, ξ::AbstractMatrix, α) where {T}
+    _ambient_retract!!(y, geo, x, ξ, α)
+end
+function retract!!(y::GrassmannManifold{T}, geo::AmbientGeometry{<:GrassmannManifold, T},
+        x::GrassmannManifold{T}, ξ::AbstractMatrix, α) where {T}
+    _ambient_retract!!(y, geo, x, ξ, α)
 end
 
 function retract!!(y, geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ, α) where {T, K}
@@ -952,48 +999,61 @@ complement `λ` against `Y` in [`GeometricOptimizers.Lift`](@ref)). Returns `pt`
 """
 reorthonormalize!!(pt::AbstractArray, ::EuclideanGeometry) = pt
 
-function _reorthonormalize_plan(::EuclideanGeometry, pt::AbstractArray)
-    nothing # no-op sentinel; Euclidean always succeeds
-end
-
 function _reorthonormalize_plan(::LiftGeometry, pt::GlobalSection)
     Q = _cholesky_qr2(pt.Y.A)
-    Q === nothing && return :failed
-    if isempty(pt.λ)
-        return (Q, nothing)
-    end
+    Q === nothing && return nothing
+    isempty(pt.λ) && return (Q, pt.λ)
     λ1 = _cholesky_qr2(pt.λ - Q * (Q' * pt.λ))
-    λ1 === nothing && return :failed
+    λ1 === nothing && return nothing
     λ2 = _cholesky_qr2(λ1 - Q * (Q' * λ1))
-    λ2 === nothing && return :failed
+    λ2 === nothing && return nothing
     (Q, λ2)
 end
 
 function _reorthonormalize_plan(::AmbientGeometry,
         pt::Union{StiefelManifold, GrassmannManifold})
-    Q = _cholesky_qr2(pt.A)
-    Q === nothing ? :failed : Q
+    _cholesky_qr2(pt.A)
+end
+
+@generated function _reorthonormalize_plan_nt(
+        ::Val{K}, leaves::NamedTuple{K, GT}, pt::NamedTuple{K}) where {K, GT <: Tuple}
+    stmts = Expr[]
+    vars = Symbol[]
+    for (i, k) in enumerate(K)
+        qk = QuoteNode(k)
+        v = Symbol(:p_, i)
+        push!(vars, v)
+        if fieldtype(GT, i) <: EuclideanGeometry
+            push!(stmts, :($v = nothing))
+        else
+            push!(stmts,
+                :($v = _reorthonormalize_plan(
+                    getfield(leaves, $qk), getfield(pt, $qk))))
+            push!(stmts, :($v === nothing && return nothing))
+        end
+    end
+    push!(stmts, :(return NamedTuple{K}(($(vars...),))))
+    Expr(:block, stmts...)
 end
 
 function _reorthonormalize_plan(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
-    pt_nt = _check_tree_container(Val(K), pt)
-    plans = _tree_map(_reorthonormalize_plan, Val(K), geo.leaves, pt_nt)
-    _tree_fold(|, false, p -> p === :failed, Val(K), plans) ? :failed : plans
+    _reorthonormalize_plan_nt(Val(K), geo.leaves, _check_tree_container(Val(K), pt))
 end
 
-_apply_reorthonormalize!!(pt, ::EuclideanGeometry, plan) = pt
-function _apply_reorthonormalize!!(pt::GlobalSection, ::LiftGeometry, plan)
+_apply_reorthonormalize!!(pt, ::EuclideanGeometry, ::Nothing) = pt
+function _apply_reorthonormalize!!(pt::GlobalSection, ::LiftGeometry, plan::Tuple)
     Q, λ2 = plan
     copyto!(pt.Y.A, Q)
-    λ2 === nothing || copyto!(pt.λ, λ2)
+    isempty(pt.λ) || copyto!(pt.λ, λ2)
     pt
 end
 function _apply_reorthonormalize!!(pt::Union{StiefelManifold, GrassmannManifold},
-        ::AmbientGeometry, plan)
+        ::AmbientGeometry, plan::AbstractMatrix)
     copyto!(pt.A, plan)
     pt
 end
-function _apply_reorthonormalize!!(pt, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, plan) where {K}
+function _apply_reorthonormalize!!(pt, geo::TreeGeometry{<:Any, <:NamedTuple{K}},
+        plan::NamedTuple{K}) where {K}
     pt_nt = _align_nt(Val(K), _tree_fields(pt))
     _tree_foreach(_apply_reorthonormalize!!, Val(K), pt_nt, geo.leaves, plan)
     pt
@@ -1001,7 +1061,7 @@ end
 
 function reorthonormalize!!(pt, geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry})
     plan = _reorthonormalize_plan(geo, pt)
-    plan === :failed && return nothing
+    plan === nothing && return nothing
     _apply_reorthonormalize!!(pt, geo, plan)
 end
 

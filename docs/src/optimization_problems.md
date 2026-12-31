@@ -35,8 +35,10 @@ The gradient can have one of four forms:
 
 `AutoForwardDiff()` runs on the host and supports plain host arrays as well as host
 [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) starts (differentiating with respect to
-the underlying matrix `Y.A` into a plain Euclidean gradient buffer `g`). A start on a device or a
-[`NeuralNetworkParameters.NetworkParameters`](@extref) tree needs `gradient` or `value_and_gradient`.
+the underlying matrix `Y.A` into a plain Euclidean gradient buffer `g`); other `ADTypes` backends
+such as `AutoZygote()` work on arrays and manifolds through the same wrapper. A start on a device
+with `AutoForwardDiff()` or a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree with any
+`ADTypes` backend needs a function `gradient` or `value_and_gradient`.
 
 ## Manifolds, parameter trees and representations
 

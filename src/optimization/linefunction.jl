@@ -14,7 +14,6 @@ end
 function TrialRecord(::Type{T}, g) where {T}
     TrialRecord(T(NaN), T(NaN), T(NaN), false, false, g)
 end
-TrialRecord(g::AbstractArray{T}) where {T} = TrialRecord(T, g)
 
 """
     OptimizationState(geo, pt, ad)

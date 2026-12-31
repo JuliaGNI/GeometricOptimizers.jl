@@ -82,11 +82,42 @@ Base.getindex(x::_NoBackendVector, i::Int) = x.data[i]
             @test_throws r"^ArgumentError: .*requires rows ≥ columns" geometry(
                 MT(zeros(T, 2, 4)), rep)
         end
+        # Unsupported non-array/non-manifold types (standalone and inside `NetworkParameters`)
+        for bad_scalar in (T(1), NetworkParameters((a = T(1),)))
+            @test_throws r"^ArgumentError: `geometry` does not support" geometry(
+                bad_scalar, Lift())
+        end
+        # Non-AbstractFloat and abstract element types are refused
+        @test_throws r"^ArgumentError: `geometry` requires a concrete `AbstractFloat`" geometry(
+            [1, 2], Lift())
+        for rep in (Lift(), Ambient())
+            @test_throws r"^ArgumentError: `geometry` requires a concrete `AbstractFloat`" geometry(
+                StiefelManifold(AbstractFloat[1.0 0.0; 0.0 1.0]), rep)
+        end
+        # Cross-family manifold mismatches (`StiefelManifold` vs `GrassmannManifold`) are refused
+        Ys = rand(Xoshiro(16), StiefelManifold{T}, 6, 3)
+        for rep in (Lift(), Ambient())
+            gs = geometry(Ys, rep)
+            gg = geometry(Yg, rep)
+            @test_throws r"^MethodError: no method matching (GeometricOptimizers\.)?point\(" point(
+                gs, Yg)
+            @test_throws r"^MethodError: no method matching (GeometricOptimizers\.)?point\(" point(
+                gg, Ys)
+            @test_throws r"^DimensionMismatch: point of size" point(
+                gs, rand(Xoshiro(17), StiefelManifold{T}, 5, 2))
+        end
         # Tree geometry refuses non-strided leaves and mixed backends directly
         @test_throws r"^ArgumentError: .*strided" geometry(
             NetworkParameters((a = range(T(1), T(2); length = 3),)), Lift())
         @test_throws r"^ArgumentError: mixed backends in `NetworkParameters` tree" geometry(
             NetworkParameters((a = JLArray(T[1, 2]), b = T[1, 2])), Lift())
+        # Non-container argument to tree operations throws `ArgumentError`
+        geo_tr = geometry(NetworkParameters((a = T[1, 2],)), Lift())
+        @test_throws r"^ArgumentError: expected a `NetworkParameters` or `NamedTuple`" point(
+            geo_tr, T[1, 2])
+        # Pure-Euclidean `TreeGeometry` `reorthonormalize!!` is a no-op
+        pt_euc_tr = point(geo_tr, NetworkParameters((a = T[1, 2],)), Xoshiro(18))
+        @test reorthonormalize!!(pt_euc_tr, geo_tr) === pt_euc_tr
     end
     # `_geo_backend` must not swallow errors from `KernelAbstractions.get_backend`
     @test_throws ErrorException("device query failed") _geo_backend(
@@ -108,8 +139,12 @@ end
         G = T(2) .* x₀ .+ one(T)
         G_orig = copy(G)
         @test check_gradient(geo, pt, G) === nothing
+        @test_throws r"^ArgumentError: expected an `AbstractArray` gradient" check_gradient(
+            geo, pt, one(T))
         @test_throws r"^DimensionMismatch: gradient has size" check_gradient(
             geo, pt, zeros(T, length(x₀) + 1))
+        @test_throws r"^ArgumentError: mixed backends" check_gradient(
+            geo, pt, JLArray(copy(G)))
         @test gradient_rep!!(ξ, geo, pt, G) === ξ
         @test G == G_orig && ξ == G
         η = T(3) .* x₀ .- T(0.5)

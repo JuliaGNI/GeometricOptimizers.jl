@@ -766,7 +766,34 @@ end
         bad_ps = NetworkParameters((Y = Y_st₀, Z = Z_gr₀, W = W₀, wrong = copy(v₀)))
         @test_throws r"^ArgumentError: the iterate of this solver has keys" solve!(
             solver, bad_ps, ps_p)
+        @test_throws r"^ArgumentError: the iterate of this solver is a " solve!(
+            solver, copy(v₀), ps_p)
         @test solver.state.x.v == snap && bad_ps.wrong == v₀
+    end
+
+    # Nested `NetworkParameters` tree `solve!(solver, x, p)` and layout checks
+    ps_nested = NetworkParameters((
+        l1 = (Y = Y_st₀, Z = Z_gr₀), l2 = (v = v₀,)))
+    nested_f(ps, p) = procrustes_f(ps.l1.Y, p.C) + rayleigh_gr_f(ps.l1.Z, p.M) +
+                      sum(abs2, ps.l2.v) / 2
+    function nested_g!(g, ps, p)
+        procrustes_g!(g.l1.Y, ps.l1.Y, p.C)
+        rayleigh_gr_g!(g.l1.Z, ps.l1.Z, p.M)
+        g.l2.v .= ps.l2.v
+        nothing
+    end
+    nested_prob = OptimizationProblem(nested_f; gradient = nested_g!)
+    for rep in (Lift(), Ambient())
+        s_nest = init(nested_prob, ps_nested, GradientMethod(; representation = rep), ps_p;
+            rng = Xoshiro(24), max_iterations = 10)
+        x_in = NetworkParameters((
+            l1 = (Y = StiefelManifold(copy(Y_st₀.A)), Z = GrassmannManifold(copy(Z_gr₀.A))),
+            l2 = (v = copy(v₀),)))
+        x_out, st_n = solve!(s_nest, x_in, ps_p)
+        @test x_out === x_in && isfinite(st_n.f) && st_n.iterations > 0
+        bad_flat = NetworkParameters((l1 = copy(v₀), l2 = (v = copy(v₀),)))
+        @test_throws r"^ArgumentError: the iterate of this solver has a nested `NamedTuple` at key :l1" solve!(
+            s_nest, bad_flat, ps_p)
     end
 
     # Non-finite starts and non-finite gradients return NONFINITE preserving last finite iterate
@@ -827,6 +854,28 @@ end
         end
     end
 
+    # `init` + `solve!` / `step!!` and parameter-only `step!!(solver, p)` preserve the
+    # `GlobalSection` complement `pt.λ` and do not double-consume `solver.rng`.
+    rng_init = Xoshiro(220)
+    s_keep = init(OptimizationProblem(procrustes_f; gradient = procrustes_g!), Y_st₀,
+        GradientMethod(; representation = Lift()), C_mat; rng = rng_init,
+        max_iterations = 0)
+    s_keep_ctrl = init(OptimizationProblem(procrustes_f; gradient = procrustes_g!), Y_st₀,
+        GradientMethod(; representation = Lift()), C_mat; rng = Xoshiro(220),
+        max_iterations = 0)
+    λ_init = copy(s_keep.state.pt.λ)
+    rng_after_init = copy(rng_init)
+    solve!(s_keep)
+    @test s_keep.state.pt.λ == λ_init
+    @test rng_init == rng_after_init
+    step!!(s_keep)
+    step!!(s_keep_ctrl)
+    @test rng_init == rng_after_init
+    step!!(s_keep, C_mat)
+    step!!(s_keep_ctrl)
+    @test s_keep.state.pt.λ == s_keep_ctrl.state.pt.λ
+    @test rng_init == rng_after_init
+
     # External mutation of `solver.state.x.A` in `Lift` refreshes the section in `solve!` and `step!!(s, p)`
     Y_e1 = StiefelManifold(T[1; 0;;])
     Y_e2 = T[0; 1;;]
@@ -845,6 +894,14 @@ end
     s_cr2.state.x.A .= Y_e2
     st_cr2 = step!!(s_cr2, one(T))
     @test st_cr2.iterations > 0 && s_cr2.state.x.A[1, 1] > zero(T)
+
+    # External mutation to NaN marks `pt.λ` non-finite; restoring a finite point refreshes `pt.λ`
+    s_cr2.state.x.A .= T(NaN)
+    st_cr_nan = step!!(s_cr2, one(T))
+    @test st_cr_nan.code === NONFINITE && all(isnan, s_cr2.state.pt.λ)
+    s_cr2.state.x.A .= Y_e2
+    st_cr_rec = step!!(s_cr2, one(T))
+    @test all(isfinite, s_cr2.state.pt.λ) && st_cr_rec.code !== NONFINITE
 
     # Parameter-only `step!!(solver, p2)` on Lift stays valid and isolates `default_rng`
     Random.seed!(222)
@@ -1016,6 +1073,18 @@ end
         @test st_nan.stepnorm === zero(T) && y_nan.A == Y_st_drifted.A
         @test isfinite(st_nan.f) && st_nan.f == procrustes_f(Y_st_drifted, C_mat)
 
+        # Trial non-finite inside `accept!!` on a re-orthonormalisation step returns NONFINITE
+        trial_nan_calls = Ref(0)
+        prob_trial_nan = OptimizationProblem(
+            (Y, p) -> (trial_nan_calls[] += 1;
+                trial_nan_calls[] == 2 ? T(NaN) :
+                procrustes_f(Y, p));
+            gradient = procrustes_g!)
+        y_tn, st_tn = solve(prob_trial_nan, Y_st_drifted,
+            GradientMethod(; linesearch = fixed_ls, representation = rep), C_mat;
+            reorthonormalize_every = 1, max_iterations = 5, rng = Xoshiro(33))
+        @test st_tn.code === NONFINITE && st_tn.iterations == 0 && y_tn.A == Y_st_drifted.A
+
         # Post-projection exception restores pre-step valid triple so a subsequent step recovers cleanly
         g_ref_drifted = similar(Y_st_drifted.A)
         procrustes_g!(g_ref_drifted, Y_st_drifted, C_mat)
@@ -1027,10 +1096,13 @@ end
         s_th = init(prob_throw, Y_st_drifted,
             GradientMethod(; linesearch = fixed_ls, representation = rep), C_mat;
             reorthonormalize_every = 1, rng = Xoshiro(33))
+        gnorm_ref_drifted = GeometricOptimizers._riemannian_gradient_norm(
+            s_th.state.geo, s_th.state.pt, g_ref_drifted)
         @test_throws "boom" step!!(s_th)
         @test s_th.state.held && s_th.state.x.A == Y_st_drifted.A
         @test s_th.state.f == procrustes_f(Y_st_drifted, C_mat)
         @test s_th.state.g == g_ref_drifted
+        @test s_th.state.gnorm == gnorm_ref_drifted
         @test s_th.state.iterations == 0 && s_th.state.stepnorm === zero(T)
         st_rec = step!!(s_th)
         s_ctrl = init(OptimizationProblem(procrustes_f; gradient = procrustes_g!),
