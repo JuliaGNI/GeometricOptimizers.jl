@@ -5,8 +5,6 @@ using CommonSolve: CommonSolve
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, GeometricSolvers, Lift, MAXITERS, NONFINITE,
                            OptimizationOptions, STALLED, SUCCESS, step!!
-using GPUArraysCore: allowscalar
-using JLArrays: JLArray
 using LinearAlgebra: Diagonal, I, norm, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Random, Xoshiro
@@ -14,9 +12,6 @@ using Test
 
 include("../helpers/eltypes.jl")
 include("../helpers/allocations.jl")
-include("../helpers/jlarray_cholesky.jl")
-
-allowscalar(false)
 
 const SEARCHES = (
     "Static" => GeometricSolvers.Static(0.05),
@@ -98,19 +93,9 @@ end
                 prob, bad_tree, GradientMethod())
         end
     end
-    for bad_tree in (
-        NetworkParameters((a = JLArray(Float64[1, 2]), b = Float64[1, 2])),
-        NetworkParameters((a = StiefelManifold(JLArray(copy(Y_st.A))), b = Float64[1, 2])))
-        for entry in (init, solve)
-            @test_throws r"^ArgumentError: mixed backends in `NetworkParameters` start:" entry(
-                prob, bad_tree, GradientMethod())
-        end
-    end
-    # AutoForwardDiff() refused on GPU manifolds and on NetworkParameters trees
+    # AutoForwardDiff() refused on NetworkParameters trees
     prob_ad = OptimizationProblem((x, p) -> 0.0)
     for bad_ad in (
-        StiefelManifold(JLArray(copy(Y_st.A))),
-        GrassmannManifold(JLArray(copy(Y_st.A))),
         NetworkParameters((a = [1.0, 2.0],)),
         NetworkParameters((Y = Y_st, v = [1.0, 2.0])))
         @test_throws r"^ArgumentError: .*keyword `gradient`"s init(prob_ad, bad_ad, GradientMethod())
@@ -585,26 +570,6 @@ end
     end
 end
 
-@testset "The devices, $name, $T" for (name, linesearch) in SEARCHES, T in REAL_ELTYPES
-
-    f(x, p) = sum(p .* x .^ 2) / 2 - sum(x)
-    g!(g, x, p) = (g .= p .* x .- 1; nothing)
-    prob = OptimizationProblem(f; gradient = g!)
-    x₀, d = T[1, -2, 3], T[1, 4, 10]
-    method = GradientMethod(; linesearch)
-    host, device = init(prob, x₀, method, d), init(prob, JLArray(x₀), method, JLArray(d))
-    for _ in 1:5
-        step!!(host)
-        step!!(device)
-        @test device.state.x isa JLArray{T, 1}
-        @test norm(Array(device.state.x) - host.state.x) ≤ sqrt(eps(T)) * norm(x₀)
-    end
-    _, status = solve(prob, x₀, method, d)
-    y, status′ = solve(prob, JLArray(x₀), method, JLArray(d))
-    @test y isa JLArray{T, 1}
-    @test status′.code === status.code
-end
-
 mutable struct _FailingDrawRNG <: Random.AbstractRNG
     fail::Bool
     const inner::Xoshiro
@@ -862,8 +827,9 @@ end
         end
     end
 
-    # `init` + `solve!` / `step!!` and parameter-only `step!!(solver, p)` preserve the
-    # `GlobalSection` complement `pt.λ` and do not double-consume `solver.rng`.
+    # `init` + `step!!(solver)` and `solve!(solver, x, p)` skip redundant `_refresh_point!!` calls
+    # (zero allocation in `evaluate!!(; refresh = false)`, no extra `Y' * λ` in `solve!(solver, x, p)`,
+    # and no RNG consumption after `init` / `_reset_point!!`).
     rng_init = Xoshiro(220)
     s_keep = init(OptimizationProblem(procrustes_f; gradient = procrustes_g!), Y_st₀,
         GradientMethod(; representation = Lift()), C_mat; rng = rng_init,
@@ -883,6 +849,44 @@ end
     step!!(s_keep_ctrl)
     @test s_keep.state.pt.λ == s_keep_ctrl.state.pt.λ
     @test rng_init == rng_after_init
+    # Sentinel check: `init` -> `step!!(solver)` does not call `_refresh_point!!`, so an invalid
+    # `pt.λ` is not overwritten and `rng` is not advanced.
+    rng_noref = Xoshiro(231)
+    s_noref = init(OptimizationProblem(procrustes_f; gradient = procrustes_g!), Y_st₀,
+        GradientMethod(; representation = Lift()), C_mat; rng = rng_noref)
+    rng_noref_after_init = copy(rng_noref)
+    s_noref.state.pt.λ .= T(NaN)
+    st_noref = step!!(s_noref)
+    @test all(isnan, s_noref.state.pt.λ)
+    @test st_noref.code === NONFINITE
+    @test rng_noref == rng_noref_after_init
+    # `evaluate!!(solver; refresh = false)` allocates 0 bytes on `Lift` (no `Y' * λ`), and
+    # `solve!(solver, x, p)` matches `solve!(solver)` (one `_refresh_point!!`, not two;
+    # at N = 40, n = 20 one extra `Y' * λ` is 1600 B in Float32 / 3200 B in Float64 > 1024 B).
+    let rng_a = Xoshiro(232)
+        Y_40 = rand(rng_a, StiefelManifold{T}, 40, 20)
+        C_40 = T.(randn(rng_a, 40, 20))
+        f_noalloc(Y, p) = begin
+            acc = zero(eltype(Y.A))
+            @inbounds for i in eachindex(Y.A, p)
+                d = Y.A[i] - p[i]
+                acc += d * d
+            end
+            acc / 2
+        end
+        prob_noalloc = OptimizationProblem(f_noalloc; gradient = procrustes_g!)
+        rng_sx = Xoshiro(233)
+        s_alloc = init(prob_noalloc, Y_40, GradientMethod(; representation = Lift()), C_40;
+            rng = rng_sx, max_iterations = 0)
+        Y_40_in = StiefelManifold(copy(Y_40.A))
+        rng_sx_after_init = copy(rng_sx)
+        @test min_allocated(GeometricOptimizers.evaluate!!, s_alloc; refresh = false) == 0
+        @test min_allocated(GeometricOptimizers.evaluate!!, s_alloc; refresh = true) > 0
+        b_solve = min_allocated(solve!, s_alloc)
+        b_solve_x = min_allocated(solve!, s_alloc, Y_40_in, C_40)
+        @test n_independent(b_solve_x, b_solve)
+        @test rng_sx == rng_sx_after_init
+    end
 
     # External mutation of `solver.state.x.A` in `Lift` refreshes the section in `solve!` and `step!!(s, p)`
     Y_e1 = StiefelManifold(T[1; 0;;])
@@ -949,6 +953,26 @@ end
     st_hold_fresh = step!!(s_hold_fresh)
     @test norm(s_hold.state.x.A - s_hold_fresh.state.x.A) ≤ 100 * eps(T)
     @test isapprox(st_hold_rec.f, st_hold_fresh.f; rtol = 100 * eps(T), atol = 100 * eps(T))
+
+    # Section redraw failure inside `step!!(solver, p)` leaves `needs_refresh = true` so a
+    # subsequent `step!!(solver)` refreshes the complement and recovers cleanly.
+    fail_rng2 = _FailingDrawRNG(false, Xoshiro(234))
+    s_hold2 = init(prob_hold, Y_e1,
+        GradientMethod(; linesearch = GeometricSolvers.Static(T(0.25)),
+            representation = Lift()),
+        one(T); rng = fail_rng2)
+    step!!(s_hold2)
+    s_hold2.state.x.A .= Y_e2
+    fail_rng2.fail = true
+    @test_throws r"^OrthonormalizationFailure: orthonormalization failed" step!!(
+        s_hold2, one(T))
+    @test !s_hold2.state.held && s_hold2.state.needs_refresh
+    fail_rng2.fail = false
+    st_hold2_rec = step!!(s_hold2)
+    @test !s_hold2.state.needs_refresh
+    @test norm(s_hold2.state.x.A - s_hold_fresh.state.x.A) ≤ 100 * eps(T)
+    @test isapprox(st_hold2_rec.f, st_hold_fresh.f; rtol = 100 * eps(T), atol = 100 *
+                                                                                eps(T))
 
     # Tree `solve!(solver, x, p)` rejects cross-leaf and self-leaf aliasing without mutating state
     ps_ab = NetworkParameters((a = T[1], b = T[2]))
@@ -1284,7 +1308,7 @@ end
         @test s_th.state.held && s_th.state.x.A == Y_st_drifted.A
         @test s_th.state.f == procrustes_f(Y_st_drifted, C_mat)
         @test s_th.state.g == g_ref_drifted
-        @test s_th.state.gnorm == gnorm_ref_drifted
+        @test s_th.state.gnorm == gnorm_ref_drifted == s_th.state.measure
         @test s_th.state.iterations == 0 && s_th.state.stepnorm === zero(T)
         st_rec = step!!(s_th)
         s_ctrl = init(OptimizationProblem(procrustes_f; gradient = procrustes_g!),
@@ -1304,69 +1328,4 @@ end
     _, st_v1 = solve(QUADRATIC, T[1, 1], GradientMethod(; linesearch = fixed_ls);
         reorthonormalize_every = 1, max_iterations = 3)
     @test (st_v1.f_calls, st_v1.g_calls) == (st_v0.f_calls, st_v0.g_calls)
-end
-
-@testset "JLArray manifold and tree solves under allowscalar(false), $T" for T in REAL_ELTYPES
-    rng = Xoshiro(401)
-    N, n = 6, 3
-    C_h = T.(randn(rng, N, n))
-    M_h = T.(randn(rng, N, N))
-    M_h = (M_h + M_h') / 2
-    Y_h = rand(rng, StiefelManifold{T}, N, n)
-    Z_h = rand(rng, GrassmannManifold{T}, N, n)
-    v_h = T[1, -2, 3]
-
-    C_d = JLArray(copy(C_h))
-    M_d = JLArray(copy(M_h))
-    Y_d = StiefelManifold(JLArray(copy(Y_h.A)))
-    Z_d = GrassmannManifold(JLArray(copy(Z_h.A)))
-    v_d = JLArray(copy(v_h))
-
-    procrustes_f(Y, p) = sum(abs2, Y.A .- p) / 2
-    procrustes_g!(g, Y, p) = (g .= Y.A .- p; nothing)
-    gr_f(Y, p) = -tr(Y.A' * p * Y.A)
-    gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
-    tree_f(ps, p) = procrustes_f(ps.Y, p.C) + gr_f(ps.Z, p.M) + sum(abs2, ps.v) / 2
-    function tree_g!(g, ps, p)
-        procrustes_g!(g.Y, ps.Y, p.C)
-        gr_g!(g.Z, ps.Z, p.M)
-        g.v .= ps.v
-        nothing
-    end
-
-    method = GradientMethod(; representation = Lift(; retraction = Geodesic()))
-
-    # Stiefel
-    prob_st = OptimizationProblem(procrustes_f; gradient = procrustes_g!)
-    Y_sol_h, _ = solve(prob_st, Y_h, method, C_h; rng = Xoshiro(41), max_iterations = 10)
-    Y_sol_d, st_d = solve(prob_st, Y_d, method, C_d; rng = Xoshiro(41), max_iterations = 10)
-    @test Y_sol_d.A isa JLArray{T, 2}
-    @test norm(Array(Y_sol_d.A) - Y_sol_h.A) ≤ 1000 * eps(T)
-    @test st_d.drift ≤ 100 * eps(T)
-
-    # Grassmann with reorthonormalize_every = 2 on drifted start
-    Z_drifted_d = GrassmannManifold(JLArray((one(T) + T(1e-3)) .* Z_h.A))
-    prob_gr = OptimizationProblem(gr_f; gradient = gr_g!)
-    Z_sol_d, st_gr = solve(prob_gr, Z_drifted_d,
-        GradientMethod(; linesearch = GeometricSolvers.Static(T(1e-2)),
-            representation = Lift(; retraction = Geodesic())),
-        M_d; rng = Xoshiro(42), reorthonormalize_every = 2, max_iterations = 2)
-    @test Z_sol_d.A isa JLArray{T, 2}
-    @test st_gr.drift ≤ 100 * eps(T)
-
-    # Tree
-    ps_h = NetworkParameters((Y = Y_h, Z = Z_h, v = v_h))
-    ps_d = NetworkParameters((Y = Y_d, Z = Z_d, v = v_d))
-    prob_tr = OptimizationProblem(tree_f; gradient = tree_g!)
-    ps_sol_h, _ = solve(prob_tr, ps_h, method, (C = C_h, M = M_h); rng = Xoshiro(43),
-        max_iterations = 10)
-    ps_sol_d, st_tr = solve(prob_tr, ps_d, method, (C = C_d, M = M_d); rng = Xoshiro(43),
-        max_iterations = 10)
-    @test ps_sol_d.Y.A isa JLArray{T, 2}
-    @test ps_sol_d.Z.A isa JLArray{T, 2}
-    @test ps_sol_d.v isa JLArray{T, 1}
-    @test norm(Array(ps_sol_d.Y.A) - ps_sol_h.Y.A) ≤ 1000 * eps(T)
-    @test norm(Array(ps_sol_d.Z.A) - ps_sol_h.Z.A) ≤ 1000 * eps(T)
-    @test norm(Array(ps_sol_d.v) - ps_sol_h.v) ≤ 1000 * eps(T)
-    @test st_tr.drift ≤ 100 * eps(T)
 end

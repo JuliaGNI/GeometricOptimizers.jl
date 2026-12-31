@@ -90,7 +90,8 @@ const TESTS = [
         "device products and sums     " => "integration/device_products.jl",
         "mixed-backend refusal        " => "integration/mixed_backend_refusal.jl",
         "device solve!                " => "integration/device_solve.jl",
-        "device least squares         " => "integration/device_least_squares.jl"
+        "device least squares         " => "integration/device_least_squares.jl",
+        "Core: solver backends        " => "integration/solver_backends.jl"
     ],
     "optimizers" => [
         "Optimizers                   " => "integration/optimizer_tests.jl",
