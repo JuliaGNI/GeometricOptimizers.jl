@@ -7,10 +7,10 @@ using GeometricOptimizers: Ambient, Lift, Representation,
                            global_rep, gradient_rep!!, inner, keeps_inner, point,
                            reorthonormalize!!, retract!!, riemannian_norm, scale!!, slope,
                            solution!!, transport, transport!!, zero_vector, αmax,
-                           _dense_skew!
+                           _dense_skew!, _geo_backend, _skew_from_matrix!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using KernelAbstractions: CPU, get_backend
+using KernelAbstractions: KernelAbstractions, CPU, get_backend
 using LinearAlgebra: I, dot, norm, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Random, Xoshiro
@@ -26,6 +26,19 @@ function _central_fd(f, α::T) where {T}
     h = cbrt(eps(T)) * max(one(T), abs(α))
     (f(α + h) - f(α - h)) / (2 * h)
 end
+
+struct _BrokenBackendVector{T} <: AbstractVector{T}
+    data::Vector{T}
+end
+Base.size(x::_BrokenBackendVector) = size(x.data)
+Base.getindex(x::_BrokenBackendVector, i::Int) = x.data[i]
+KernelAbstractions.get_backend(::_BrokenBackendVector) = error("device query failed")
+
+struct _NoBackendVector{T} <: AbstractVector{T}
+    data::Vector{T}
+end
+Base.size(x::_NoBackendVector) = size(x.data)
+Base.getindex(x::_NoBackendVector, i::Int) = x.data[i]
 
 @testset "Representation types and guards" begin
     @test Lift <: Representation
@@ -63,7 +76,23 @@ end
         for bad in (Ysym, Ybio, S, L)
             @test_throws r"^ArgumentError: `geometry` does not support" geometry(bad, Lift())
         end
+        # N < n manifolds refused in both Lift and Ambient
+        for MT in (StiefelManifold, GrassmannManifold), rep in (Lift(), Ambient())
+
+            @test_throws r"^ArgumentError: .*requires rows ≥ columns" geometry(
+                MT(zeros(T, 2, 4)), rep)
+        end
+        # Tree geometry refuses non-strided leaves and mixed backends directly
+        @test_throws r"^ArgumentError: .*strided" geometry(
+            NetworkParameters((a = range(T(1), T(2); length = 3),)), Lift())
+        @test_throws r"^ArgumentError: mixed backends in `NetworkParameters` tree" geometry(
+            NetworkParameters((a = JLArray(T[1, 2]), b = T[1, 2])), Lift())
     end
+    # `_geo_backend` must not swallow errors from `KernelAbstractions.get_backend`
+    @test_throws ErrorException("device query failed") _geo_backend(
+        _BrokenBackendVector([1.0, 2.0]))
+    @test_throws r"^ArgumentError: Implement `KernelAbstractions\.get_backend" _geo_backend(
+        _NoBackendVector([1.0, 2.0]))
 end
 
 @testset "EuclideanGeometry, $T" for T in REAL_ELTYPES
@@ -95,13 +124,16 @@ end
         @test αmax(geo, pt, ξ) === T(Inf)
         @test drift(geo, pt) === zero(T)
         @test reorthonormalize!!(pt, geo) === pt
-        # Vector algebra including a=0 and b=0 with NaN in destination
+        # Vector algebra including a=0 and b=0 with NaN in destination/source
         buf = fill(T(NaN), size(x₀))
         @test axpby!!(buf, geo, T(2), ξ, zero(T)) === buf && buf ≈ T(2) .* ξ
         @test axpby!!(buf, geo, zero(T), fill(T(NaN), size(x₀)), T(3)) === buf &&
               buf ≈ T(6) .* ξ
         @test axpby!!(buf, geo, T(0.5), η, T(-1)) === buf &&
               buf ≈ T(0.5) .* η .- T(6) .* ξ
+        buf0 = fill(T(NaN), size(x₀))
+        @test axpby!!(buf0, geo, zero(T), fill(T(NaN), size(x₀)), zero(T)) === buf0 &&
+              all(iszero, buf0)
         @test scale!!(buf, geo, T(0.25)) === buf
         dst = zero_vector(geo, pt)
         @test copy!!(dst, geo, buf) === dst && dst == buf
@@ -238,6 +270,21 @@ end
                 Gα = g_obj(y_out.A)
                 sl = slope(geo, pt1, ξ_dir, α, y_pt, Gα)
                 @test sl isa T
+                if α == T(0.3) && rep isa Ambient
+                    # Calling `slope` at another α must not clobber `step` factors read by `transport!!`
+                    _ = slope(geo, pt1, ξ_dir, T(0.5), y_pt, Gα)
+                    η_late = copy!!(zero_vector(geo, pt1), geo, η)
+                    transport!!(η_late, geo, pt1, step, y_pt)
+                    η_ref = copy!!(zero_vector(geo, pt1), geo, η)
+                    if keeps_inner(geo)
+                        @test isapprox(inner(geo, y_pt, η_late, η_late),
+                            inner(geo, pt1, η, η);
+                            rtol = 100 * eps(T), atol = 100 * eps(T))
+                    else
+                        ref_t = transport(y_out, Y, α .* ξ_dir, η_ref, rep.transport)
+                        @test norm(η_late - ref_t) ≤ 100 * eps(T) * max(one(T), norm(ref_t))
+                    end
+                end
                 geo_fd = geometry(Y, rep)
                 y_fd = point(geo_fd, Y, Xoshiro(7))
                 y_fd_out = MT(similar(Y.A))
@@ -290,6 +337,38 @@ end
             @test out_z.A == zeros(T, N, n)
         end
 
+        # View-backed manifolds (`SubArray` storage) construct owned internal points in Lift and Ambient
+        if N > n
+            A_wide = rand(Xoshiro(35), MT{T}, N, n + 1).A
+            Y_vw = MT(view(A_wide, :, 1:n))
+            for rep_vw in (Lift(), Ambient())
+                geo_vw = geometry(Y_vw, rep_vw)
+                pt_vw = point(geo_vw, Y_vw, Xoshiro(36))
+                pt_vw2 = GeometricOptimizers._alloc_point_like(geo_vw, pt_vw)
+                out_vw = MT(similar(Y_vw.A))
+                solution!!(out_vw, geo_vw, pt_vw)
+                @test out_vw.A == Y_vw.A && out_vw.A isa Matrix{T}
+                @test GeometricOptimizers._point_view(geo_vw, pt_vw2).A isa Matrix{T}
+            end
+        end
+
+        # Huge finite start in Lift returns a point with non-finite drift instead of throwing
+        huge_scale = T === Float32 ? T(1e20) : T(1e200)
+        Y_huge = MT(huge_scale .* Y.A)
+        geo_hl = geometry(Y_huge, Lift())
+        pt_hl = point(geo_hl, Y_huge, Xoshiro(37))
+        @test !isfinite(drift(geo_hl, pt_hl))
+
+        # `_skew_from_matrix!` does not overflow when M[i,j] = floatmax(T) and M[j,i] = -floatmax(T)
+        if MT === StiefelManifold && n ≥ 2
+            M_ext = zeros(T, n, n)
+            M_ext[2, 1] = floatmax(T)
+            M_ext[1, 2] = -floatmax(T)
+            A_sk = SkewSymMatrix(view(zeros(T, n * (n - 1) ÷ 2), 1:(n * (n - 1) ÷ 2)), n)
+            _skew_from_matrix!(A_sk, M_ext)
+            @test isfinite(A_sk[2, 1]) && A_sk[2, 1] == floatmax(T)
+        end
+
         # Lift(Cayley) and Ambient(CanonicalMetric, RotationTransport) agree along a step
         geo_l = geometry(Y, Lift(; retraction = Cayley()))
         geo_a = geometry(Y, Ambient(; metric = CanonicalMetric(),
@@ -340,6 +419,17 @@ end
         @test min_allocated(_dense_skew!, geo_l.ws.A_mat, ξ_l.D.A, geo_l.ws.unit) == 0
     end
     @test min_allocated(collect, T[1, 2]) > 0
+end
+
+@testset "Host _dense_skew! broadcast path on SubArray SkewSymMatrix (BigFloat)" begin
+    # The fallback `mul!` routes through KernelAbstractions CPU kernels which reject `BigFloat`;
+    # the host broadcast method handles `SubArray`-backed `SkewSymMatrix` directly.
+    v_big = BigFloat[1, -2, 3]
+    A_big = SkewSymMatrix(view(v_big, 1:3), 3)
+    C_big = zeros(BigFloat, 3, 3)
+    u_big = Matrix{BigFloat}(I, 3, 3)
+    _dense_skew!(C_big, A_big, u_big)
+    @test C_big == Matrix(A_big)
 end
 
 @testset "TreeGeometry: nested NetworkParameters, key-order pairing, $T" for T in REAL_ELTYPES
@@ -515,7 +605,11 @@ end
             ξ_b = copy!!(zero_vector(geo, pt), geo, ξ_unit)
             scale!!(ξ_b, geo, bad)
             nb = riemannian_norm(geo, pt, ξ_b)
-            @test !isfinite(nb) && nb !== zero(T)
+            if isnan(bad)
+                @test isnan(nb)
+            else
+                @test isinf(nb)
+            end
         end
     end
 end

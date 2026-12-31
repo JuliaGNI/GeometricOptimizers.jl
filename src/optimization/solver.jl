@@ -148,6 +148,48 @@ function _check_parameters(
     nothing
 end
 
+function _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+    copy_point!!(state.pt, state.geo, prev_pt)
+    _copy_euclidean!!(state.g, state.geo, prev_g)
+    state.f = prev_f
+    state.gnorm = prev_gnorm
+    state.stepnorm = prev_stepnorm
+    state.held = true
+    state
+end
+
+function _accept_and_reorthonormalize!!(solver::OptimizationSolver)
+    (; state, method, prob) = solver
+    prev_pt = copy_point!!(_alloc_point_like(state.geo, state.pt), state.geo, state.pt)
+    prev_g = _copy_euclidean!!(_euclidean_gradient(state.geo, state.x), state.geo, state.g)
+    prev_f = state.f
+    prev_gnorm = state.gnorm
+    prev_stepnorm = state.stepnorm
+    code = accept!!(state, method, prob, solver.p)
+    code === SUCCESS || return code
+    state.held = false
+    try
+        if reorthonormalize!!(state.pt, state.geo) === nothing
+            _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+            return NONFINITE
+        end
+        f_proj = both_at!!(state.g, state, prob, state.x, solver.p)
+        gnorm_proj = _riemannian_gradient_norm(state.geo, state.pt, state.g)
+        if !(isfinite(f_proj) && isfinite(gnorm_proj) &&
+             isfinite(drift(state.geo, state.pt)))
+            _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+            return NONFINITE
+        end
+        state.f = f_proj
+        state.gnorm = gnorm_proj
+        state.held = true
+    catch
+        _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+        rethrow()
+    end
+    SUCCESS
+end
+
 """
     step!!(solver::OptimizationSolver)
     step!!(solver::OptimizationSolver, p)
@@ -175,18 +217,13 @@ function step!!(solver::OptimizationSolver)
     f = state.f
     direction!!(state, method)
     clear_trials!!(state)
-    code = accept!!(state, method, prob, solver.p)
-    if code === SUCCESS
-        m = options.reorthonormalize_every
-        if m > 0 && _has_manifold(state.geo) && (state.iterations + 1) % m == 0
-            reorthonormalize!!(state.pt, state.geo) === nothing &&
-                return current_status(solver, NONFINITE)
-            state.f = both_at!!(state.g, state, prob, state.x, solver.p)
-            state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
-            _is_finite(state) || return current_status(solver, NONFINITE)
-        end
-        record_step!!(state, method, f)
+    m = options.reorthonormalize_every
+    code = if m > 0 && _has_manifold(state.geo) && (state.iterations + 1) % m == 0
+        _accept_and_reorthonormalize!!(solver)
+    else
+        accept!!(state, method, prob, solver.p)
     end
+    code === SUCCESS && record_step!!(state, method, f)
     current_status(solver, code)
 end
 
@@ -202,6 +239,7 @@ end
 function evaluate!!(solver::OptimizationSolver)
     (; state, method, prob, p) = solver
     state.held = false
+    _refresh_point!!(state.pt, state.geo, solver.rng)
     state.f = both_at!!(state.g, state, prob, state.x, p)
     state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
     state.measure = state.reference = state.smallest = stationarity(state, method)

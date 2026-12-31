@@ -203,5 +203,13 @@ Base.similar(x::HostVector) = HostVector(similar(x.data))
             @test_throws r"^ArgumentError: .*keyword `gradient`"s entry(
                 prob_ad, Y_dev, GradientMethod(), M)
         end
+        # N < n manifold is refused at start validation (standalone and inside NetworkParameters)
+        Y_wide = MT(zeros(T, 2, 4))
+        for bad_start in (Y_wide, NetworkParameters((Y = Y_wide,)))
+            @test_throws r"^ArgumentError: a `.*` (start|tree leaf) requires rows ≥ columns" GeometricOptimizers.check_start(
+                prob_an, bad_start)
+            @test_throws r"^ArgumentError: a `.*` (start|tree leaf) requires rows ≥ columns" init(
+                prob_an, bad_start, GradientMethod(), M)
+        end
     end
 end

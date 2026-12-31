@@ -142,6 +142,8 @@ function check_start(prob::OptimizationProblem,
         x₀::Union{StiefelManifold{T}, GrassmannManifold{T}}) where {T}
     T <: AbstractFloat && isconcretetype(T) ||
         throw(ArgumentError("$UNSUPPORTED_START, not a $(typeof(x₀))"))
+    size(x₀, 1) ≥ size(x₀, 2) || throw(ArgumentError(
+        "a `$(nameof(typeof(x₀)))` start requires rows ≥ columns, got size $(size(x₀))"))
     _check_device(prob, x₀)
 end
 function check_start(::OptimizationProblem,
@@ -167,6 +169,9 @@ function _check_tree_leaf(leaf, T_ref, backend_ref)
         T = eltype(leaf)
         T <: AbstractFloat && isconcretetype(T) || throw(ArgumentError(
             "$UNSUPPORTED_START, not a tree leaf $(typeof(leaf))"))
+        size(leaf, 1) ≥ size(leaf, 2) || throw(ArgumentError(
+            "a `$(nameof(typeof(leaf)))` tree leaf requires rows ≥ columns, got size " *
+            "$(size(leaf))"))
         b = _geo_backend(leaf.A)
     elseif leaf isa Union{Manifold, VectorStorageMatrix, AbstractLieAlgHorMatrix}
         throw(ArgumentError(

@@ -677,9 +677,13 @@ end
                 @test norm(solver.state.x.A - Y_an5.A) ≤ 100 * eps(T)
                 @test st_step.f ≈ st_an5.f rtol = 16 * eps(T)
 
-                # solve!(solver, x, p) works and rejects bad_x without mutating
+                # solve!(solver, x, p) works, isolates default_rng, and rejects bad_x without mutating
                 Y_into = typeof(Y₀)(copy(Y₀.A))
+                Random.seed!(556)
+                ref_draws2 = (rand(), rand())
+                Random.seed!(556)
                 Y_out, st_into = solve!(solver, Y_into, p)
+                @test (rand(), rand()) == ref_draws2
                 @test Y_out === Y_into && st_into.code === SUCCESS
                 snap_x = copy(solver.state.x.A)
                 snap_f = solver.state.f
@@ -805,6 +809,78 @@ end
         @test st_sm.gnorm > zero(T) && isfinite(st_sm.gnorm)
         @test Y_sm.A == Y_st₀.A
     end
+
+    # View-backed StiefelManifold and GrassmannManifold starts solve cleanly in Lift and Ambient
+    for (MT, prob_vw, p_vw) in (
+        (StiefelManifold,
+        OptimizationProblem(procrustes_f; gradient = procrustes_g!), C_mat),
+        (GrassmannManifold,
+        OptimizationProblem(rayleigh_gr_f; gradient = rayleigh_gr_g!), M_mat))
+        A_big = rand(Xoshiro(211), MT{T}, N, n + 1).A
+        Y_vw = MT(view(A_big, :, 1:n))
+        for rep in (Lift(), Ambient())
+            sol_vw, st_vw = solve(
+                prob_vw, Y_vw, GradientMethod(; representation = rep), p_vw;
+                max_iterations = 3, rng = Xoshiro(212))
+            @test sol_vw isa MT{T, Matrix{T}}
+            @test isfinite(st_vw.drift) && st_vw.drift ≤ 100 * eps(T)
+        end
+    end
+
+    # External mutation of `solver.state.x.A` in `Lift` refreshes the section in `solve!` and `step!!(s, p)`
+    Y_e1 = StiefelManifold(T[1; 0;;])
+    Y_e2 = T[0; 1;;]
+    prob_lin = OptimizationProblem((Y, p) -> -p * Y.A[1, 1];
+        gradient = (g, Y, p) -> (g .= T[-p; 0;;]; nothing))
+    s_cr1 = init(prob_lin, Y_e1, GradientMethod(; representation = Lift()), one(T);
+        rng = Xoshiro(221))
+    s_cr1.state.x.A .= Y_e2
+    y_cr1, st_cr1 = solve!(s_cr1)
+    @test st_cr1.code === SUCCESS && st_cr1.iterations > 0
+    @test isapprox(y_cr1.A[1, 1], one(T); atol = 100 * sqrt(eps(T)))
+
+    s_cr2 = init(prob_lin, Y_e1, GradientMethod(; representation = Lift()), one(T);
+        rng = Xoshiro(221))
+    step!!(s_cr2)
+    s_cr2.state.x.A .= Y_e2
+    st_cr2 = step!!(s_cr2, one(T))
+    @test st_cr2.iterations > 0 && s_cr2.state.x.A[1, 1] > zero(T)
+
+    # Parameter-only `step!!(solver, p2)` on Lift stays valid and isolates `default_rng`
+    Random.seed!(222)
+    ref_p = (rand(), rand())
+    Random.seed!(222)
+    st_p2 = step!!(s_cr2, T(2))
+    @test (rand(), rand()) == ref_p
+    @test isfinite(st_p2.f) && isfinite(st_p2.gnorm)
+
+    # Tree external leaf mutation in Lift also refreshes the leaf section
+    ps_lin = NetworkParameters((Y = StiefelManifold(T[1; 0;;]),
+        Z = GrassmannManifold(T[1; 0;;]), v = T[1]))
+    prob_tree_lin = OptimizationProblem(
+        (ps, p) -> -ps.Y.A[1, 1] - ps.Z.A[1, 1]^2 + sum(abs2, ps.v) / 2;
+        gradient = (g, ps, p) -> (
+            g.Y .= T[-1; 0;;]; g.Z .= T[-2 * ps.Z.A[1, 1]; 0;;]; g.v .= ps.v; nothing))
+    s_tree_cr = init(prob_tree_lin, ps_lin, GradientMethod(; representation = Lift()),
+        nothing; rng = Xoshiro(223))
+    s_tree_cr.state.x.Y.A .= Y_e2
+    s_tree_cr.state.x.Z.A .= T[T(0.6); T(0.8);;]
+    st_tcr = step!!(s_tree_cr, nothing)
+    @test st_tcr.iterations == 1 && s_tree_cr.state.x.Y.A[1, 1] > zero(T)
+
+    # Non-finite drift alone triggers NONFINITE in `_is_finite` without taking a trial step
+    huge_s = T === Float32 ? T(1e20) : T(1e200)
+    Y_huge = StiefelManifold(huge_s .* Y_st₀.A)
+    const_prob = OptimizationProblem((Y, p) -> one(T);
+        gradient = (g, Y, p) -> (fill!(g, zero(T)); g[1, 1] = one(T); nothing))
+    for rep in (Lift(), Ambient())
+        y_h, st_h = solve(const_prob, Y_huge,
+            GradientMethod(; linesearch = GeometricSolvers.Static(one(T)), representation = rep),
+            nothing; rng = Xoshiro(224))
+        @test st_h.code === NONFINITE && st_h.iterations == 0
+        @test (st_h.f_calls, st_h.g_calls) == (1, 1)
+        @test y_h.A == Y_huge.A
+    end
 end
 
 @testset "Drift and periodic re-orthonormalisation, $T" for T in REAL_ELTYPES
@@ -885,17 +961,68 @@ end
         end
     end
 
-    # Rank-deficient matrix during reorthonormalize_every = 1 ends with NONFINITE
-    # A zero second column with zero second target column stays identically zero after step 1,
-    # while column 1 has non-zero gradient so step 1 runs and `_cholesky_qr2` fails deterministically
+    # Rank-deficient matrix during reorthonormalize_every = 1 ends with NONFINITE and preserves state
     Y_rank1 = StiefelManifold(hcat(Y_st_clean.A[:, 1], zeros(T, N)))
     C_rank1 = hcat(C_mat[:, 1], zeros(T, N))
+    Z_rank1 = GrassmannManifold(hcat(Y_gr_clean.A[:, 1], zeros(T, N)))
+    v_tilt = Y_gr_clean.A[:, 1] .+ T(0.5) .* Y_gr_clean.A[:, 2]
+    M_rank1 = v_tilt * v_tilt'
+    ps_rank1 = NetworkParameters((Y = Y_rank1, Z = Y_gr_clean, v = T[1, -2]))
     for rep in (Lift(), Ambient())
-        _, st_fail = solve(OptimizationProblem(procrustes_f; gradient = procrustes_g!),
+        y_st, st_fail = solve(OptimizationProblem(procrustes_f; gradient = procrustes_g!),
             Y_rank1, GradientMethod(; linesearch = fixed_ls, representation = rep), C_rank1;
             reorthonormalize_every = 1, max_iterations = 5, rng = Xoshiro(33))
-        @test st_fail.code === NONFINITE
+        @test st_fail.code === NONFINITE && st_fail.iterations == 0
+        @test st_fail.stepnorm === zero(T) && y_st.A == Y_rank1.A
+
+        y_gr, st_gr_fail = solve(OptimizationProblem(gr_f; gradient = gr_g!),
+            Z_rank1, GradientMethod(; linesearch = fixed_ls, representation = rep), M_rank1;
+            reorthonormalize_every = 1, max_iterations = 5, rng = Xoshiro(33))
+        @test st_gr_fail.code === NONFINITE && st_gr_fail.iterations == 0
+        @test st_gr_fail.stepnorm === zero(T) && y_gr.A == Z_rank1.A
+
+        ps_r, st_tr_fail = solve(OptimizationProblem(tree_f; gradient = tree_g!),
+            ps_rank1, GradientMethod(; linesearch = fixed_ls, representation = rep),
+            (C = C_rank1, M = M_mat);
+            reorthonormalize_every = 1, max_iterations = 5, rng = Xoshiro(33))
+        @test st_tr_fail.code === NONFINITE && st_tr_fail.iterations == 0
+        @test st_tr_fail.stepnorm === zero(T) && ps_r.Y.A == Y_rank1.A
+
+        # Post-projection NaN re-evaluation returns NONFINITE preserving pre-step iterate & status
+        nan_calls = Ref(0)
+        prob_nan = OptimizationProblem(
+            (Y, p) -> (nan_calls[] += 1; nan_calls[] == 3 ? T(NaN) : procrustes_f(Y, p));
+            gradient = procrustes_g!)
+        y_nan, st_nan = solve(prob_nan, Y_st_drifted,
+            GradientMethod(; linesearch = fixed_ls, representation = rep), C_mat;
+            reorthonormalize_every = 1, max_iterations = 5, rng = Xoshiro(33))
+        @test st_nan.code === NONFINITE && st_nan.iterations == 0
+        @test st_nan.stepnorm === zero(T) && y_nan.A == Y_st_drifted.A
+        @test isfinite(st_nan.f) && st_nan.f == procrustes_f(Y_st_drifted, C_mat)
+
+        # Post-projection exception restores pre-step valid triple so a subsequent step recovers cleanly
+        throw_calls = Ref(0)
+        prob_throw = OptimizationProblem(
+            (Y, p) -> (throw_calls[] += 1; throw_calls[] == 3 && error("boom");
+                procrustes_f(Y, p));
+            gradient = procrustes_g!)
+        s_th = init(prob_throw, Y_st_drifted,
+            GradientMethod(; linesearch = fixed_ls, representation = rep), C_mat;
+            reorthonormalize_every = 1, rng = Xoshiro(33))
+        @test_throws "boom" step!!(s_th)
+        @test s_th.state.held && s_th.state.x.A == Y_st_drifted.A
+        @test s_th.state.f == procrustes_f(Y_st_drifted, C_mat)
+        @test s_th.state.iterations == 0 && s_th.state.stepnorm === zero(T)
+        st_rec = step!!(s_th)
+        @test st_rec.iterations == 1 && st_rec.drift ≤ 100 * eps(T)
     end
+
+    # Plain Vector with `reorthonormalize_every = 1` skips projection and extra evaluations
+    _, st_v0 = solve(QUADRATIC, T[1, 1], GradientMethod(; linesearch = fixed_ls);
+        reorthonormalize_every = 0, max_iterations = 3)
+    _, st_v1 = solve(QUADRATIC, T[1, 1], GradientMethod(; linesearch = fixed_ls);
+        reorthonormalize_every = 1, max_iterations = 3)
+    @test (st_v1.f_calls, st_v1.g_calls) == (st_v0.f_calls, st_v0.g_calls)
 end
 
 @testset "JLArray manifold and tree solves under allowscalar(false), $T" for T in REAL_ELTYPES
