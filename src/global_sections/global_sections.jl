@@ -1,3 +1,5 @@
+struct _UncheckedGlobalSection end
+
 @doc raw"""
     GlobalSection(Y)
     GlobalSection(rng::AbstractRNG, Y)
@@ -33,6 +35,16 @@ struct GlobalSection{T, AT <: AbstractArray{T}, λT <: Union{AbstractArray{T}, N
         λ = global_section(rng, Y)
         new{eltype(Y), typeof(Y), typeof(λ)}(copy(Y), λ)
     end
+
+    function GlobalSection(::_UncheckedGlobalSection, Y::AT,
+            λ::λT) where {T, AT <: AbstractArray{T}, λT <: Union{AbstractArray{T}, Nothing}}
+        new{T, AT, λT}(Y, λ)
+    end
+end
+
+function _global_section_unchecked(
+        Y::AbstractArray, λ::Union{AbstractArray, Nothing})
+    GlobalSection(_UncheckedGlobalSection(), Y, λ)
 end
 
 global_section(::AbstractRNG, Y::AbstractVecOrMat) = global_section(Y)

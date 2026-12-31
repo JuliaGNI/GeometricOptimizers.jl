@@ -1,3 +1,9 @@
+_ws_zeros(::CPU, ::Type{T}, dims::Integer...) where {T} = zeros(T, dims...)
+function _ws_zeros(backend::KernelAbstractions.Backend, ::Type{T},
+        dims::Integer...) where {T}
+    KernelAbstractions.zeros(backend, T, dims...)
+end
+
 @doc raw"""
     RetractionWorkspace(x::Manifold, retraction = nothing)
     RetractionWorkspace(backend, T, N, n, retraction = nothing)
@@ -85,13 +91,13 @@ struct RetractionWorkspace{T, AT <: AbstractMatrix{T}}
             backend::KernelAbstractions.Backend, ::Type{T}, N::Integer, n::Integer,
             retraction = nothing) where {T}
         unit = unit_matrix(backend, T, n)
-        B̂ = KernelAbstractions.zeros(backend, T, N, 2n)
-        B̄ᵗ = KernelAbstractions.zeros(backend, T, 2n, N)
+        B̂ = _ws_zeros(backend, T, N, 2n)
+        B̄ᵗ = _ws_zeros(backend, T, 2n, N)
         𝕀_small2 = unit_matrix(backend, T, 2n)
 
         uses = _scratch_uses(retraction, typeof(unit))
         function sized(use, rows, cols)
-            KernelAbstractions.zeros(backend, T, use ? rows : 0, use ? cols : 0)
+            _ws_zeros(backend, T, use ? rows : 0, use ? cols : 0)
         end
         temporary(i) = sized(i ≤ uses.temporaries, 2n, 2n)
         augmented = sized(uses.augmented, 4n, 4n)
@@ -105,13 +111,13 @@ struct RetractionWorkspace{T, AT <: AbstractMatrix{T}}
         end
         uses.augmented && @views augmented[1:(2n), (2n + 1):(4n)] .= 𝕀_small2
 
-        small() = KernelAbstractions.zeros(backend, T, 2n, 2n)
+        small() = _ws_zeros(backend, T, 2n, 2n)
         new{T, typeof(unit)}(N, n, unit,
-            KernelAbstractions.zeros(backend, T, n, n), B̂, B̄ᵗ,
+            _ws_zeros(backend, T, n, n), B̂, B̄ᵗ,
             𝕀_small2, small(),
-            KernelAbstractions.zeros(backend, T, N, 2n), unit_matrix(backend, T, N),
-            KernelAbstractions.zeros(backend, T, N, N),
-            KernelAbstractions.zeros(backend, T, N, N),
+            _ws_zeros(backend, T, N, 2n), unit_matrix(backend, T, N),
+            _ws_zeros(backend, T, N, N),
+            _ws_zeros(backend, T, N, N),
             sized(uses.X, 2n, 2n), sized(uses.𝔄X, 2n, 2n), sized(uses.colsum, 1, 2n),
             temporary(1), temporary(2), temporary(3), temporary(4), temporary(5), temporary(6),
             temporary(7), temporary(8), augmented,
