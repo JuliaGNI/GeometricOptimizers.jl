@@ -6,74 +6,143 @@
 [![Coverage](https://codecov.io/gh/JuliaGNI/GeometricOptimizers.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/JuliaGNI/GeometricOptimizers.jl)
 [![PkgEval](https://JuliaCI.github.io/NanosoldierReports/pkgeval_badges/G/GeometricOptimizers.svg)](https://JuliaCI.github.io/NanosoldierReports/pkgeval_badges/G/GeometricOptimizers.html)
 
-Optimizers on vector spaces and on matrix manifolds: the Stiefel and the Grassmann manifold.
+**GeometricOptimizers.jl** provides optimization algorithms on real vector spaces, matrix manifolds
+(Stiefel, Grassmann, symplectic Stiefel, and biorthogonal), and structured `NetworkParameters`
+trees. It implements the underlying manifold types, structured matrices, global-section and
+direct-Cayley retractions, vector transports, line searches, and first-order, quasi-Newton,
+Newton, least-squares, and minibatch training optimizers.
 
-## Example
+The package supports real element types only: its structured matrices, retractions, and symplectic
+factorizations assume a real field. Neural network architectures live in
+[GeometricMachineLearning.jl](https://github.com/JuliaGNI/GeometricMachineLearning.jl), which
+builds on this package; an optional extension integrates with
+[AbstractNeuralNetworks.jl](https://github.com/JuliaGNI/AbstractNeuralNetworks.jl).
 
-A solve on a vector, and a solve on the Stiefel manifold: the minimum of `-tr(Y' * A * Y)` over the
-`5 × 2` matrices `Y` with orthonormal columns is minus the sum of the two largest eigenvalues of `A`.
+## Key Features
+
+- **Matrix manifolds and Riemannian geometry:** `StiefelManifold`, `GrassmannManifold`,
+  `SymplecticStiefelManifold`, and `BiorthogonalManifold` with `rgrad`, `metric` (`CanonicalMetric`,
+  `EuclideanMetric`), `Ω`, `orthonormal_columns`, and symplectic factorizations (`sr`, `sr!`,
+  `symplectic_gram_schmidt`, `symplectic_gram_schmidt!`).
+- **Structured matrices and horizontal Lie-algebra lifts:** `SymmetricMatrix`, `SkewSymMatrix`,
+  `StrictlyLowerTriangular`, `StrictlyUpperTriangular`, `StiefelProjection`, and
+  `AbstractLieAlgHorMatrix` subtypes (`StiefelLieAlgHorMatrix`, `GrassmannLieAlgHorMatrix`,
+  `SymplecticLieAlgHorMatrix`, `BiorthogonalLieAlgHorMatrix`) integrated with re-exported
+  `NetworkParameters` trees from `NeuralNetworkParameters.jl`.
+- **Retractions and vector transports:** `GlobalSection`-based `Geodesic` (with
+  `GeometricOptimizers.ScaledSquaring`, `GeometricOptimizers.NativePade`,
+  `GeometricOptimizers.AugmentedPade`, `GeometricOptimizers.ProjectedSkew`, and
+  `GeometricOptimizers.TaylorSeries` exponential algorithms) and `Cayley` retractions, plus direct
+  $O(Mk^2)$ Cayley retractions (`cayley_direct`, `cayley_direct!`) with `ProjectionTransport`,
+  `RotationTransport`, and `DifferentiatedCayleyTransport`.
+- **Optimizer methods and line searches:** first-order and manifold methods (`GradientMethod`,
+  `MomentumMethod`, `Adam`, `ScalarMomentAdam`, `AdamWithEuclideanDecay`, `CompositeMethod`,
+  `DirectMomentum`, `DirectScalarMomentAdam`, `FactoredStiefelAdam`) and second-order or
+  quasi-Newton methods (`Newton`, `BFGS`, `DFP`, `LBFGS`) paired with `Static`, `DecayingStatic`
+  (with the `AdamOptimizerWithDecay` convenience pairing), `Backtracking`, `Quadratic`,
+  `BierlaireQuadratic`, `Bisection`, and `StrongWolfe` line searches.
+- **Problem interfaces and minibatch training:** `OptimizationProblem` with `init`, `solve`,
+  `solve!`, and `GeometricOptimizers.step!!`, `ADTypes`/`DifferentiationInterface` gradients,
+  `GeometricOptimizers.Lift` and `GeometricOptimizers.Ambient` tangent representations, and
+  optional periodic re-orthonormalization; `ParameterLeastSquaresProblem` with `HeldOutStopping`,
+  weight decay, and variable projection; and `TrainingOptimizer` with `optimization_step!` for
+  minibatch updates.
+- **Diagnostics and observability:** `EventLog`, `PhaseTimer`, `NoStepObserver`, and
+  `observe_optimizer_phase` for per-phase instrumentation, alongside
+  `GeometricOptimizers.OptimizationStatus` (convergence return codes and manifold drift) and
+  `GeometricOptimizers.OptimizerResult` (convergence measures and optional iteration traces).
+
+## Installation
+
+GeometricOptimizers.jl requires Julia 1.13 or later. Install it from the Julia REPL:
 
 ```julia
-julia> using GeometricOptimizers, LinearAlgebra
-
-julia> F(x) = sum(abs2, x .- 1);
-
-julia> x = zeros(3);
-
-julia> solve!(x, OptimizerState(BFGS(), x), Optimizer(x, F));
-
-julia> x ≈ ones(3)
-true
-
-julia> A = Symmetric(diagm(0 => [5.0, 4.0, 3.0, 2.0, 1.0]));
-
-julia> G(Y) = -tr(Y' * A * Y);
-
-julia> Y = rand(StiefelManifold, 5, 2);
-
-julia> solve!(Y, OptimizerState(BFGS(), Y), Optimizer(Y, G));
-
-julia> G(Y) ≈ -9
-true
+using Pkg
+Pkg.add("GeometricOptimizers")
 ```
+
+## Usage Examples
+
+### Problem interface (`OptimizationProblem` and `solve`)
+
+Minimize $-\operatorname{tr}(Y^\top A Y)$ over the $5 \times 2$ Stiefel manifold with
+`GradientMethod` in the `Ambient` (or `Lift`) representation; the minimum equals minus the sum of
+the two largest eigenvalues of $A$:
+
+```julia
+using GeometricOptimizers, LinearAlgebra
+
+A = Symmetric(diagm(0 => [5.0, 4.0, 3.0, 2.0, 1.0]))
+f(Y, p) = -tr(Y.A' * p * Y.A)
+∇f!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
+
+prob = OptimizationProblem(f; gradient = ∇f!)
+Y₀ = rand(StiefelManifold, 5, 2)
+
+method = GradientMethod(; representation = GeometricOptimizers.Ambient())
+Y, status = solve(prob, Y₀, method, A)
+status.code, f(Y, A) ≈ -9
+```
+
+### Quasi-Newton optimization (`Optimizer` and `solve!`)
+
+Solve a vector problem and a Stiefel manifold problem with `BFGS`:
+
+```julia
+using GeometricOptimizers, LinearAlgebra
+
+F(x) = sum(abs2, x .- 1)
+x = zeros(3)
+solve!(x, OptimizerState(BFGS(), x), Optimizer(x, F))
+x ≈ ones(3)
+
+A = Symmetric(diagm(0 => [5.0, 4.0, 3.0, 2.0, 1.0]))
+G(Y) = -tr(Y' * A * Y)
+Y = rand(StiefelManifold, 5, 2)
+solve!(Y, OptimizerState(BFGS(), Y), Optimizer(Y, G))
+G(Y) ≈ -9
+```
+
+### Minibatch training (`TrainingOptimizer` and `optimization_step!`)
+
+Advance a `NetworkParameters` tree containing a `StiefelManifold` leaf from a minibatch Euclidean
+gradient using `Adam`:
+
+```julia
+using GeometricOptimizers
+
+x = NetworkParameters((weight = rand(StiefelManifold{Float32}, 5, 2), bias = zeros(Float32, 5)))
+opt = TrainingOptimizer(x; algorithm = Adam(), linesearch = 1e-3)
+
+dp = NetworkParameters((weight = ones(Float32, 5, 2), bias = ones(Float32, 5)))
+optimization_step!(x, opt, dp)
+GeometricOptimizers.check(x.weight) < 1f-5
+```
+
+## Documentation
+
+Read the [stable documentation](https://JuliaGNI.github.io/GeometricOptimizers.jl/stable/) or the
+[latest documentation](https://JuliaGNI.github.io/GeometricOptimizers.jl/latest/), which cover:
+
+- **Manifolds** and **Special Matrices:** differential geometry, homogeneous spaces, biorthogonal
+  manifolds, structured matrix types, and global tangent spaces.
+- **Optimizers:**
+  [Optimization Problems](https://JuliaGNI.github.io/GeometricOptimizers.jl/latest/optimization_problems/),
+  [Least-Squares Parameter Fits](https://JuliaGNI.github.io/GeometricOptimizers.jl/latest/least_squares/),
+  [Retractions](https://JuliaGNI.github.io/GeometricOptimizers.jl/latest/retractions/),
+  [Optimizer Methods](https://JuliaGNI.github.io/GeometricOptimizers.jl/latest/optimizer_methods/),
+  [The Training Step](https://JuliaGNI.github.io/GeometricOptimizers.jl/latest/training_step/), and
+  [Observing Optimizer Phases](https://JuliaGNI.github.io/GeometricOptimizers.jl/latest/observers/).
+- **Linesearch**, **Examples**, and the **API** reference.
 
 ## References
-- Brantner B. Generalizing Adam To Manifolds For Efficiently Training Transformers. arXiv preprint arXiv:2305.16901, 2023.
 
-## Development
+- Brantner, B. *Generalizing Adam To Manifolds For Efficiently Training Transformers*. arXiv
+  preprint [arXiv:2305.16901](https://arxiv.org/abs/2305.16901), 2023.
 
-### Git hooks
+See the full [References](https://JuliaGNI.github.io/GeometricOptimizers.jl/latest/references/)
+page in the documentation for the complete bibliography.
 
-Two hooks live in `.githooks`. They are **not active in a fresh clone** — `core.hooksPath` is local
-configuration and does not travel with a push — so enable them once per clone:
+## Contributing
 
-```sh
-git config core.hooksPath .githooks
-```
-
-**`pre-commit`** acts on **staged `.jl` files only**, and exits immediately when a commit stages
-none, so a documentation- or workflow-only commit is not slowed down by it:
-
-- **JuliaFormatter `--check`**, honouring this repository's own `.JuliaFormatter.toml` — **blocks**
-  the commit. Formatting is mechanical and always fixable.
-- **`fatou lint`**, when `fatou` is installed — **advisory only**, and deliberately so: its
-  `unused-import` rule does not follow `include`, so it flags the load-bearing imports of every
-  module file.
-- **`using <Package>`**, which catches a syntax error or a broken `include` — **blocks**.
-
-**`pre-push`** runs the full test suite with `--check-bounds=auto`, but **only when pushing to
-`main` or `master`**; a topic branch is left to CI. It prints nothing for **10–30 minutes**, which
-looks exactly like a network hang and is not one. If you do interrupt it, check for an orphaned
-Julia process that the killed hook left behind.
-
-Either hook can be bypassed for a single command with `--no-verify`, for a change you know it does
-not apply to:
-
-```sh
-git commit --no-verify
-git push --no-verify
-```
-
-The hooks are generated from one shared copy and are byte-identical across the related
-repositories, so edit them there rather than here — a local edit is silently undone by the next
-install.
+Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for git hooks.
