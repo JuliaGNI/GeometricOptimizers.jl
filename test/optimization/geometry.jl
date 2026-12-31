@@ -934,8 +934,9 @@ end
     end
 
     # Scaled _orthonormality_drift at near-overflow finite scale and above sqrt(floatmax)
-    mid = T === Float32 ? T(1.2e19) : T(1e153)
+    mid = T === Float32 ? T(1.2e19) : T(6e153)
     Y_mid = StiefelManifold(mid .* Y.A)
+    @test maximum(abs, Y_mid.A) > sqrt(floatmax(T) / T(size(Y_mid.A, 1))) / T(2)
     d_mid = drift(geo, Y_mid)
     @test isfinite(d_mid)
     @test d_mid ≈ sqrt(T(3)) * (mid * mid) rtol = 32 * eps(T)
