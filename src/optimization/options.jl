@@ -53,9 +53,10 @@ lowers `f`, such as one along a direction that does not descend.
 const LINESEARCH_FAILED = GeometricSolvers.LINESEARCH_FAILED
 
 """
-    OptimizationOptions(T = Float64; g_abstol = 0, g_reltol = √eps(T), max_iterations = 1000, max_stalls = 10)
+    OptimizationOptions(T = Float64; g_abstol = 0, g_reltol = √eps(T), max_iterations = 1000,
+        max_stalls = 10, reorthonormalize_every = 0)
 
-The stop tests of a solve in the element type `T` of its iterate.
+The stop tests and periodic manifold maintenance of a solve in the element type `T` of its iterate.
 
 - `g_abstol`, `g_reltol`: the solve ends with `SUCCESS` where
   `‖∇f(x)‖ ≤ max(g_abstol, g_reltol · ‖∇f(x₀)‖)`. From a start near a minimiser `‖∇f(x₀)‖` is small
@@ -63,18 +64,25 @@ The stop tests of a solve in the element type `T` of its iterate.
 - `max_iterations`: the cap on the iterations, `MAXITERS`.
 - `max_stalls`: the solve ends with `STALLED` after this many consecutive iterations that change `f` by
   at most `4 eps(T) |f|` and do not lower the smallest gradient norm of the solve.
+- `reorthonormalize_every`: when `0` (default), manifold iterates are never silently projected back
+  onto their manifold; when `m > 0`, every `m`-th accepted step projects manifold leaves with
+  [`GeometricOptimizers._cholesky_qr2`](@ref) (and re-orthogonalises the [`GlobalSection`](@ref)
+  complement in [`GeometricOptimizers.Lift`](@ref)) and re-evaluates `(f, g, gnorm)` at the
+  projected point.
 
-A negative or `NaN` tolerance, a negative `max_iterations` and a `max_stalls` below 1 raise an
-`ArgumentError`.
+A negative or `NaN` tolerance, a negative `max_iterations`, a `max_stalls` below 1, and a negative
+or `Bool` `reorthonormalize_every` raise an `ArgumentError`.
 """
 struct OptimizationOptions{T <: AbstractFloat}
     g_abstol::T
     g_reltol::T
     max_iterations::Int
     max_stalls::Int
+    reorthonormalize_every::Int
     function OptimizationOptions(::Type{T} = Float64; g_abstol::Real = zero(T),
             g_reltol::Real = sqrt(eps(T)), max_iterations::Integer = 1000,
-            max_stalls::Integer = 10) where {T <: AbstractFloat}
+            max_stalls::Integer = 10, reorthonormalize_every::Integer = 0) where {
+            T <: AbstractFloat}
         isconcretetype(T) || throw(ArgumentError(
             "the element type of `OptimizationOptions` is a concrete `AbstractFloat`, not $T"))
         g_abstol ≥ 0 || throw(ArgumentError("`g_abstol` is not negative, got $g_abstol"))
@@ -83,7 +91,11 @@ struct OptimizationOptions{T <: AbstractFloat}
             throw(ArgumentError("`max_iterations` is not negative, got $max_iterations"))
         max_stalls ≥ 1 ||
             throw(ArgumentError("`max_stalls` is at least 1, got $max_stalls"))
-        new{T}(g_abstol, g_reltol, max_iterations, max_stalls)
+        !(reorthonormalize_every isa Bool) && reorthonormalize_every ≥ 0 ||
+            throw(ArgumentError(
+                "`reorthonormalize_every` is a non-negative integer (not `Bool`), got " *
+                "$(repr(reorthonormalize_every))"))
+        new{T}(g_abstol, g_reltol, max_iterations, max_stalls, Int(reorthonormalize_every))
     end
 end
 
@@ -117,6 +129,9 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
 - `gnorm`: the measure of stationarity that the gradient test reads, by default the norm of the
   gradient at the iterate.
 - `stepnorm`: the length of the last step, 0 before the first one.
+- `drift`: the distance of the iterate from its manifold constraint (`0` on vector spaces,
+  ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the
+  maximum across leaves on a [`NetworkParameters`](@ref) tree).
 """
 struct OptimizationStatus{T <: AbstractFloat}
     code::ReturnCode
@@ -127,4 +142,5 @@ struct OptimizationStatus{T <: AbstractFloat}
     f::T
     gnorm::T
     stepnorm::T
+    drift::T
 end

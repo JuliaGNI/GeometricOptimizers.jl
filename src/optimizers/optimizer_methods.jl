@@ -165,7 +165,7 @@ end
 LBFGS(; memory::Integer = 10, initial::Symbol = :scaled) = LBFGS(memory, initial)
 
 @doc raw"""
-    GradientMethod(; linesearch = nothing)
+    GradientMethod(; linesearch = nothing, representation = nothing)
 
 The gradient descent algorithm: the steepest descent with respect to the metric of the manifold.
 The gradient it holds is [`global_rep`](@ref) of the Riemannian gradient [`rgrad`](@ref), whose
@@ -183,16 +183,32 @@ section either.
 `Backtracking`, `Bisection` or `StrongWolfe` of GeometricSolvers, whose numbers the solve converts to
 the element type of its iterate. `nothing` stands for `StrongWolfe(; approximate = true)`. Any other
 object raises an `ArgumentError`, the line searches that this package exports from SimpleSolvers among
-them. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) take a line search of their own and refuse a
-method that holds one.
+them.
+
+`representation` is the [`GeometricOptimizers.Representation`](@ref) of a manifold solve of an
+[`OptimizationProblem`](@ref): [`GeometricOptimizers.Lift`](@ref) or
+[`GeometricOptimizers.Ambient`](@ref). `nothing` stands for `Lift()` (horizontal lifts with
+[`Cayley`](@ref) retraction). In exact arithmetic, the iterates of `GradientMethod` on
+[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) do not depend on the section chosen for
+`Lift`.
+
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) take a line search of their own and do not accept
+a `representation`, so they refuse a `GradientMethod` that holds either.
 """
-struct GradientMethod{L <: Union{Nothing, GeometricSolvers.LineSearch}} <: OptimizerMethod
+struct GradientMethod{
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    R <: Union{Nothing, Representation}
+} <: OptimizerMethod
     linesearch::L
-    function GradientMethod(; linesearch = nothing)
+    representation::R
+    function GradientMethod(; linesearch = nothing, representation = nothing)
         linesearch isa Union{Nothing, GeometricSolvers.LineSearch} || throw(ArgumentError(
             "`linesearch` is a line search of GeometricSolvers, such as " *
             "`GeometricSolvers.Backtracking()`, not a $(typeof(linesearch))"))
-        new{typeof(linesearch)}(linesearch)
+        representation isa Union{Nothing, Representation} || throw(ArgumentError(
+            "`representation` is a `Representation` (`Lift()` or `Ambient()`), not a " *
+            "$(typeof(representation))"))
+        new{typeof(linesearch), typeof(representation)}(linesearch, representation)
     end
 end
 
@@ -926,6 +942,9 @@ function change_precision(::Type, method::GradientMethod)
     method.linesearch === nothing || throw(ArgumentError(
         "the line search in a `GradientMethod` belongs to the solve of an `OptimizationProblem`; " *
         "`Optimizer` and `TrainingOptimizer` take theirs as the keyword `linesearch`"))
+    method.representation === nothing || throw(ArgumentError(
+        "the representation in a `GradientMethod` belongs to the solve of an " *
+        "`OptimizationProblem`; `Optimizer` and `TrainingOptimizer` do not accept a `Representation`"))
     method
 end
 change_precision(::Type{T}, m::MomentumMethod) where {T} = MomentumMethod{T}(T(m.α))
@@ -951,8 +970,10 @@ function change_precision(::Type{T}, m::CompositeMethod) where {T}
 end
 
 function Base.show(io::IO, alg::GradientMethod)
-    print(io, "GradientMethod(",
-        alg.linesearch === nothing ? "" : "; linesearch = $(alg.linesearch)", ")")
+    parts = String[]
+    alg.linesearch === nothing || push!(parts, "linesearch = $(alg.linesearch)")
+    alg.representation === nothing || push!(parts, "representation = $(alg.representation)")
+    print(io, "GradientMethod(", isempty(parts) ? "" : "; " * join(parts, ", "), ")")
 end
 Base.show(io::IO, alg::Newton) = print(io, "Newton")
 Base.show(io::IO, alg::DFP) = print(io, "DFP")

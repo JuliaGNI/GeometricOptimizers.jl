@@ -3,12 +3,12 @@
 
 using ADTypes: AutoForwardDiff, AutoZygote
 using GeometricOptimizers
-using GeometricOptimizers: GeometricSolvers, OptimizationOptions, OptimizationStatus,
-                           SUCCESS,
-                           step!!
+using GeometricOptimizers: Ambient, GeometricSolvers, Lift, OptimizationOptions,
+                           OptimizationStatus, SUCCESS, step!!
 using JLArrays: JLArray
-using LinearAlgebra: norm
+using LinearAlgebra: norm, tr
 using NeuralNetworkParameters: NetworkParameters
+using Random: Xoshiro
 using Test
 using Zygote: Zygote
 
@@ -103,17 +103,26 @@ end
     @test isbits(OptimizationProblem(rosenbrock))
     @test isbits(OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!))
     @test isbits(OptimizationProblem(rosenbrock; value_and_gradient = rosenbrock_combined!))
+    @test isbits(Lift())
+    @test isbits(Lift(; retraction = Geodesic()))
+    @test isbits(Ambient())
     @test isbits(GradientMethod())
+    @test isbits(GradientMethod(; representation = Lift()))
+    @test isbits(GradientMethod(; representation = Ambient()))
     for search in (GeometricSolvers.Static(0.1), GeometricSolvers.Backtracking(),
         GeometricSolvers.Backtracking(; expand = true), GeometricSolvers.Bisection(),
         GeometricSolvers.StrongWolfe(), GeometricSolvers.StrongWolfe(; approximate = true))
         @test isbits(GradientMethod(; linesearch = search))
+        @test isbits(GradientMethod(; linesearch = search, representation = Ambient()))
     end
+    @test :reorthonormalize_every in fieldnames(OptimizationOptions)
+    @test :drift in fieldnames(OptimizationStatus)
     for T in REAL_ELTYPES
         @test isbits(OptimizationOptions(T))
         _, status = solve(OptimizationProblem(rosenbrock), T[-1.2, 1], GradientMethod();
             max_iterations = 1)
         @test isbits(status)
+        @test status.drift === zero(T)
     end
 end
 
@@ -121,16 +130,24 @@ end
     options = OptimizationOptions(T)
     @test options isa OptimizationOptions{T}
     @test (options.g_abstol, options.g_reltol) === (zero(T), sqrt(eps(T)))
-    @test (options.max_iterations, options.max_stalls) == (1000, 10)
+    @test (options.max_iterations, options.max_stalls, options.reorthonormalize_every) ==
+          (1000, 10, 0)
     options = OptimizationOptions(
-        T; g_abstol = 0.5, g_reltol = 0.25, max_iterations = 3, max_stalls = 2)
+        T; g_abstol = 0.5, g_reltol = 0.25, max_iterations = 3, max_stalls = 2,
+        reorthonormalize_every = 5)
     @test (options.g_abstol, options.g_reltol) === (T(0.5), T(0.25))
-    @test (options.max_iterations, options.max_stalls) == (3, 2)
+    @test (options.max_iterations, options.max_stalls, options.reorthonormalize_every) ==
+          (3, 2, 5)
     @test OptimizationOptions() isa OptimizationOptions{Float64}
     @test_throws r"^ArgumentError: the element type of `OptimizationOptions` is a concrete `AbstractFloat`" OptimizationOptions(
         AbstractFloat; g_abstol = 0.0, g_reltol = 0.0)
     @test_throws r"^ArgumentError: the element type of `OptimizationOptions` is a concrete `AbstractFloat`" OptimizationOptions(
         Union{Float32, Float64}; g_abstol = 0.0, g_reltol = 0.0)
+    # MU2: reorthonormalize_every refuses negative integers and Bool
+    for bad in (-1, -10, true, false)
+        @test_throws r"^ArgumentError: `reorthonormalize_every` is a non-negative integer" OptimizationOptions(
+            T; reorthonormalize_every = bad)
+    end
 end
 
 # A host array without a method of `KernelAbstractions.get_backend`.
@@ -161,5 +178,30 @@ Base.similar(x::HostVector) = HostVector(similar(x.data))
     for x₀ in (T[1, 2], range(T(1), T(2); length = 2), HostVector(T[1, 2]))
         x, status = solve(OptimizationProblem(square), x₀, GradientMethod())
         @test eltype(x) === T && status.code === SUCCESS
+    end
+
+    # MU13: AutoForwardDiff() works on CPU StiefelManifold and GrassmannManifold, refused on GPU manifolds
+    rng = Xoshiro(91)
+    M = T.(randn(rng, 5, 5))
+    M = (M + M') / 2
+    rayleigh(Y, p) = -tr(Y.A' * p * Y.A)
+    rayleigh!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
+    for MT in (StiefelManifold, GrassmannManifold)
+        Y₀ = rand(rng, MT{T}, 5, 2)
+        prob_ad = OptimizationProblem(rayleigh)
+        prob_an = OptimizationProblem(rayleigh; gradient = rayleigh!)
+        s_ad = init(prob_ad, Y₀, GradientMethod(), M; rng = Xoshiro(7))
+        s_an = init(prob_an, Y₀, GradientMethod(), M; rng = Xoshiro(7))
+        for _ in 1:5
+            step!!(s_ad)
+            step!!(s_an)
+            @test norm(s_ad.state.x.A - s_an.state.x.A) ≤ 100 * eps(T)
+        end
+        # GPU manifold with AutoForwardDiff() is refused naming `gradient`
+        Y_dev = MT(JLArray(copy(Y₀.A)))
+        for entry in (init, solve)
+            @test_throws r"^ArgumentError: .*keyword `gradient`"s entry(
+                prob_ad, Y_dev, GradientMethod(), M)
+        end
     end
 end

@@ -3,18 +3,18 @@
 
 using CommonSolve: CommonSolve
 using GeometricOptimizers
-using GeometricOptimizers: GeometricSolvers, MAXITERS, NONFINITE, OptimizationOptions,
-                           STALLED,
-                           SUCCESS, step!!
+using GeometricOptimizers: Ambient, GeometricSolvers, Lift, MAXITERS, NONFINITE,
+                           OptimizationOptions, STALLED, SUCCESS, step!!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using LinearAlgebra: I, norm
+using LinearAlgebra: Diagonal, I, norm, tr
 using NeuralNetworkParameters: NetworkParameters
-using Random: Xoshiro
+using Random: Random, Xoshiro
 using Test
 
 include("../helpers/eltypes.jl")
 include("../helpers/allocations.jl")
+include("../helpers/jlarray_cholesky.jl")
 
 allowscalar(false)
 
@@ -63,21 +63,62 @@ const ROSENBROCK = OptimizationProblem(rosenbrock; gradient = rosenbrock_gradien
 end
 
 @testset "The refused starts" begin
-    supported = r"^ArgumentError: .*a start is an `AbstractArray` whose element type is a concrete"s
+    supported = r"^ArgumentError: .*a start is an `AbstractArray`, a `StiefelManifold`, a `GrassmannManifold`"s
     square(x, p) = sum(abs2, x)
     square!(g, x, p) = (g .= 2 .* x; nothing)
     prob = OptimizationProblem(square; gradient = square!)
-    Y = Matrix{Float64}(I, 4, 2)
+    Y_sym = rand(Xoshiro(1), SymplecticStiefelManifold{Float64}, 6, 4)
+    Y_bio = rand(Xoshiro(2), BiorthogonalManifold{Float64}, 6, 4)
+    Y_st = rand(Xoshiro(3), StiefelManifold{Float64}, 4, 2)
     starts = (
         [1, 2], [true, false], Any[1.0, 2.0], Real[1.0, 2.0], AbstractFloat[1.0, 2.0],
-        [1.0 + 2im], 1.0, (1.0, 2.0), StiefelManifold(Y), GrassmannManifold(Y),
+        [1.0 + 2im], 1.0, (1.0, 2.0), Y_sym, Y_bio,
         rand(SkewSymMatrix{Float64}, 3), rand(StiefelLieAlgHorMatrix{Float64}, 4, 2),
-        NetworkParameters((a = [1.0, 2.0],)))
+        NetworkParameters((a = Y_sym,)),
+        NetworkParameters((a = Y_bio,)),
+        NetworkParameters((a = rand(SkewSymMatrix{Float64}, 3),)),
+        NetworkParameters((a = rand(StiefelLieAlgHorMatrix{Float64}, 4, 2),)),
+        NetworkParameters((a = 1.0,)),
+        NetworkParameters((a = [1, 2],)),
+        NetworkParameters((a = Any[1.0, 2.0],)),
+        NetworkParameters((a = [1.0 + 2im],)),
+        NetworkParameters((a = 1.0:2.0,)))
     @testset "$(typeof(x₀))" for x₀ in starts, entry in (init, solve, CommonSolve.solve)
 
         @test_throws supported entry(prob, x₀, GradientMethod())
     end
-    @test_throws supported init(OptimizationProblem(square), StiefelManifold(Y), GradientMethod())
+    # Empty trees, mixed backends (mixed eltypes are refused by NetworkParameters itself and by _check_tree_leaf)
+    @test_throws r"^ArgumentError: the leaves of a parameter set have one element type" NetworkParameters((
+        a = Float32[1, 2], b = Float64[1, 2]))
+    for bad_tree in (
+        NetworkParameters((;)),
+        NetworkParameters((a = (;), b = [1.0])))
+        for entry in (init, solve)
+            @test_throws r"^ArgumentError: a `NetworkParameters` start cannot be empty" entry(
+                prob, bad_tree, GradientMethod())
+        end
+    end
+    for bad_tree in (
+        NetworkParameters((a = JLArray(Float64[1, 2]), b = Float64[1, 2])),
+        NetworkParameters((a = StiefelManifold(JLArray(copy(Y_st.A))), b = Float64[1, 2])))
+        for entry in (init, solve)
+            @test_throws r"^ArgumentError: mixed backends in `NetworkParameters` start:" entry(
+                prob, bad_tree, GradientMethod())
+        end
+    end
+    # AutoForwardDiff() refused on GPU manifolds and on NetworkParameters trees
+    prob_ad = OptimizationProblem((x, p) -> 0.0)
+    for bad_ad in (
+        StiefelManifold(JLArray(copy(Y_st.A))),
+        GrassmannManifold(JLArray(copy(Y_st.A))),
+        NetworkParameters((a = [1.0, 2.0],)),
+        NetworkParameters((Y = Y_st, v = [1.0, 2.0])))
+        @test_throws r"^ArgumentError: .*keyword `gradient`"s init(prob_ad, bad_ad, GradientMethod())
+    end
+    # MU1: old-core Optimizer refuses GradientMethod with non-nothing representation
+    @test_throws r"^ArgumentError: the representation in a `GradientMethod` belongs to" Optimizer(
+        [1.0, 1.0], x -> sum(abs2, x);
+        algorithm = GradientMethod(; representation = Lift()))
 end
 
 @testset "The refused arguments, $T" for T in REAL_ELTYPES
@@ -562,4 +603,362 @@ end
     y, status′ = solve(prob, JLArray(x₀), method, JLArray(d))
     @test y isa JLArray{T, 1}
     @test status′.code === status.code
+end
+
+@testset "Manifold and tree solves, $T" for T in REAL_ELTYPES
+    rng = Xoshiro(201)
+    N, n = 6, 3
+    Q_mat = rand(rng, StiefelManifold{T}, N, N).A
+    M_mat = Q_mat * Diagonal(T.(1:N)) * Q_mat'
+    M_mat = (M_mat + M_mat') / 2
+    W_diag = Diagonal(T.(3:-1:1))
+    C_mat = T.(randn(rng, N, n))
+
+    rayleigh_st_f(Y, p) = -tr(Y.A' * p[1] * Y.A * p[2])
+    rayleigh_st_g!(g, Y, p) = (g .= -2 .* (p[1] * Y.A * p[2]); nothing)
+    rayleigh_st_vg!(g, Y, p) = (rayleigh_st_g!(g, Y, p); rayleigh_st_f(Y, p))
+
+    procrustes_f(Y, p) = sum(abs2, Y.A .- p) / 2
+    procrustes_g!(g, Y, p) = (g .= Y.A .- p; nothing)
+
+    rayleigh_gr_f(Y, p) = -tr(Y.A' * p * Y.A)
+    rayleigh_gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
+
+    Y_st₀ = rand(rng, StiefelManifold{T}, N, n)
+    Y_gr₀ = rand(rng, GrassmannManifold{T}, N, n)
+
+    # Convergence, non-mutation of x₀, rng isolation, Lift vs Ambient 5-step agreement,
+    # section invariance, and CPU AutoForwardDiff() (MU13)
+    for (label, prob_an, prob_vg, prob_ad, Y₀, p) in (
+        ("Stiefel Rayleigh",
+        OptimizationProblem(rayleigh_st_f; gradient = rayleigh_st_g!),
+        OptimizationProblem(rayleigh_st_f; value_and_gradient = rayleigh_st_vg!),
+        OptimizationProblem(rayleigh_st_f), Y_st₀, (M_mat, W_diag)),
+        ("Stiefel Procrustes",
+        OptimizationProblem(procrustes_f; gradient = procrustes_g!),
+        OptimizationProblem(procrustes_f;
+            value_and_gradient = (g, Y, p) -> (procrustes_g!(g, Y, p); procrustes_f(Y, p))),
+        OptimizationProblem(procrustes_f), Y_st₀, C_mat),
+        ("Grassmann Rayleigh",
+        OptimizationProblem(rayleigh_gr_f; gradient = rayleigh_gr_g!),
+        OptimizationProblem(rayleigh_gr_f;
+            value_and_gradient = (g, Y, p) -> (
+                rayleigh_gr_g!(g, Y, p); rayleigh_gr_f(Y, p))),
+        OptimizationProblem(rayleigh_gr_f), Y_gr₀, M_mat))
+        @testset "$label" begin
+            Y₀_orig = copy(Y₀.A)
+            # Lift(Cayley), Lift(Geodesic), Ambient(CanonicalMetric, RotationTransport)
+            for rep in (Lift(; retraction = Cayley()), Lift(; retraction = Geodesic()),
+                Ambient(; metric = CanonicalMetric(), transport = RotationTransport()))
+                method = GradientMethod(; representation = rep)
+                Random.seed!(555)
+                ref_draws = (rand(), rand())
+                Random.seed!(555)
+                Y_sol, st = solve(prob_an, Y₀, method, p; rng = Xoshiro(17),
+                    max_iterations = 400)
+                @test (rand(), rand()) == ref_draws
+                @test Y₀.A == Y₀_orig
+                @test Y_sol isa typeof(Y₀)
+                @test st.code === SUCCESS
+                @test st.iterations > 0
+                @test st.f < prob_an.f(Y₀, p)
+                @test isfinite(st.drift) && st.drift ≤ 1000 * eps(T)
+
+                # value_and_gradient matches analytic
+                Y_vg, _ = solve(prob_vg, Y₀, method, p; rng = Xoshiro(17),
+                    max_iterations = 5)
+                Y_an5, st_an5 = solve(prob_an, Y₀, method, p; rng = Xoshiro(17),
+                    max_iterations = 5)
+                @test norm(Y_vg.A - Y_an5.A) ≤ 100 * eps(T)
+
+                # init + step!! matches solve
+                solver = init(prob_an, Y₀, method, p; rng = Xoshiro(17))
+                st_step = [step!!(solver) for _ in 1:5][end]
+                @test norm(solver.state.x.A - Y_an5.A) ≤ 100 * eps(T)
+                @test st_step.f ≈ st_an5.f rtol = 16 * eps(T)
+
+                # solve!(solver, x, p) works and rejects bad_x without mutating
+                Y_into = typeof(Y₀)(copy(Y₀.A))
+                Y_out, st_into = solve!(solver, Y_into, p)
+                @test Y_out === Y_into && st_into.code === SUCCESS
+                snap_x = copy(solver.state.x.A)
+                snap_f = solver.state.f
+                bad_Y = typeof(Y₀)(zeros(T, N + 1, n))
+                @test_throws r"^ArgumentError: the iterate of this solver is a" solve!(
+                    solver, bad_Y, p)
+                @test solver.state.x.A == snap_x && solver.state.f == snap_f
+                @test bad_Y.A == zeros(T, N + 1, n)
+            end
+
+            # 5-step Lift(Cayley) vs Ambient(CanonicalMetric, RotationTransport) agreement
+            s_lift = init(prob_an, Y₀, GradientMethod(; representation = Lift()), p;
+                rng = Xoshiro(17))
+            s_amb = init(prob_an, Y₀, GradientMethod(; representation = Ambient()), p;
+                rng = Xoshiro(17))
+            for _ in 1:5
+                step!!(s_lift)
+                step!!(s_amb)
+                @test norm(s_lift.state.x.A - s_amb.state.x.A) ≤ 100 * eps(T)
+            end
+
+            # Section invariance (§V): two different rng seeds in Lift give matching iterates
+            s_sec1 = init(prob_an, Y₀, GradientMethod(; representation = Lift()), p;
+                rng = Xoshiro(1))
+            s_sec2 = init(prob_an, Y₀, GradientMethod(; representation = Lift()), p;
+                rng = Xoshiro(2))
+            for _ in 1:5
+                step!!(s_sec1)
+                step!!(s_sec2)
+                @test norm(s_sec1.state.x.A - s_sec2.state.x.A) ≤ 100 * eps(T)
+            end
+
+            # MU13: CPU AutoForwardDiff() matches analytic iterates within 100 * eps(T)
+            s_ad = init(prob_ad, Y₀, GradientMethod(; representation = Lift()), p;
+                rng = Xoshiro(17))
+            s_an = init(prob_an, Y₀, GradientMethod(; representation = Lift()), p;
+                rng = Xoshiro(17))
+            for _ in 1:5
+                step!!(s_ad)
+                step!!(s_an)
+                @test norm(s_ad.state.x.A - s_an.state.x.A) ≤ 100 * eps(T)
+            end
+        end
+    end
+
+    # NetworkParameters tree combining StiefelManifold, GrassmannManifold, Matrix, Vector
+    Z_gr₀ = rand(rng, GrassmannManifold{T}, 5, 2)
+    M5 = T.(randn(rng, 5, 5))
+    M5 = (M5 + M5') / 2
+    W₀ = T.(randn(rng, 4, 3))
+    v₀ = T[1, -2, 3]
+    ps₀ = NetworkParameters((Y = Y_st₀, Z = Z_gr₀, W = W₀, v = v₀))
+    ps_f(ps, p) = procrustes_f(ps.Y, p.C) + rayleigh_gr_f(ps.Z, p.M) +
+                  sum(abs2, ps.W) / 2 + sum(abs2, ps.v) / 2
+    function ps_g!(g, ps, p)
+        procrustes_g!(g.Y, ps.Y, p.C)
+        rayleigh_gr_g!(g.Z, ps.Z, p.M)
+        g.W .= ps.W
+        g.v .= ps.v
+        nothing
+    end
+    ps_prob = OptimizationProblem(ps_f; gradient = ps_g!)
+    ps_p = (C = C_mat, M = M5)
+    for rep in (Lift(; retraction = Cayley()), Lift(; retraction = Geodesic()),
+        Ambient(; metric = CanonicalMetric(), transport = RotationTransport()))
+        Y_orig = copy(ps₀.Y.A)
+        ps_sol, st = solve(ps_prob, ps₀, GradientMethod(; representation = rep), ps_p;
+            rng = Xoshiro(23), max_iterations = 500)
+        @test ps₀.Y.A == Y_orig
+        @test ps_sol isa NetworkParameters
+        @test ps_sol.Y isa StiefelManifold{T} && ps_sol.Z isa GrassmannManifold{T}
+        @test st.code === SUCCESS
+        @test st.f < ps_f(ps₀, ps_p)
+        @test isfinite(st.drift) && st.drift ≤ 1000 * eps(T)
+        # solve!(solver, bad_ps, ps_p) rejects mismatched keys without mutating
+        solver = init(ps_prob, ps₀, GradientMethod(; representation = rep), ps_p;
+            rng = Xoshiro(23))
+        step!!(solver)
+        snap = copy(solver.state.x.v)
+        bad_ps = NetworkParameters((Y = Y_st₀, Z = Z_gr₀, W = W₀, wrong = copy(v₀)))
+        @test_throws r"^ArgumentError: the iterate of this solver has keys" solve!(
+            solver, bad_ps, ps_p)
+        @test solver.state.x.v == snap && bad_ps.wrong == v₀
+    end
+
+    # Non-finite starts and non-finite gradients return NONFINITE preserving last finite iterate
+    for rep in (Lift(), Ambient())
+        for bad_val in (T(NaN), T(Inf))
+            Y_bad = StiefelManifold(copy(Y_st₀.A))
+            Y_bad.A[1, 1] = bad_val
+            _, st_bad = solve(OptimizationProblem(procrustes_f; gradient = procrustes_g!),
+                Y_bad, GradientMethod(; representation = rep), C_mat)
+            @test st_bad.code === NONFINITE && st_bad.iterations == 0
+        end
+        # Non-finite gradient on a trial preserves last finite iterate
+        k_calls = Ref(0)
+        nan_after = OptimizationProblem(procrustes_f;
+            gradient = (g, Y, p) -> begin
+                k_calls[] += 1
+                if k_calls[] >= 2
+                    fill!(g, T(NaN))
+                else
+                    procrustes_g!(g, Y, p)
+                end
+                nothing
+            end)
+        Y_fin, st_fin = solve(nan_after, Y_st₀,
+            GradientMethod(; linesearch = GeometricSolvers.Static(0.1), representation = rep),
+            C_mat)
+        @test st_fin.code === NONFINITE && st_fin.iterations == 0
+        @test Y_fin.A == Y_st₀.A
+    end
+
+    # Small-gradient underflow regression on StiefelManifold (a = sqrt(floatmin(T)) / 2^30)
+    a_tiny = sqrt(floatmin(T)) / T(2)^30
+    small_prob = OptimizationProblem((Y, p) -> a_tiny * tr(p' * Y.A);
+        gradient = (g, Y, p) -> (g .= a_tiny .* p; nothing))
+    for rep in (Lift(), Ambient())
+        Y_sm, st_sm = solve(
+            small_prob, Y_st₀, GradientMethod(; representation = rep), C_mat;
+            g_reltol = 0)
+        @test st_sm.code === STALLED
+        @test st_sm.gnorm > zero(T) && isfinite(st_sm.gnorm)
+        @test Y_sm.A == Y_st₀.A
+    end
+end
+
+@testset "Drift and periodic re-orthonormalisation (MU14-MU17), $T" for T in REAL_ELTYPES
+    rng = Xoshiro(301)
+    N, n = 6, 3
+    C_mat = T.(randn(rng, N, n))
+    M_mat = T.(randn(rng, N, N))
+    M_mat = (M_mat + M_mat') / 2
+    Y_st_clean = rand(rng, StiefelManifold{T}, N, n)
+    Y_gr_clean = rand(rng, GrassmannManifold{T}, N, n)
+    # Deterministically drifted starts with drift ≈ 1e-3 (in [1e-3, 5e-3])
+    Y_st_drifted = StiefelManifold((one(T) + T(1e-3)) .* Y_st_clean.A)
+    Y_gr_drifted = GrassmannManifold((one(T) + T(1e-3)) .* Y_gr_clean.A)
+    ps_drifted = NetworkParameters((Y = Y_st_drifted, Z = Y_gr_drifted, v = T[1, -2]))
+
+    procrustes_f(Y, p) = sum(abs2, Y.A .- p) / 2
+    procrustes_g!(g, Y, p) = (g .= Y.A .- p; nothing)
+    gr_f(Y, p) = -tr(Y.A' * p * Y.A)
+    gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
+    tree_f(ps, p) = procrustes_f(ps.Y, p.C) + gr_f(ps.Z, p.M) + sum(abs2, ps.v) / 2
+    function tree_g!(g, ps, p)
+        procrustes_g!(g.Y, ps.Y, p.C)
+        gr_g!(g.Z, ps.Z, p.M)
+        g.v .= ps.v
+        nothing
+    end
+
+    fixed_ls = GeometricSolvers.Static(T(1e-2))
+
+    for (label, prob, x₀, p) in (
+        ("Stiefel", OptimizationProblem(procrustes_f; gradient = procrustes_g!),
+        Y_st_drifted, C_mat),
+        ("Grassmann", OptimizationProblem(gr_f; gradient = gr_g!), Y_gr_drifted, M_mat),
+        ("Tree", OptimizationProblem(tree_f; gradient = tree_g!), ps_drifted,
+        (C = C_mat, M = M_mat)))
+        @testset "$label, $rep" for rep in (Lift(), Ambient())
+            method = GradientMethod(; linesearch = fixed_ls, representation = rep)
+            # MU14: status.drift reflects actual non-zero drift at start and with reorthonormalize_every = 0
+            s0 = init(prob, x₀, method, p; reorthonormalize_every = 0, rng = Xoshiro(31))
+            st0_1 = step!!(s0)
+            st0_2 = step!!(s0)
+            @test st0_1.drift > T(1e-4)
+            @test st0_2.drift > T(1e-4)
+
+            # MU15, MU16, MU17: reorthonormalize_every = 2 projects on step 2,
+            # re-orthogonalises Lift complement λ, and re-evaluates (f, g, gnorm)
+            s2 = init(prob, x₀, method, p; reorthonormalize_every = 2, rng = Xoshiro(31))
+            st2_1 = step!!(s2)
+            @test st2_1.drift > T(1e-4)
+            calls_before = (st2_1.f_calls, st2_1.g_calls)
+            st2_2 = step!!(s2)
+            @test st2_2.iterations == 2
+            @test st2_2.drift ≤ 100 * eps(T)
+            # f_calls and g_calls include the extra re-evaluation after projection
+            @test (st2_2.f_calls, st2_2.g_calls) == calls_before .+ (2, 2)
+            # MU16: full section [Y λ] in Lift is orthonormal after projection
+            if rep isa Lift
+                if x₀ isa NetworkParameters
+                    for k in (:Y, :Z)
+                        sec = getfield(s2.state.pt, k)
+                        full_sec = hcat(sec.Y.A, sec.λ)
+                        @test norm(full_sec' * full_sec - I) ≤ 100 * eps(T)
+                    end
+                else
+                    full_sec = hcat(s2.state.pt.Y.A, s2.state.pt.λ)
+                    @test norm(full_sec' * full_sec - I) ≤ 100 * eps(T)
+                end
+            end
+            # MU17: status.f and status.gnorm match the projected iterate to 100 * eps(T)
+            f_expected = prob.f(s2.state.x, p)
+            @test isapprox(st2_2.f, f_expected; rtol = 100 * eps(T), atol = 100 * eps(T))
+            g_buf = GeometricOptimizers._euclidean_gradient(s2.state.geo, s2.state.x)
+            prob.gradient(g_buf, s2.state.x, p)
+            gnorm_expected = GeometricOptimizers._riemannian_gradient_norm(
+                s2.state.geo, s2.state.pt, g_buf)
+            @test isapprox(st2_2.gnorm, gnorm_expected;
+                rtol = 100 * eps(T), atol = 100 * eps(T))
+        end
+    end
+
+    # Rank-deficient matrix during reorthonormalize_every = 1 ends with NONFINITE
+    # A zero second column with zero second target column stays identically zero after step 1,
+    # while column 1 has non-zero gradient so step 1 runs and `_cholesky_qr2` fails deterministically
+    Y_rank1 = StiefelManifold(hcat(Y_st_clean.A[:, 1], zeros(T, N)))
+    C_rank1 = hcat(C_mat[:, 1], zeros(T, N))
+    for rep in (Lift(), Ambient())
+        _, st_fail = solve(OptimizationProblem(procrustes_f; gradient = procrustes_g!),
+            Y_rank1, GradientMethod(; linesearch = fixed_ls, representation = rep), C_rank1;
+            reorthonormalize_every = 1, max_iterations = 5, rng = Xoshiro(33))
+        @test st_fail.code === NONFINITE
+    end
+end
+
+@testset "JLArray manifold and tree solves under allowscalar(false), $T" for T in REAL_ELTYPES
+    rng = Xoshiro(401)
+    N, n = 6, 3
+    C_h = T.(randn(rng, N, n))
+    M_h = T.(randn(rng, N, N))
+    M_h = (M_h + M_h') / 2
+    Y_h = rand(rng, StiefelManifold{T}, N, n)
+    Z_h = rand(rng, GrassmannManifold{T}, N, n)
+    v_h = T[1, -2, 3]
+
+    C_d = JLArray(copy(C_h))
+    M_d = JLArray(copy(M_h))
+    Y_d = StiefelManifold(JLArray(copy(Y_h.A)))
+    Z_d = GrassmannManifold(JLArray(copy(Z_h.A)))
+    v_d = JLArray(copy(v_h))
+
+    procrustes_f(Y, p) = sum(abs2, Y.A .- p) / 2
+    procrustes_g!(g, Y, p) = (g .= Y.A .- p; nothing)
+    gr_f(Y, p) = -tr(Y.A' * p * Y.A)
+    gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
+    tree_f(ps, p) = procrustes_f(ps.Y, p.C) + gr_f(ps.Z, p.M) + sum(abs2, ps.v) / 2
+    function tree_g!(g, ps, p)
+        procrustes_g!(g.Y, ps.Y, p.C)
+        gr_g!(g.Z, ps.Z, p.M)
+        g.v .= ps.v
+        nothing
+    end
+
+    method = GradientMethod(; representation = Lift(; retraction = Geodesic()))
+
+    # Stiefel
+    prob_st = OptimizationProblem(procrustes_f; gradient = procrustes_g!)
+    Y_sol_h, _ = solve(prob_st, Y_h, method, C_h; rng = Xoshiro(41), max_iterations = 10)
+    Y_sol_d, st_d = solve(prob_st, Y_d, method, C_d; rng = Xoshiro(41), max_iterations = 10)
+    @test Y_sol_d.A isa JLArray{T, 2}
+    @test norm(Array(Y_sol_d.A) - Y_sol_h.A) ≤ 1000 * eps(T)
+    @test st_d.drift ≤ 100 * eps(T)
+
+    # Grassmann with reorthonormalize_every = 2 on drifted start
+    Z_drifted_d = GrassmannManifold(JLArray((one(T) + T(1e-3)) .* Z_h.A))
+    prob_gr = OptimizationProblem(gr_f; gradient = gr_g!)
+    Z_sol_d, st_gr = solve(prob_gr, Z_drifted_d,
+        GradientMethod(; linesearch = GeometricSolvers.Static(T(1e-2)),
+            representation = Lift(; retraction = Geodesic())),
+        M_d; rng = Xoshiro(42), reorthonormalize_every = 2, max_iterations = 2)
+    @test Z_sol_d.A isa JLArray{T, 2}
+    @test st_gr.drift ≤ 100 * eps(T)
+
+    # Tree
+    ps_h = NetworkParameters((Y = Y_h, Z = Z_h, v = v_h))
+    ps_d = NetworkParameters((Y = Y_d, Z = Z_d, v = v_d))
+    prob_tr = OptimizationProblem(tree_f; gradient = tree_g!)
+    ps_sol_h, _ = solve(prob_tr, ps_h, method, (C = C_h, M = M_h); rng = Xoshiro(43),
+        max_iterations = 10)
+    ps_sol_d, st_tr = solve(prob_tr, ps_d, method, (C = C_d, M = M_d); rng = Xoshiro(43),
+        max_iterations = 10)
+    @test ps_sol_d.Y.A isa JLArray{T, 2}
+    @test ps_sol_d.Z.A isa JLArray{T, 2}
+    @test ps_sol_d.v isa JLArray{T, 1}
+    @test norm(Array(ps_sol_d.Y.A) - ps_sol_h.Y.A) ≤ 1000 * eps(T)
+    @test norm(Array(ps_sol_d.Z.A) - ps_sol_h.Z.A) ≤ 1000 * eps(T)
+    @test norm(Array(ps_sol_d.v) - ps_sol_h.v) ≤ 1000 * eps(T)
+    @test st_tr.drift ≤ 100 * eps(T)
 end

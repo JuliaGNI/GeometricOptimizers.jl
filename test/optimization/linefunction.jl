@@ -4,6 +4,7 @@
 using GeometricOptimizers
 using GeometricOptimizers: GeometricSolvers, SUCCESS, step!!
 using LinearAlgebra: norm
+using NeuralNetworkParameters: NeuralNetworkParameters, NetworkParameters
 using Test
 
 include("../helpers/standard_problems.jl")
@@ -305,12 +306,16 @@ Base.getindex(x::DoubledVector, i::Int) = x.data[i]
 Base.setindex!(x::DoubledVector, a, i::Int) = setindex!(x.data, a, i)
 Base.similar(x::DoubledVector) = DoubledVector(similar(x.data))
 const RETRACTIONS = Ref(0)
-function GeometricOptimizers.retract!!(y::DoubledVector, x::DoubledVector, ξ, α)
+function GeometricOptimizers.retract!!(
+        y::DoubledVector, ::GeometricOptimizers.EuclideanGeometry, x::DoubledVector, ξ, α)
     RETRACTIONS[] += 1
     y .= x .+ 2 .* α .* ξ
-    y
+    (y, nothing)
 end
-GeometricOptimizers.slope(x::DoubledVector, ξ, α, G) = 2 * sum(G .* ξ)
+function GeometricOptimizers.slope(
+        ::GeometricOptimizers.EuclideanGeometry, x::DoubledVector, ξ, α, y, G)
+    2 * sum(G .* ξ)
+end
 
 @testset "The operations, $name, $T" for (name, search) in SEARCHES[2:end],
     T in REAL_ELTYPES
@@ -333,9 +338,49 @@ end
 
 @testset "The operations of a vector space, $T" for T in REAL_ELTYPES
     x, ξ, G = T[1, 2], T[3, 5], T[7, 11]
-    @test GeometricOptimizers.gradient_rep!!(zeros(T, 2), x, G) == G
-    @test GeometricOptimizers.inner(x, ξ, G) === T(76)
-    @test GeometricOptimizers.retract!!(zeros(T, 2), x, ξ, T(2)) == T[7, 12]
-    @test GeometricOptimizers.slope(x, ξ, T(2), G) === T(76)
-    @test GeometricOptimizers.αmax(x, ξ) === T(Inf)
+    geo = GeometricOptimizers.geometry(x)
+    @test GeometricOptimizers.gradient_rep!!(zeros(T, 2), geo, x, G) == G
+    @test GeometricOptimizers.inner(geo, x, ξ, G) === T(76)
+    y_ret, step = GeometricOptimizers.retract!!(zeros(T, 2), geo, x, ξ, T(2))
+    @test y_ret == T[7, 12] && step === nothing
+    @test GeometricOptimizers.slope(geo, x, ξ, T(2), y_ret, G) === T(76)
+    @test GeometricOptimizers.αmax(geo, x, ξ) === T(Inf)
+end
+
+@testset "Evaluation counts on manifolds and trees, $T" for T in REAL_ELTYPES
+    for pname in ("rayleigh_stiefel", "procrustes_stiefel", "rayleigh_grassmann", "tree")
+        p = standard_problem(pname)
+        for (name, search) in (("Static", GeometricSolvers.Static(1e-3)),
+            ("Backtracking", GeometricSolvers.Backtracking(; expand = true)),
+            ("StrongWolfe", GeometricSolvers.StrongWolfe(; approximate = true)))
+            c_val = Calls()
+            c_grad = Calls()
+            f_fn = p.f(T)
+            g_fn = p.g(T)
+            prob = OptimizationProblem(
+                (x, _) -> (v = flat_storage(x); record!(c_val, v); f_fn(v));
+                gradient = (h, x, _) -> begin
+                    v = flat_storage(x)
+                    record!(c_grad, v)
+                    gv = g_fn(v)
+                    if h isa NetworkParameters
+                        NeuralNetworkParameters.unflatten!(
+                            h, NeuralNetworkParameters.parameterlayout(h), gv)
+                    else
+                        copyto!(h, gv)
+                    end
+                    nothing
+                end)
+            _, status = solve(prob, p.x₀(T), GradientMethod(; linesearch = search);
+                max_iterations = 20)
+            @test status.iterations > 0
+            @test status.f_calls == c_val.n
+            @test status.g_calls == c_grad.n
+            @test c_val.repeated == 0
+            @test c_grad.repeated == 0
+            name == "Static" &&
+                @test status.f_calls == status.g_calls == status.iterations + 1
+            name == "Backtracking" && @test status.g_calls == status.iterations + 1
+        end
+    end
 end

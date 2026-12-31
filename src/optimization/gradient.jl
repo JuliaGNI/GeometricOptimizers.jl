@@ -16,7 +16,8 @@ function core_method(::Type{T}, method) where {T}
 end
 function core_method(::Type{T}, method::GradientMethod) where {T}
     GradientMethod(;
-        linesearch = Adapt.adapt(ToEltype{T}(), _line_search(method.linesearch)))
+        linesearch = Adapt.adapt(ToEltype{T}(), _line_search(method.linesearch)),
+        representation = _representation(method.representation))
 end
 
 _line_search(linesearch) = linesearch
@@ -24,14 +25,20 @@ _line_search(linesearch) = linesearch
 # it serves the relative gradient test for an objective with a large offset.
 _line_search(::Nothing) = GeometricSolvers.StrongWolfe(; approximate = true)
 
+_representation(::Nothing) = Lift()
+_representation(rep::Representation) = rep
+
+_method_representation(method::GradientMethod) = _representation(method.representation)
+_method_representation(_) = Lift()
+
 """
     direction!!(state, method)
 
 Write the direction of the next step into `state.ξ`, from the triple that `state` holds.
 """
 function direction!!(state, ::GradientMethod)
-    state.ξ = gradient_rep!!(state.ξ, state.x, state.g)
-    state.ξ .= .-state.ξ
+    state.ξ = gradient_rep!!(state.ξ, state.geo, state.pt, state.g)
+    state.ξ = scale!!(state.ξ, state.geo, -one(state.f))
     state
 end
 
@@ -50,9 +57,9 @@ the ratio of the actual to the predicted decrease, adds a method for its type an
 direction `state.ξ` after a trial calls `clear_trials!!(state)` before the next one.
 """
 function accept!!(state, method, prob, p)
-    (; x, ξ, g, f) = state
+    (; geo, pt, ξ, g, f) = state
     result = GeometricSolvers.linesearch(method.linesearch, ObjectiveLine(state, prob, p),
-        slope(x, ξ, zero(f), g), f, one(f), αmax(x, ξ))
+        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), αmax(geo, pt, ξ))
     if result.code !== SUCCESS
         state.linesearch_failures += 1
         # a search that evaluated nothing refused the slope, and its code says why

@@ -16,8 +16,9 @@
 # `device_products.jl` pass here and every row is asserted to pass.
 
 using GeometricOptimizers
+using GeometricOptimizers: Ambient, Lift
 using GPUArraysCore: allowscalar
-using LinearAlgebra: I, norm
+using LinearAlgebra: I, norm, tr
 using Metal
 using Random
 using Test
@@ -385,6 +386,89 @@ if Metal.functional()
             @test eltype(gs1.λ) === T
             @test Array(gs1.λ) == Array(gs2.λ)
             @test Array(gs1.λ) == λ_h
+        end
+    end
+
+    @testset "OptimizationProblem on manifolds and trees runs on Metal under allowscalar(false)" begin
+        T = Float32
+        allowscalar(false)
+        rng = Random.Xoshiro(601)
+        N, n = 8, 3
+        C_h = T.(randn(rng, N, n))
+        M_h = T.(randn(rng, N, N))
+        M_h = (M_h + M_h') / 2
+        Y_h = rand(rng, StiefelManifold{T}, N, n)
+        Z_h = rand(rng, GrassmannManifold{T}, N, n)
+        v_h = T[1, -2, 3]
+
+        C_d = MtlArray(copy(C_h))
+        M_d = MtlArray(copy(M_h))
+        Y_d = StiefelManifold(MtlArray(copy(Y_h.A)))
+        Z_d = GrassmannManifold(MtlArray(copy(Z_h.A)))
+        v_d = MtlArray(copy(v_h))
+
+        procrustes_f(Y, p) = sum(abs2, Y.A .- p) / 2
+        procrustes_g!(g, Y, p) = (g .= Y.A .- p; nothing)
+        gr_f(Y, p) = -tr(Y.A' * p * Y.A)
+        gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
+        tree_f(ps, p) = procrustes_f(ps.Y, p.C) + gr_f(ps.Z, p.M) + sum(abs2, ps.v) / 2
+        function tree_g!(g, ps, p)
+            procrustes_g!(g.Y, ps.Y, p.C)
+            gr_g!(g.Z, ps.Z, p.M)
+            g.v .= ps.v
+            nothing
+        end
+
+        prob_st = OptimizationProblem(procrustes_f; gradient = procrustes_g!)
+        prob_gr = OptimizationProblem(gr_f; gradient = gr_g!)
+        prob_tr = OptimizationProblem(tree_f; gradient = tree_g!)
+        ps_h = NetworkParameters((Y = Y_h, Z = Z_h, v = v_h))
+        ps_d = NetworkParameters((Y = Y_d, Z = Z_d, v = v_d))
+
+        for rep in (Lift(; retraction = Cayley()), Lift(; retraction = Geodesic()),
+            Ambient(; metric = CanonicalMetric(), transport = RotationTransport()))
+            method = GradientMethod(; representation = rep)
+            # Stiefel
+            Y_sol_h, _ = solve(prob_st, Y_h, method, C_h; rng = Random.Xoshiro(7),
+                max_iterations = 5)
+            Y_sol_d, st_d = solve(prob_st, Y_d, method, C_d; rng = Random.Xoshiro(7),
+                max_iterations = 5)
+            @test Y_sol_d.A isa MtlMatrix{T}
+            @test st_d isa GeometricOptimizers.OptimizationStatus{T}
+            @test st_d.drift ≤ 100 * eps(T)
+            @test norm(Array(Y_sol_d.A) - Y_sol_h.A) ≤ 1000 * eps(T)
+
+            # Grassmann
+            Z_sol_h, _ = solve(prob_gr, Z_h, method, M_h; rng = Random.Xoshiro(8),
+                max_iterations = 5)
+            Z_sol_d, st_gr = solve(prob_gr, Z_d, method, M_d; rng = Random.Xoshiro(8),
+                max_iterations = 5)
+            @test Z_sol_d.A isa MtlMatrix{T}
+            @test st_gr.drift ≤ 100 * eps(T)
+            @test norm(Array(Z_sol_d.A) - Z_sol_h.A) ≤ 1000 * eps(T)
+
+            # NetworkParameters tree
+            ps_sol_h, _ = solve(prob_tr, ps_h, method, (C = C_h, M = M_h);
+                rng = Random.Xoshiro(9), max_iterations = 5)
+            ps_sol_d, st_tr = solve(prob_tr, ps_d, method, (C = C_d, M = M_d);
+                rng = Random.Xoshiro(9), max_iterations = 5)
+            @test ps_sol_d.Y.A isa MtlMatrix{T}
+            @test ps_sol_d.Z.A isa MtlMatrix{T}
+            @test ps_sol_d.v isa MtlVector{T}
+            @test st_tr.drift ≤ 100 * eps(T)
+            @test norm(Array(ps_sol_d.Y.A) - ps_sol_h.Y.A) ≤ 1000 * eps(T)
+            @test norm(Array(ps_sol_d.Z.A) - ps_sol_h.Z.A) ≤ 1000 * eps(T)
+            @test norm(Array(ps_sol_d.v) - ps_sol_h.v) ≤ 1000 * eps(T)
+
+            # Periodic re-orthonormalisation on Metal
+            Y_drifted_d = StiefelManifold(MtlArray((one(T) + T(1e-3)) .* Y_h.A))
+            Y_re_d, st_re = solve(prob_st, Y_drifted_d,
+                GradientMethod(;
+                    linesearch = GeometricOptimizers.GeometricSolvers.Static(T(1e-2)),
+                    representation = rep),
+                C_d; rng = Random.Xoshiro(10), reorthonormalize_every = 2, max_iterations = 2)
+            @test Y_re_d.A isa MtlMatrix{T}
+            @test st_re.drift ≤ 100 * eps(T)
         end
     end
 else

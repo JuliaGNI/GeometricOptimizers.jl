@@ -8,43 +8,51 @@ A solve that [`init`](@ref CommonSolve.init) prepared: the problem `prob`, the `
 `solver.state.x`.
 """
 mutable struct OptimizationSolver{
-    PR <: OptimizationProblem, M, O <: OptimizationOptions, S, P}
+    PR <: OptimizationProblem, M, O <: OptimizationOptions, S, P, RNG <: AbstractRNG}
     const prob::PR
     const method::M
     const options::O
     const state::S
     p::P
+    const rng::RNG
 end
 
 """
-    init(prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+    init(prob::OptimizationProblem, x₀, method, p = nothing;
+        options = nothing, rng = Random.default_rng(), kwargs...)
 
 Prepare an [`GeometricOptimizers.OptimizationSolver`](@ref) for the minimisation of `prob` from `x₀` with
 `method` and the parameters `p`. It holds a copy of `x₀` and evaluates neither the objective nor its
 gradient; the preparation of an automatic gradient by another backend than `AutoForwardDiff` can call
 the objective.
 
-`x₀` is an `AbstractArray` with a concrete floating-point element type, and any other start raises an
-`ArgumentError`, a [`Manifold`](@ref) point and a parameter tree among them. The solve writes every
-entry of an array like `x₀`, which a structured matrix such as a `Symmetric` does not allow. The stop
-tests are `options`, an [`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or
-the keywords of its constructor, not both. The numbers of `method` are converted to that element type.
+`x₀` is a plain `AbstractArray`, a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a
+[`NetworkParameters`](@ref) tree of them with a uniform concrete floating-point element type and
+backend; any other start raises an `ArgumentError`. On a manifold in
+[`GeometricOptimizers.Lift`](@ref), `rng` is threaded into [`GlobalSection`](@ref) without
+perturbing `Random.default_rng()`. The stop tests are `options`, an
+[`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or the keywords of its
+constructor, not both. The numbers of `method` are converted to that element type.
 
 `solve!(solver)` runs the solve, and [`GeometricOptimizers.step!!`](@ref) takes one step of it.
 """
 function init(
-        prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+        prob::OptimizationProblem, x₀, method, p = nothing;
+        options = nothing, rng::AbstractRNG = Random.default_rng(), kwargs...)
     check_start(prob, x₀)
-    T = eltype(x₀)
+    T = _leaf_eltype(x₀)
     core = core_method(T, method)
     opts = _solve_options(T, options; kwargs...)
-    x = copyto!(similar(x₀), x₀)
+    geo = geometry(x₀, _method_representation(core))
+    pt = point(geo, x₀, rng)
+    x = _point_view(geo, pt)
     OptimizationSolver(
-        prob, core, opts, OptimizationState(x, prepare_gradient(prob, x, p)), p)
+        prob, core, opts, OptimizationState(geo, pt, prepare_gradient(prob, x, p)), p, rng)
 end
 
 """
-    solve(prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+    solve(prob::OptimizationProblem, x₀, method, p = nothing;
+        options = nothing, rng = Random.default_rng(), kwargs...)
 
 Minimise `prob` from `x₀` and return `(x, status)`, where `status` is an
 [`GeometricOptimizers.OptimizationStatus`](@ref). The arguments are those of
@@ -83,16 +91,47 @@ function CommonSolve.solve!(solver::OptimizationSolver)
     state.x, status
 end
 
+function _check_same_iterate(state_x::AbstractArray, x)
+    typeof(x) === typeof(state_x) && axes(x) == axes(state_x) || throw(ArgumentError(
+        "the iterate of this solver is a $(typeof(state_x)) of size $(size(state_x)), not a " *
+        "$(typeof(x))" * (x isa AbstractArray ? " of size $(size(x))" : "")))
+    nothing
+end
+function _check_same_iterate(state_x::NetworkParameters, x)
+    x isa NetworkParameters || throw(ArgumentError(
+        "the iterate of this solver is a $(typeof(state_x)), not a $(typeof(x))"))
+    _check_same_tree(params(state_x), params(x))
+    nothing
+end
+function _check_same_tree(ref::NamedTuple{K}, got::NamedTuple) where {K}
+    ks = keys(got)
+    if length(ks) != length(K) || !all(k -> haskey(got, k), K)
+        throw(ArgumentError(
+            "the iterate of this solver has keys $(K), not $(ks)"))
+    end
+    for k in K
+        r = getfield(ref, k)
+        g = getfield(got, k)
+        if r isa NamedTuple
+            g isa NamedTuple || throw(ArgumentError(
+                "the iterate of this solver has a nested `NamedTuple` at key :$k, not " *
+                "$(typeof(g))"))
+            _check_same_tree(r, g)
+        else
+            _check_same_iterate(r, g)
+        end
+    end
+    nothing
+end
+
 function CommonSolve.solve!(solver::OptimizationSolver, x, p = solver.p)
     state = solver.state
-    typeof(x) === typeof(state.x) && axes(x) == axes(state.x) || throw(ArgumentError(
-        "the iterate of this solver is a $(typeof(state.x)) of size $(size(state.x)), not a " *
-        "$(typeof(x))" * (x isa AbstractArray ? " of size $(size(x))" : "")))
+    _check_same_iterate(state.x, x)
     _check_parameters(solver, p)
-    copyto!(state.x, x)
+    _reset_point!!(state.pt, state.geo, x, solver.rng)
     solver.p = p
     _, status = CommonSolve.solve!(solver)
-    copyto!(x, state.x)
+    solution!!(x, state.geo, state.pt)
     x, status
 end
 
@@ -102,7 +141,8 @@ function solve(prob::OptimizationProblem, args...; kwargs...)
 end
 solve!(solver::OptimizationSolver, args...) = CommonSolve.solve!(solver, args...)
 
-function _check_parameters(::OptimizationSolver{<:Any, <:Any, <:Any, <:Any, P}, p) where {P}
+function _check_parameters(
+        ::OptimizationSolver{PR, M, O, S, P, RNG}, p) where {PR, M, O, S, P, RNG}
     p isa P || throw(ArgumentError(
         "the parameters of this solver are of type $P, as given to `init`, not $(typeof(p))"))
     nothing
@@ -129,14 +169,24 @@ compare. A caller that changed the objective alone passes `solver.p`. A `p` of a
 [`init`](@ref CommonSolve.init) raises an `ArgumentError`.
 """
 function step!!(solver::OptimizationSolver)
-    (; state, method, prob) = solver
+    (; state, method, options, prob) = solver
     state.held || evaluate!!(solver)
     _is_finite(state) || return current_status(solver, NONFINITE)
     f = state.f
     direction!!(state, method)
     clear_trials!!(state)
     code = accept!!(state, method, prob, solver.p)
-    code === SUCCESS && record_step!!(state, method, f)
+    if code === SUCCESS
+        m = options.reorthonormalize_every
+        if m > 0 && _has_manifold(state.geo) && (state.iterations + 1) % m == 0
+            reorthonormalize!!(state.pt, state.geo) === nothing &&
+                return current_status(solver, NONFINITE)
+            state.f = both_at!!(state.g, state, prob, state.x, solver.p)
+            state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
+            _is_finite(state) || return current_status(solver, NONFINITE)
+        end
+        record_step!!(state, method, f)
+    end
     current_status(solver, code)
 end
 
@@ -153,14 +203,16 @@ function evaluate!!(solver::OptimizationSolver)
     (; state, method, prob, p) = solver
     state.held = false
     state.f = both_at!!(state.g, state, prob, state.x, p)
-    state.gnorm = norm(state.g)
+    state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
     state.measure = state.reference = state.smallest = stationarity(state, method)
     state.stalls = 0
     state.held = true
     state
 end
 
-_is_finite(state) = isfinite(state.f) && isfinite(state.gnorm)
+function _is_finite(state)
+    isfinite(state.f) && isfinite(state.gnorm) && isfinite(drift(state.geo, state.pt))
+end
 
 # Count a step taken from the value `f`, and whether it is a stall: a change of the value within its
 # rounding error without a new smallest measure of stationarity. A step that lowers that measure is
@@ -184,10 +236,12 @@ end
 # The status at the iterate after a step that ended with `code`.
 function current_status(solver::OptimizationSolver, code)
     (; state, options) = solver
-    code = !_is_finite(state) ? NONFINITE :
+    d = drift(state.geo, state.pt)
+    finite = isfinite(state.f) && isfinite(state.gnorm) && isfinite(d)
+    code = (code === NONFINITE || !finite) ? NONFINITE :
            _is_stationary(state, options) ? SUCCESS :
            code !== SUCCESS ? code :
            state.stalls ≥ options.max_stalls ? STALLED : MAXITERS
     OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,
-        state.linesearch_failures, state.f, state.measure, state.stepnorm)
+        state.linesearch_failures, state.f, state.measure, state.stepnorm, d)
 end
