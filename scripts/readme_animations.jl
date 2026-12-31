@@ -65,10 +65,10 @@ function parse_args(args)
     i = 1
     while i <= length(args)
         if args[i] == "--results-dir" && i < length(args)
-            results_dir = args[i + 1]
+            results_dir = String(args[i + 1])
             i += 2
         elseif startswith(args[i], "--results-dir=")
-            results_dir = split(args[i], "="; limit = 2)[2]
+            results_dir = String(split(args[i], "="; limit = 2)[2])
             i += 1
         elseif args[i] == "--keyframes-only"
             keyframes_only = true
@@ -208,7 +208,7 @@ function run_stiefel_trace(Y₀_mat, F, algorithm; max_iters = 55)
         push!(fs, f_cur)
         push!(feas, max(norm(Y.A' * Y.A - I), 1e-16))
         st = GeometricOptimizers.OptimizerStatus(
-            state, GeometricOptimizers.cache(opt), f_cur;
+            state, opt.cache, f_cur;
             config = GeometricOptimizers.config(opt)
         )
         GeometricOptimizers.meets_stopping_criteria(st, opt, state) && break
@@ -300,7 +300,7 @@ function render_stiefel(data, th::ThemeSpec, outdir::String; keyframes_only::Boo
     build_header!(
         fig, th,
         "Riemannian Optimization on St(3, 2)",
-        "Brockett objective −tr(Yᵀ A Y D) • StiefelManifold with Backtracking retraction",
+        "Brockett objective −tr(Yᵀ A Y D) • StiefelManifold with Cayley retraction",
         ["Riemannian BFGS", "Riemannian Gradient"],
         [th.geo, th.std],
         counter_obs
