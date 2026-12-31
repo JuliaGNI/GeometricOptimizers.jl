@@ -512,7 +512,7 @@ end
 function _section_valid(pt::GlobalSection{T}, d::T) where {T}
     all(isfinite, pt.λ) || return false
     orth = T(norm(pt.Y.A' * pt.λ))
-    tol = max(sqrt(eps(T)), min(T(0.1), T(16) * d * d)) * max(one(T), T(norm(pt.Y.A)))
+    tol = max(T(32) * eps(T), min(T(0.1), d)) * max(one(T), T(norm(pt.Y.A)))
     isfinite(orth) && orth ≤ tol
 end
 
@@ -806,11 +806,22 @@ function riemannian_norm(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ) where {T,
         geo.leaves, x_nt, ξ_nt)
 end
 
+_finite_gradient(::EuclideanGeometry, G::AbstractArray) = true
+function _finite_gradient(::Union{LiftGeometry, AmbientGeometry}, G::AbstractMatrix)
+    all(isfinite, G)
+end
+function _finite_gradient(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, G) where {K}
+    G_nt = _check_tree_container(Val(K), G)
+    _tree_fold(&, true, _finite_gradient, Val(K), geo.leaves, G_nt)
+end
+
 # Riemannian gradient norm from a Euclidean gradient `G` at internal point `pt`, without
 # overwriting `state.ξ`.
 _riemannian_gradient_norm(geo::EuclideanGeometry, pt, G) = riemannian_norm(geo, pt, G)
-function _riemannian_gradient_norm(geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry}, pt, G)
+function _riemannian_gradient_norm(
+        geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry}, pt, G)
     ξ_g = gradient_rep!!(geo.grad_tmp, geo, pt, G)
+    _finite_gradient(geo, G) || return _geo_eltype(geo)(NaN)
     riemannian_norm(geo, pt, ξ_g)
 end
 
@@ -915,6 +926,7 @@ slope(::EuclideanGeometry{T}, x::AbstractArray, ξ, α, y, G) where {T} = T(dot(
 function slope(geo::LiftGeometry{MT, T}, x::GlobalSection, ξ::LiftVector, α,
         y::GlobalSection, G) where {MT, T}
     gradient_rep!!(geo.grad_tmp, geo, y, G)
+    all(isfinite, G) || return T(NaN)
     if geo.retraction isa Geodesic || iszero(α)
         return T(dot(geo.grad_tmp.v, ξ.v))
     end
@@ -924,6 +936,7 @@ end
 
 function slope(geo::AmbientGeometry{MT, T}, x, ξ::AbstractMatrix, α, y, G) where {MT, T}
     gradient_rep!!(geo.grad_tmp, geo, y, G)
+    all(isfinite, G) || return T(NaN)
     if iszero(α)
         return inner(geo, y, geo.grad_tmp, ξ)
     end

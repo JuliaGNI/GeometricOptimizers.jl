@@ -702,3 +702,26 @@ end
     @test reorthonormalize!!(y_t, geo_t) === y_t
     @test drift(geo_t, y_t) ≤ 100 * eps(T)
 end
+
+@testset "Zero-dimensional Lift spaces and non-finite Euclidean gradients, $T" for T in REAL_ELTYPES
+    for (Y, rep) in (
+        (StiefelManifold(T[1;;]), Lift(; retraction = Cayley())),
+        (StiefelManifold(T[1;;]), Lift(; retraction = Geodesic())),
+        (StiefelManifold(T[1;;]), Ambient()),
+        (GrassmannManifold(T[1;;]), Lift(; retraction = Cayley())),
+        (GrassmannManifold(T[1 0; 0 1]), Lift(; retraction = Geodesic())),
+        (GrassmannManifold(T[1 0; 0 1]), Ambient()))
+        geo = geometry(Y, rep)
+        pt = point(geo, Y, Xoshiro(81))
+        ξ = zero_vector(geo, pt)
+        G_fin = fill(one(T), size(Y))
+        @test GeometricOptimizers._riemannian_gradient_norm(geo, pt, G_fin) === zero(T)
+        @test slope(geo, pt, ξ, zero(T), pt, G_fin) === zero(T)
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            G_bad = fill(one(T), size(Y))
+            G_bad[1, 1] = bad
+            @test isnan(GeometricOptimizers._riemannian_gradient_norm(geo, pt, G_bad))
+            @test isnan(slope(geo, pt, ξ, zero(T), pt, G_bad))
+        end
+    end
+end

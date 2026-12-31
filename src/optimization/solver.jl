@@ -71,9 +71,10 @@ Run a new solve and return `(x, status)`, where `status` is an
 
 `solve!(solver)` starts at the iterate that `solver` holds and returns it. `solve!(solver, x, p)`
 starts at `x`, which receives the solution. An `x` of another type, size or key layout than the iterate
-`solver.state.x`, or a `p` of another type than that of [`init`](@ref CommonSolve.init), raises an
-`ArgumentError` and changes neither `solver` nor `x`. The iterate is a copy of the start and can have
-another type: that of a view of a `Vector` is a `Vector`.
+`solver.state.x`, a `NetworkParameters` `x` with overlapping leaf storage (within `x` or across
+different leaves of `solver.state.x`), or a `p` of another type than that of
+[`init`](@ref CommonSolve.init), raises an `ArgumentError` and changes neither `solver` nor `x`. The
+iterate is a copy of the start and can have another type: that of a view of a `Vector` is a `Vector`.
 
 A second solve from a solution measures its gradient test against the small gradient there, and can end
 with `STALLED`; `g_abstol` avoids that.
@@ -124,10 +125,66 @@ function _check_same_tree(ref::NamedTuple{K}, got::NamedTuple) where {K}
     nothing
 end
 
+_leaf_storage(x::Manifold) = x.A
+_leaf_storage(x::AbstractArray) = x
+
+@inline function _storages_alias(a::AbstractArray, b::AbstractArray)
+    !isempty(a) && !isempty(b) && Base.mightalias(a, b)
+end
+
+@generated function _flatten_leaf_storages(ref::NamedTuple{K}, got::NamedTuple) where {K}
+    stmts = Expr[]
+    rex = Expr[]
+    gex = Expr[]
+    for (i, k) in enumerate(K)
+        qk = QuoteNode(k)
+        if fieldtype(ref, k) <: NamedTuple
+            v = Symbol(:sub_, i)
+            push!(stmts,
+                :($v = _flatten_leaf_storages(getfield(ref, $qk), getfield(got, $qk))))
+            push!(rex, :($v[1]...))
+            push!(gex, :($v[2]...))
+        else
+            push!(rex, :(_leaf_storage(getfield(ref, $qk))))
+            push!(gex, :(_leaf_storage(getfield(got, $qk))))
+        end
+    end
+    push!(stmts, :(return (($(rex...),), ($(gex...),))))
+    Expr(:block, stmts...)
+end
+
+_check_disjoint_iterate(::AbstractArray, _) = nothing
+function _check_disjoint_iterate(state_x::NetworkParameters, x::NetworkParameters)
+    state_x === x && return nothing
+    refs, xs = _flatten_leaf_storages(params(state_x), params(x))
+    n = length(xs)
+    for i in 1:n
+        xi = xs[i]
+        for j in (i + 1):n
+            _storages_alias(xi, xs[j]) && throw(ArgumentError(
+                "solve!: parameter tree has leaves sharing overlapping storage; " *
+                "target leaves for in-place `solve!` must be disjoint"))
+        end
+    end
+    for i in 1:n
+        xi = xs[i]
+        for j in 1:n
+            rj = refs[j]
+            (i == j && xi === rj) && continue
+            _storages_alias(xi, rj) && throw(ArgumentError(
+                "solve!: parameter tree has leaves sharing overlapping storage with " *
+                "`solver.state.x`; target leaves for in-place `solve!` must be disjoint"))
+        end
+    end
+    nothing
+end
+
 function CommonSolve.solve!(solver::OptimizationSolver, x, p = solver.p)
     state = solver.state
     _check_same_iterate(state.x, x)
+    _check_disjoint_iterate(state.x, x)
     _check_parameters(solver, p)
+    state.held = false
     _reset_point!!(state.pt, state.geo, x, solver.rng)
     solver.p = p
     _, status = CommonSolve.solve!(solver)
