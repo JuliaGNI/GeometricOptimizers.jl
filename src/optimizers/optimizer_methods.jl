@@ -412,7 +412,7 @@ end
     ScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, ambient_norm = false,
         α_max = nothing, linesearch = nothing, representation = nothing)
 
-*Cayley ADAM*, [li2020efficient; Algorithm 2](@cite), as an experimental Stiefel-only baseline for
+*Cayley ADAM*, [li2020efficient; Algorithm 2](@cite), as an experimental baseline for
 [`Adam`](@ref).
 
 The moments are stored in *bias-corrected* form, as [`Adam`](@ref)'s are, but the second one is a
@@ -729,9 +729,10 @@ end
     DirectScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, α_max = 1.0, metric = CanonicalMetric(), transport = ProjectionTransport())
 
 *Cayley ADAM* of [li2020efficient](@cite), with a scalar second moment, in the tangent space
-``T_Y\mathrm{St}(k, M)`` of a [`StiefelManifold`](@ref) itself. Where [`ScalarMomentAdam`](@ref)
-steps in ``\mathfrak{g}^\mathrm{hor}`` through a [`GlobalSection`](@ref), this method needs no
-``M\times{}M`` matrix and no orthogonal complement of ``Y``.
+``T_Y\mathrm{St}(k, M)`` of a [`StiefelManifold`](@ref) itself. Where [`ScalarMomentAdam`](@ref) in
+an [`Optimizer`](@ref) or a [`TrainingOptimizer`](@ref) steps in ``\mathfrak{g}^\mathrm{hor}`` through
+a [`GlobalSection`](@ref), this method needs no ``M\times{}M`` matrix and no orthogonal complement of
+``Y``.
 
 With ``G_\mathcal{R} = \mathtt{rgrad}(Y, G, \mathtt{metric})``, the step size ``\alpha`` of the line
 search and the iteration ``t``, the moments are stored in bias-corrected form, as [`Adam`](@ref)'s are:
@@ -751,10 +752,10 @@ The ``\delta`` is outside the square root, as in [`Adam`](@ref) and [`FactoredSt
 [`ScalarMomentAdam`](@ref) puts it inside. The cap ``\alpha_\mathrm{max}`` bounds the Frobenius norm
 of the step.
 
-``0 \le \beta_1, \beta_2 < 1``, ``\delta > 0`` and ``\alpha_\mathrm{max} > 0``; another value is an
-`ArgumentError`, also where the conversion of a coefficient to the element type of the parameters
-takes it out of its range. The coefficients carry no element type of the parameters, and the
-learning rate is the `linesearch` of [`TrainingOptimizer`](@ref), which is the only optimizer that
+``0 \le \beta_1, \beta_2 < 1``, and ``\delta > 0`` and ``\alpha_\mathrm{max} > 0`` are finite; another
+value is an `ArgumentError`, also where the conversion of a coefficient to the element type of the
+parameters takes it out of its range. The coefficients carry no element type of the parameters, and
+the learning rate is the `linesearch` of [`TrainingOptimizer`](@ref), which is the only optimizer that
 steps this method. Only a single `StiefelManifold` is a leaf of it.
 
 ``\lVert{}D\rVert_F \approx 1``, so at the step size of [`Adam`](@ref), whose direction has

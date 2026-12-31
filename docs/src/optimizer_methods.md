@@ -199,9 +199,11 @@ published algorithm, and which of it and [`Adam`](@ref) reaches a lower loss dep
 objective, the step size and the number of steps.
 
 The source does not require a global tangent space representation: its scalar second moment is
-already independent of the choice of coordinates. This implementation nevertheless uses the same
-horizontal lift, bias-correction convention, section update and line search as [`Adam`](@ref), so the
-two methods can be compared inside the same optimization framework.
+already independent of the choice of coordinates. In an [`Optimizer`](@ref) or a
+[`TrainingOptimizer`](@ref), this implementation nevertheless uses the same horizontal lift,
+bias-correction convention, section update and line search as [`Adam`](@ref), so the two methods can
+be compared inside the same optimization framework. A solve of an [`OptimizationProblem`](@ref) runs
+the method in the ambient tangent space by default, without a section.
 
 By default, ``\lVert\bar{G}\rVert^2`` is the norm of that horizontal lift. This is the quotient-space
 quantity naturally available to the optimizer and avoids another gradient evaluation.
@@ -217,9 +219,11 @@ Stiefel manifold — as a homogeneous quotient and as an embedded matrix manifol
     retraction, evaluates [`Cayley`](@ref) directly, and enforces admissible step lengths through
     [`GeometricOptimizers.step_αmax`](@ref); consequently any [`AbstractRetraction`](@ref) may be used.
 
-The source's algorithm is Stiefel-only and so is this: the method accepts exactly one
-`StiefelManifold`, and ordinary arrays, parameter sets, Grassmann solutions and mixed trees throw a
-`MethodError`.
+The source's algorithm is Stiefel-only, and so is this one in an [`Optimizer`](@ref) or a
+[`TrainingOptimizer`](@ref): the method accepts exactly one `StiefelManifold`, and ordinary arrays,
+parameter sets, Grassmann solutions and mixed trees throw a `MethodError`. A solve of an
+[`OptimizationProblem`](@ref) also runs it on these other iterates, as
+[Optimization Problems](@ref) describes.
 
 #### The source's Algorithm 2, symbol by symbol
 
@@ -349,12 +353,12 @@ typeof(GeometricOptimizers.first_moment(state).A)
 
 ## Composing methods over a mixed parameter set
 
-[`ScalarMomentAdam`](@ref) steps a single [`StiefelManifold`](@ref), because a *scalar* second
-moment pooled across a set means nothing. A network whose attention projections are Stiefel and
-whose other weights are ordinary arrays therefore has no single method that covers it.
-[`CompositeMethod`](@ref) holds two methods: `manifold` for every [`Manifold`](@ref) leaf, and
-`array` for every other leaf. A [`TrainingOptimizer`](@ref) with a composite holds the cache and the
-state of every leaf, for the method of that leaf, in a tree of the shape of the parameter set:
+In a [`TrainingOptimizer`](@ref), [`ScalarMomentAdam`](@ref) steps a single
+[`StiefelManifold`](@ref). It therefore does not cover a network whose attention projections are
+Stiefel and whose other weights are ordinary arrays. [`CompositeMethod`](@ref) holds two methods:
+`manifold` for every [`Manifold`](@ref) leaf, and `array` for every other leaf. A
+[`TrainingOptimizer`](@ref) with a composite holds the cache and the state of every leaf, for the
+method of that leaf, in a tree of the shape of the parameter set:
 
 ```@example optimizer_methods
 composite = CompositeMethod(; manifold = ScalarMomentAdam(), array = Adam())

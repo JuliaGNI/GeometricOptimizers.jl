@@ -1164,7 +1164,7 @@ end
         @test norm(ξ_v - Y_v * (Y_v' * ξ_v)) ≤ 16 * sqrt(eps(T)) * norm(ξ_v)
     end
 
-    # Two-pass horizontal re-orthogonalisation of K₁ (MU14).
+    # Two-pass horizontal re-orthogonalisation of K₁.
     Y_mu14 = rand(Xoshiro(505), StiefelManifold{T}, 8, 1)
     g_raw = T.(randn(Xoshiro(506), 8, 1))
     K0_mu14 = g_raw .- Y_mu14.A * (Y_mu14.A' * g_raw)
