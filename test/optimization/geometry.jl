@@ -1,0 +1,573 @@
+# The geometry interface (`src/optimization/geometry.jl`) across vectors, `StiefelManifold`,
+# `GrassmannManifold` and `NetworkParameters` trees in `Lift` and `Ambient`, on host and `JLArray`.
+
+using GeometricOptimizers
+using GeometricOptimizers: Ambient, Lift, Representation,
+                           axpby!!, check_gradient, copy!!, copy_point!!, drift, geometry,
+                           global_rep, gradient_rep!!, inner, keeps_inner, point,
+                           reorthonormalize!!, retract!!, riemannian_norm, scale!!, slope,
+                           solution!!, transport, transport!!, zero_vector, αmax,
+                           _dense_skew!
+using GPUArraysCore: allowscalar
+using JLArrays: JLArray
+using KernelAbstractions: CPU, get_backend
+using LinearAlgebra: I, dot, norm, tr
+using NeuralNetworkParameters: NetworkParameters
+using Random: Random, Xoshiro
+using Test
+
+include("../helpers/eltypes.jl")
+include("../helpers/allocations.jl")
+include("../helpers/jlarray_cholesky.jl")
+
+allowscalar(false)
+
+function _central_fd(f, α::T) where {T}
+    h = cbrt(eps(T)) * max(one(T), abs(α))
+    (f(α + h) - f(α - h)) / (2 * h)
+end
+
+@testset "Representation types and guards" begin
+    @test Lift <: Representation
+    @test Ambient <: Representation
+    @test isbits(Lift())
+    @test isbits(Lift(; retraction = Cayley()))
+    @test isbits(Lift(; retraction = Geodesic()))
+    @test isbits(Ambient())
+    @test isbits(Ambient(; metric = CanonicalMetric(), transport = RotationTransport()))
+    @test isbits(Ambient(; metric = EuclideanMetric(), transport = ProjectionTransport()))
+    @test isbits(Ambient(; metric = CanonicalMetric(),
+        transport = DifferentiatedCayleyTransport()))
+    @test Lift().retraction === Cayley()
+    @test Ambient().metric === CanonicalMetric()
+    @test Ambient().transport === RotationTransport()
+
+    @test_throws r"^ArgumentError: `Lift` takes an `AbstractRetraction`" Lift(;
+        retraction = :cayley)
+    @test_throws r"^ArgumentError: `Lift` takes an `AbstractRetraction`" Lift(;
+        retraction = 1)
+    @test_throws r"^ArgumentError: `Ambient` takes a `StiefelMetric`" Ambient(;
+        metric = :canonical)
+    @test_throws r"^ArgumentError: `Ambient` takes an `AbstractVectorTransport`" Ambient(;
+        transport = :rotation)
+
+    for T in REAL_ELTYPES
+        Yg = rand(Xoshiro(11), GrassmannManifold{T}, 6, 3)
+        @test_throws r"^ArgumentError: `Ambient` on `GrassmannManifold` supports `CanonicalMetric\(\)` only" geometry(
+            Yg, Ambient(; metric = EuclideanMetric()))
+        # Refused manifolds/structured matrices
+        Ysym = rand(Xoshiro(12), SymplecticStiefelManifold{T}, 6, 4)
+        Ybio = rand(Xoshiro(13), BiorthogonalManifold{T}, 6, 4)
+        S = rand(Xoshiro(14), SkewSymMatrix{T}, 4)
+        L = rand(Xoshiro(15), StiefelLieAlgHorMatrix{T}, 6, 3)
+        for bad in (Ysym, Ybio, S, L)
+            @test_throws r"^ArgumentError: `geometry` does not support" geometry(bad, Lift())
+        end
+    end
+end
+
+@testset "EuclideanGeometry, $T" for T in REAL_ELTYPES
+    for x₀ in (T[1, -2, 3], T[1 -2; 3 4])
+        geo = geometry(x₀, Lift())
+        @test keeps_inner(geo)
+        pt = point(geo, x₀, Xoshiro(1))
+        @test pt == x₀ && pt !== x₀
+        out = zero(x₀)
+        @test solution!!(out, geo, pt) === out && out == x₀
+        ξ = zero_vector(geo, pt)
+        @test ξ == zero(x₀) && eltype(ξ) === T
+        G = T(2) .* x₀ .+ one(T)
+        G_orig = copy(G)
+        @test check_gradient(geo, pt, G) === nothing
+        @test_throws r"^DimensionMismatch: gradient has size" check_gradient(
+            geo, pt, zeros(T, length(x₀) + 1))
+        @test gradient_rep!!(ξ, geo, pt, G) === ξ
+        @test G == G_orig && ξ == G
+        η = T(3) .* x₀ .- T(0.5)
+        @test inner(geo, pt, ξ, η) ≈ dot(ξ, η) rtol = 8 * eps(T)
+        @test riemannian_norm(geo, pt, ξ) ≈ norm(ξ) rtol = 8 * eps(T)
+        y = point(geo, x₀, Xoshiro(2))
+        y_ret, step = retract!!(y, geo, pt, ξ, T(0.3))
+        @test y_ret === y && y ≈ x₀ .+ T(0.3) .* ξ
+        η_copy = copy(η)
+        @test transport!!(η_copy, geo, pt, step, y) === η_copy && η_copy == η
+        @test slope(geo, pt, ξ, T(0.3), y, G) ≈ dot(G, ξ) rtol = 8 * eps(T)
+        @test αmax(geo, pt, ξ) === T(Inf)
+        @test drift(geo, pt) === zero(T)
+        @test reorthonormalize!!(pt, geo) === pt
+        # Vector algebra including a=0 and b=0 with NaN in destination
+        buf = fill(T(NaN), size(x₀))
+        @test axpby!!(buf, geo, T(2), ξ, zero(T)) === buf && buf ≈ T(2) .* ξ
+        @test axpby!!(buf, geo, zero(T), fill(T(NaN), size(x₀)), T(3)) === buf &&
+              buf ≈ T(6) .* ξ
+        @test axpby!!(buf, geo, T(0.5), η, T(-1)) === buf &&
+              buf ≈ T(0.5) .* η .- T(6) .* ξ
+        @test scale!!(buf, geo, T(0.25)) === buf
+        dst = zero_vector(geo, pt)
+        @test copy!!(dst, geo, buf) === dst && dst == buf
+        pt2 = point(geo, zero(x₀), Xoshiro(3))
+        @test copy_point!!(pt2, geo, pt) === pt2 && pt2 == pt
+    end
+end
+
+@testset "StiefelManifold and GrassmannManifold geometry, $T" for T in REAL_ELTYPES
+    shapes_for(::Type{StiefelManifold}) = ((6, 3), (5, 5), (4, 1))
+    shapes_for(::Type{GrassmannManifold}) = ((6, 3), (4, 1))
+
+    reps_for(::Type{StiefelManifold}) = (
+        Lift(; retraction = Cayley()),
+        Lift(; retraction = Geodesic()),
+        Ambient(; metric = CanonicalMetric(), transport = RotationTransport()),
+        Ambient(; metric = CanonicalMetric(), transport = ProjectionTransport()),
+        Ambient(; metric = CanonicalMetric(), transport = DifferentiatedCayleyTransport()),
+        Ambient(; metric = EuclideanMetric(), transport = RotationTransport()),
+        Ambient(; metric = EuclideanMetric(), transport = ProjectionTransport()),
+        Ambient(; metric = EuclideanMetric(), transport = DifferentiatedCayleyTransport())
+    )
+    reps_for(::Type{GrassmannManifold}) = (
+        Lift(; retraction = Cayley()),
+        Lift(; retraction = Geodesic()),
+        Ambient(; metric = CanonicalMetric(), transport = RotationTransport()),
+        Ambient(; metric = CanonicalMetric(), transport = ProjectionTransport()),
+        Ambient(; metric = CanonicalMetric(), transport = DifferentiatedCayleyTransport())
+    )
+
+    @testset "$MT ($N, $n)" for MT in (StiefelManifold, GrassmannManifold),
+        (N, n) in shapes_for(MT)
+
+        rng = Xoshiro(100 + 10 * N + n)
+        Y = rand(rng, MT{T}, N, n)
+        M_mat = T.(randn(rng, N, N))
+        M_mat = (M_mat + M_mat') / 2
+        C_mat = T.(randn(rng, N, n))
+        # Objective and Euclidean gradient (Grassmann-invariant for GrassmannManifold)
+        f_obj(A) = MT === StiefelManifold ?
+                   (-tr(A' * M_mat * A) + sum(abs2, A - C_mat) / 2) :
+                   -tr(A' * M_mat * A)
+        g_obj(A) = MT === StiefelManifold ? (-2 * M_mat * A + (A - C_mat)) : -2 * M_mat * A
+
+        @testset "$rep" for rep in reps_for(MT)
+            geo = geometry(Y, rep)
+
+            # MU5: point threads rng and does not perturb Random.default_rng()
+            Random.seed!(777)
+            ref_draws = (rand(), rand())
+            Random.seed!(777)
+            pt1 = point(geo, Y, Xoshiro(7))
+            after1 = (rand(), rand())
+            Random.seed!(777)
+            pt2 = point(geo, Y, Xoshiro(7))
+            after2 = (rand(), rand())
+            @test after1 == ref_draws && after2 == ref_draws
+            out1 = MT(similar(Y.A))
+            out2 = MT(similar(Y.A))
+            @test solution!!(out1, geo, pt1) === out1
+            @test solution!!(out2, geo, pt2) === out2
+            @test out1 == Y && out2 == Y
+            if rep isa Lift
+                @test pt1.λ == pt2.λ
+                if N > n
+                    pt_other = point(geo, Y, Xoshiro(8))
+                    @test pt_other.λ != pt1.λ
+                end
+            end
+
+            # gradient_rep!! does not mutate G
+            G = g_obj(Y.A)
+            G_orig = copy(G)
+            ξ = zero_vector(geo, pt1)
+            η = zero_vector(geo, pt1)
+            @test check_gradient(geo, pt1, G) === nothing
+            @test_throws r"^DimensionMismatch: gradient has size" check_gradient(
+                geo, pt1, zeros(T, N + 1, n))
+            @test_throws r"^ArgumentError: expected an `AbstractMatrix` Euclidean gradient" check_gradient(
+                geo, pt1, zeros(T, N * n))
+            @test gradient_rep!!(ξ, geo, pt1, G) === ξ
+            @test G == G_orig
+
+            G2 = T.(randn(rng, N, n))
+            gradient_rep!!(η, geo, pt1, G2)
+
+            # inner agrees with metric(Y, Δ₁, Δ₂)
+            m_ref = rep isa Ambient ? rep.metric : CanonicalMetric()
+            Δ1 = MT === StiefelManifold ? rgrad(Y, G, m_ref) : rgrad(Y, G)
+            Δ2 = MT === StiefelManifold ? rgrad(Y, G2, m_ref) : rgrad(Y, G2)
+            expected_inner = MT === StiefelManifold ? metric(Y, Δ1, Δ2, m_ref) :
+                             metric(Y, Δ1, Δ2)
+            @test inner(geo, pt1, ξ, η) ≈ expected_inner rtol=32*eps(T) atol=32*eps(T)
+            expected_inner_self = MT === StiefelManifold ? metric(Y, Δ1, Δ1, m_ref) :
+                                  metric(Y, Δ1, Δ1)
+            @test riemannian_norm(geo, pt1, ξ) ≈ sqrt(max(zero(T), expected_inner_self)) rtol = 32 *
+                                                                                                eps(T)
+
+            # MU7: keeps_inner contract
+            expected_keeps = rep isa Lift || rep.transport isa RotationTransport
+            @test keeps_inner(geo) === expected_keeps
+
+            # retract!!, transport!!, and MU6 slope vs central finite differences
+            ξ_dir = copy!!(zero_vector(geo, pt1), geo, ξ)
+            ξ_norm = riemannian_norm(geo, pt1, ξ_dir)
+            if ξ_norm > zero(T)
+                scale!!(ξ_dir, geo, -one(T) / ξ_norm)
+            end
+            y_pt = point(geo, Y, Xoshiro(7))
+            y_out = MT(similar(Y.A))
+            for α in (zero(T), T(0.3))
+                y_ret, step = retract!!(y_pt, geo, pt1, ξ_dir, α)
+                @test y_ret === y_pt
+                solution!!(y_out, geo, y_pt)
+                @test drift(geo, y_pt) ≤ 100 * eps(T)
+                @test isapprox(drift(geo, y_pt), norm(y_out.A' * y_out.A - I);
+                    atol = 8 * eps(T), rtol = 8 * eps(T))
+
+                if α == T(0.3)
+                    # Transport check immediately after retract!! (while step factors are live in geo)
+                    η_t = copy!!(zero_vector(geo, pt1), geo, η)
+                    @test transport!!(η_t, geo, pt1, step, y_pt) === η_t
+                    if keeps_inner(geo)
+                        ξ_t = copy!!(zero_vector(geo, pt1), geo, ξ)
+                        transport!!(ξ_t, geo, pt1, step, y_pt)
+                        @test isapprox(inner(geo, y_pt, ξ_t, η_t), inner(geo, pt1, ξ, η);
+                            rtol = 100 * eps(T), atol = 100 * eps(T))
+                    elseif rep isa Ambient
+                        ref_t = transport(y_out, Y, α .* ξ_dir, η, rep.transport)
+                        @test norm(η_t - ref_t) ≤ 100 * eps(T) * max(one(T), norm(ref_t))
+                    end
+                end
+
+                Gα = g_obj(y_out.A)
+                sl = slope(geo, pt1, ξ_dir, α, y_pt, Gα)
+                @test sl isa T
+                geo_fd = geometry(Y, rep)
+                y_fd = point(geo_fd, Y, Xoshiro(7))
+                y_fd_out = MT(similar(Y.A))
+                fd = _central_fd(α) do a
+                    retract!!(y_fd, geo_fd, pt1, ξ_dir, a)
+                    solution!!(y_fd_out, geo_fd, y_fd)
+                    f_obj(y_fd_out.A)
+                end
+                # Central FD error scales as cbrt(eps(T))^2
+                tol_fd = T(20) * cbrt(eps(T))^2 * max(one(T), abs(fd), abs(sl))
+                @test isapprox(sl, fd; atol = tol_fd, rtol = tol_fd)
+            end
+
+            # αmax on finite, zero and non-finite directions
+            @test αmax(geo, pt1, ξ_dir) ≈ T(2π) / riemannian_norm(geo, pt1, ξ_dir) rtol = 8 *
+                                                                                          eps(T)
+            @test αmax(geo, pt1, zero_vector(geo, pt1)) === T(Inf)
+            ξ_nan = copy!!(zero_vector(geo, pt1), geo, ξ_dir)
+            scale!!(ξ_nan, geo, T(NaN))
+            @test αmax(geo, pt1, ξ_nan) === T(Inf)
+
+            # Vector algebra: axpby!!, scale!!, copy!!
+            z = zero_vector(geo, pt1)
+            @test axpby!!(z, geo, T(2), ξ, zero(T)) === z
+            @test axpby!!(z, geo, T(-3), η, T(0.5)) === z
+            @test isapprox(inner(geo, pt1, z, ξ),
+                inner(geo, pt1, ξ, ξ) - T(3) * inner(geo, pt1, η, ξ);
+                rtol = 64 * eps(T), atol = 64 * eps(T))
+
+            # Drift on a deterministically perturbed point (`drift ≈ 2e-3`) and reorthonormalize!!
+            Y_drifted = MT((one(T) + T(1e-3)) .* Y.A)
+            pt_d = point(geo, Y_drifted, Xoshiro(19))
+            d_before = drift(geo, pt_d)
+            @test isapprox(d_before, norm(Y_drifted.A' * Y_drifted.A - I);
+                atol = 8 * eps(T), rtol = 8 * eps(T))
+            @test d_before > T(1e-4)
+            @test reorthonormalize!!(pt_d, geo) === pt_d
+            @test drift(geo, pt_d) ≤ 100 * eps(T)
+            if rep isa Lift
+                full_sec = hcat(pt_d.Y.A, pt_d.λ)
+                @test norm(full_sec' * full_sec - I) ≤ 100 * eps(T)
+            end
+
+            # reorthonormalize!! returns nothing on zero/rank-deficient matrix without mutating
+            Y_zero = MT(zeros(T, N, n))
+            pt_z = point(geo, Y_zero, Xoshiro(21))
+            @test reorthonormalize!!(pt_z, geo) === nothing
+            out_z = MT(similar(Y.A))
+            solution!!(out_z, geo, pt_z)
+            @test out_z.A == zeros(T, N, n)
+        end
+
+        # Lift(Cayley) and Ambient(CanonicalMetric, RotationTransport) agree along a step
+        geo_l = geometry(Y, Lift(; retraction = Cayley()))
+        geo_a = geometry(Y, Ambient(; metric = CanonicalMetric(),
+            transport = RotationTransport()))
+        pt_l = point(geo_l, Y, Xoshiro(31))
+        pt_a = point(geo_a, Y, Xoshiro(31))
+        G1 = g_obj(Y.A)
+        G2 = T.(randn(rng, N, n))
+        ξ_l = gradient_rep!!(zero_vector(geo_l, pt_l), geo_l, pt_l, G1)
+        η_l = gradient_rep!!(zero_vector(geo_l, pt_l), geo_l, pt_l, G2)
+        ξ_a = gradient_rep!!(zero_vector(geo_a, pt_a), geo_a, pt_a, G1)
+        η_a = gradient_rep!!(zero_vector(geo_a, pt_a), geo_a, pt_a, G2)
+        s = one(T) / max(one(T), riemannian_norm(geo_l, pt_l, ξ_l))
+        scale!!(ξ_l, geo_l, -s)
+        scale!!(ξ_a, geo_a, -s)
+        y_l = point(geo_l, Y, Xoshiro(31))
+        y_a = point(geo_a, Y, Xoshiro(31))
+        _, step_l = retract!!(y_l, geo_l, pt_l, ξ_l, T(0.25))
+        _, step_a = retract!!(y_a, geo_a, pt_a, ξ_a, T(0.25))
+        out_l, out_a = MT(similar(Y.A)), MT(similar(Y.A))
+        solution!!(out_l, geo_l, y_l)
+        solution!!(out_a, geo_a, y_a)
+        @test norm(out_l.A - out_a.A) ≤ 100 * eps(T)
+        transport!!(η_l, geo_l, pt_l, step_l, y_l)
+        transport!!(η_a, geo_a, pt_a, step_a, y_a)
+        G3 = g_obj(out_l.A)
+        ζ_l = gradient_rep!!(zero_vector(geo_l, y_l), geo_l, y_l, G3)
+        ζ_a = gradient_rep!!(zero_vector(geo_a, y_a), geo_a, y_a, G3)
+        @test isapprox(inner(geo_l, y_l, η_l, ζ_l), inner(geo_a, y_a, η_a, ζ_a);
+            rtol = 100 * eps(T), atol = 100 * eps(T))
+    end
+end
+
+@testset "Host allocations: drift and _dense_skew! on LiftVector (MU8), $T" for T in REAL_ELTYPES
+    Y = rand(Xoshiro(41), StiefelManifold{T}, 6, 3)
+    for rep in (Lift(; retraction = Cayley()), Ambient())
+        geo = geometry(Y, rep)
+        pt = point(geo, Y, Xoshiro(41))
+        @test min_allocated(drift, geo, pt) == 0
+    end
+    # MU8: _dense_skew! on LiftVector's SubArray SkewSymMatrix allocates 0 bytes on CPU
+    geo_l = geometry(Y, Lift(; retraction = Cayley()))
+    pt_l = point(geo_l, Y, Xoshiro(41))
+    ξ_l = gradient_rep!!(zero_vector(geo_l, pt_l), geo_l, pt_l, T.(randn(Xoshiro(42), 6, 3)))
+    @test ξ_l.D.A.S isa SubArray{T, 1, Vector{T}}
+    if Base.JLOptions().check_bounds != 1
+        # skipped where a run forces --check-bounds=yes
+        @test min_allocated(_dense_skew!, geo_l.ws.A_mat, ξ_l.D.A, geo_l.ws.unit) == 0
+    end
+    @test min_allocated(collect, T[1, 2]) > 0
+end
+
+@testset "TreeGeometry: nested NetworkParameters, key-order pairing (MU9, MU10), $T" for T in REAL_ELTYPES
+    rng = Xoshiro(51)
+    Y = rand(rng, StiefelManifold{T}, 6, 3)
+    Z = rand(rng, GrassmannManifold{T}, 5, 2)
+    W = T.(randn(rng, 4, 3))
+    v = T.(randn(rng, 3))
+    ps = NetworkParameters((layer1 = (Y = Y, Z = Z), layer2 = (W = W, v = v)))
+
+    @testset "$rep" for rep in (Lift(; retraction = Cayley()), Lift(;
+        retraction = Geodesic()),
+        Ambient(; metric = CanonicalMetric(), transport = RotationTransport()),
+        Ambient(; metric = CanonicalMetric(), transport = ProjectionTransport()))
+        geo = geometry(ps, rep)
+        pt = point(geo, ps, Xoshiro(52))
+        geo_Y = geometry(Y, rep)
+        geo_Z = geometry(Z, rep)
+        geo_W = geometry(W, rep)
+        geo_v = geometry(v, rep)
+
+        @test keeps_inner(geo) === (rep isa Lift || rep.transport isa RotationTransport)
+
+        GY = T.(randn(rng, 6, 3))
+        GZ = T.(randn(rng, 5, 2))
+        GW = T.(randn(rng, 4, 3))
+        Gv = T.(randn(rng, 3))
+        G_canon = NetworkParameters((layer1 = (Y = GY, Z = GZ), layer2 = (W = GW, v = Gv)))
+        # Swapped key order at both top level and nested level (MU9)
+        G_swapped = NetworkParameters((
+            layer2 = (v = Gv, W = GW), layer1 = (Z = GZ, Y = GY)))
+
+        ξ1 = gradient_rep!!(zero_vector(geo, pt), geo, pt, G_canon)
+        ξ2 = gradient_rep!!(zero_vector(geo, pt), geo, pt, G_swapped)
+        @test inner(geo, pt, ξ1, ξ1) ≈ inner(geo, pt, ξ2, ξ2) rtol = 8 * eps(T)
+        # Compare against leaf-wise operations
+        ξY = gradient_rep!!(zero_vector(geo_Y, pt.layer1.Y), geo_Y, pt.layer1.Y, GY)
+        ξZ = gradient_rep!!(zero_vector(geo_Z, pt.layer1.Z), geo_Z, pt.layer1.Z, GZ)
+        ξW = gradient_rep!!(zero_vector(geo_W, pt.layer2.W), geo_W, pt.layer2.W, GW)
+        ξv = gradient_rep!!(zero_vector(geo_v, pt.layer2.v), geo_v, pt.layer2.v, Gv)
+        leaf_inner = inner(geo_Y, pt.layer1.Y, ξY, ξY) +
+                     inner(geo_Z, pt.layer1.Z, ξZ, ξZ) +
+                     inner(geo_W, pt.layer2.W, ξW, ξW) +
+                     inner(geo_v, pt.layer2.v, ξv, ξv)
+        @test inner(geo, pt, ξ1, ξ1) ≈ leaf_inner rtol = 32 * eps(T)
+        @test riemannian_norm(geo, pt, ξ1) ≈ sqrt(leaf_inner) rtol = 32 * eps(T)
+
+        # Swapped-order tangent vector in inner, axpby!!, copy!!
+        ξ_swapped = (layer2 = (v = ξ2.layer2.v, W = ξ2.layer2.W),
+            layer1 = (Z = ξ2.layer1.Z, Y = ξ2.layer1.Y))
+        @test inner(geo, pt, ξ1, ξ_swapped) ≈ leaf_inner rtol = 32 * eps(T)
+        z = zero_vector(geo, pt)
+        @test copy!!(z, geo, ξ_swapped) === z
+        @test inner(geo, pt, z, z) ≈ leaf_inner rtol = 32 * eps(T)
+        axpby!!(z, geo, T(2), ξ_swapped, T(-1))
+        @test inner(geo, pt, z, z) ≈ leaf_inner rtol = 32 * eps(T)
+
+        # αmax is minimum over leaves
+        expected_αmax = min(αmax(geo_Y, pt.layer1.Y, ξY), αmax(geo_Z, pt.layer1.Z, ξZ),
+            αmax(geo_W, pt.layer2.W, ξW), αmax(geo_v, pt.layer2.v, ξv))
+        @test αmax(geo, pt, ξ1) ≈ expected_αmax rtol = 8 * eps(T)
+
+        # MU10: drift is maximum (not sum, not zero) over leaves
+        Y_d = StiefelManifold(Y.A .+ T(1e-3) .* T.(randn(rng, 6, 3)))
+        Z_d = GrassmannManifold(Z.A .+ T(3e-3) .* T.(randn(rng, 5, 2)))
+        ps_d = NetworkParameters((layer1 = (Y = Y_d, Z = Z_d), layer2 = (W = W, v = v)))
+        pt_d = point(geo, ps_d, Xoshiro(53))
+        dY = norm(Y_d.A' * Y_d.A - I)
+        dZ = norm(Z_d.A' * Z_d.A - I)
+        @test dY > T(1e-4) && dZ > T(1e-4) && abs(dZ - dY) > T(1e-4)
+        @test drift(geo, pt_d) ≈ max(dY, dZ) rtol = 16 * eps(T)
+        @test abs(drift(geo, pt_d) - (dY + dZ)) > T(1e-4)
+
+        # Retract, slope, transport on tree
+        ξ_step = copy!!(zero_vector(geo, pt), geo, ξ1)
+        scale!!(ξ_step, geo, -one(T) / riemannian_norm(geo, pt, ξ1))
+        y_pt = point(geo, ps, Xoshiro(52))
+        _, step = retract!!(y_pt, geo, pt, ξ_step, T(0.2))
+        sl = slope(geo, pt, ξ_step, T(0.2), y_pt, G_swapped)
+        # Leaf-wise slope matches tree slope
+        sl_expected = slope(
+                          geo_Y, pt.layer1.Y, ξ_step.layer1.Y, T(0.2), y_pt.layer1.Y, GY) +
+                      slope(
+                          geo_Z, pt.layer1.Z, ξ_step.layer1.Z, T(0.2), y_pt.layer1.Z, GZ) +
+                      slope(
+                          geo_W, pt.layer2.W, ξ_step.layer2.W, T(0.2), y_pt.layer2.W, GW) +
+                      slope(geo_v, pt.layer2.v, ξ_step.layer2.v, T(0.2), y_pt.layer2.v, Gv)
+        @test sl ≈ sl_expected rtol = 32 * eps(T)
+        η_t = copy!!(zero_vector(geo, pt), geo, ξ1)
+        @test transport!!(η_t, geo, pt, step, y_pt) === η_t
+        if keeps_inner(geo)
+            @test inner(geo, y_pt, η_t, η_t) ≈ inner(geo, pt, ξ1, ξ1) rtol = 100 * eps(T)
+        end
+
+        # reorthonormalize!! on tree: succeeds when valid, atomic failure when one leaf is rank-deficient
+        @test reorthonormalize!!(pt_d, geo) === pt_d
+        @test drift(geo, pt_d) ≤ 100 * eps(T)
+        ps_bad = NetworkParameters((
+            layer1 = (Y = Y_d, Z = GrassmannManifold(zeros(T, 5, 2))),
+            layer2 = (W = W, v = v)))
+        pt_bad = point(geo, ps_bad, Xoshiro(54))
+        Y_before = copy(rep isa Lift ? pt_bad.layer1.Y.Y.A : pt_bad.layer1.Y.A)
+        @test reorthonormalize!!(pt_bad, geo) === nothing
+        Y_after = rep isa Lift ? pt_bad.layer1.Y.Y.A : pt_bad.layer1.Y.A
+        @test Y_after == Y_before
+
+        # Mismatched tree keys / layouts throw ArgumentError
+        G_missing = NetworkParameters((layer1 = (Y = GY, Z = GZ),))
+        G_extra = NetworkParameters((layer1 = (Y = GY, Z = GZ),
+            layer2 = (W = GW, v = Gv, extra = zeros(T, 2))))
+        G_wrong_key = NetworkParameters((layer1 = (Y = GY, Z = GZ),
+            layer2 = (W = GW, u = Gv)))
+        G_flat = NetworkParameters((Y = GY, Z = GZ, W = GW, v = Gv))
+        for bad_G in (G_missing, G_extra, G_wrong_key, G_flat)
+            @test_throws r"^ArgumentError: tree keys" check_gradient(geo, pt, bad_G)
+            @test_throws r"^ArgumentError: tree keys" gradient_rep!!(
+                zero_vector(geo, pt), geo, pt, bad_G)
+        end
+    end
+end
+
+@testset "Underflow/overflow-free riemannian_norm (MU11, MU12), $T" for T in REAL_ELTYPES
+    rng = Xoshiro(61)
+    Y = rand(rng, StiefelManifold{T}, 6, 3)
+    Z = rand(rng, GrassmannManifold{T}, 6, 3)
+    v = T[1, -2, 3]
+    ps = NetworkParameters((Y = Y, Z = Z, v = v))
+
+    tiny = sqrt(floatmin(T)) / T(2)^30
+    @test iszero(tiny^2)
+    scales = (zero(T), tiny, T(3e-4), one(T), T(3e4))
+
+    cases = (
+        ("Vector", v, Lift(), T[3, 4, -5]),
+        ("Stiefel Lift", Y, Lift(), T.(randn(rng, 6, 3))),
+        ("Stiefel Ambient Canonical", Y, Ambient(; metric = CanonicalMetric()),
+            T.(randn(rng, 6, 3))),
+        ("Stiefel Ambient Euclidean", Y, Ambient(; metric = EuclideanMetric()),
+            T.(randn(rng, 6, 3))),
+        ("Grassmann Lift", Z, Lift(), T.(randn(rng, 6, 3))),
+        ("Grassmann Ambient", Z, Ambient(; metric = CanonicalMetric()),
+            T.(randn(rng, 6, 3))),
+        ("Tree Lift", ps, Lift(),
+            NetworkParameters((Y = T.(randn(rng, 6, 3)), Z = T.(randn(rng, 6, 3)),
+                v = T[1, -2, 3]))),
+        ("Tree Ambient", ps, Ambient(; metric = CanonicalMetric()),
+            NetworkParameters((Y = T.(randn(rng, 6, 3)), Z = T.(randn(rng, 6, 3)),
+                v = T[1, -2, 3])))
+    )
+
+    @testset "$name" for (name, x₀, rep, G_unit) in cases
+        geo = geometry(x₀, rep)
+        pt = point(geo, x₀, Xoshiro(62))
+        ξ_unit = gradient_rep!!(zero_vector(geo, pt), geo, pt, G_unit)
+        n_unit = riemannian_norm(geo, pt, ξ_unit)
+        @test isfinite(n_unit) && n_unit > zero(T)
+        @test n_unit ≈ sqrt(inner(geo, pt, ξ_unit, ξ_unit)) rtol = 16 * eps(T)
+
+        for s in scales
+            ξ_s = copy!!(zero_vector(geo, pt), geo, ξ_unit)
+            scale!!(ξ_s, geo, s)
+            ns = riemannian_norm(geo, pt, ξ_s)
+            @test ns isa T
+            if iszero(s)
+                @test ns === zero(T)
+            else
+                @test isfinite(ns) && ns > zero(T)
+                @test ns ≈ s * n_unit rtol = 32 * eps(T)
+            end
+        end
+
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            ξ_b = copy!!(zero_vector(geo, pt), geo, ξ_unit)
+            scale!!(ξ_b, geo, bad)
+            nb = riemannian_norm(geo, pt, ξ_b)
+            @test !isfinite(nb) && nb !== zero(T)
+        end
+    end
+end
+
+@testset "JLArray geometry under allowscalar(false) (MU18), $T" for T in REAL_ELTYPES
+    rng = Xoshiro(71)
+    Y_h = rand(rng, StiefelManifold{T}, 6, 3)
+    Z_h = rand(rng, GrassmannManifold{T}, 5, 2)
+    v_h = T[1, -2, 3]
+    GY_h = T.(randn(rng, 6, 3))
+    GZ_h = T.(randn(rng, 5, 2))
+    Gv_h = T[2, 1, -1]
+
+    Y_d = StiefelManifold(JLArray(copy(Y_h.A)))
+    Z_d = GrassmannManifold(JLArray(copy(Z_h.A)))
+    v_d = JLArray(copy(v_h))
+    ps_d = NetworkParameters((Y = Y_d, Z = Z_d, v = v_d))
+    G_d = NetworkParameters((Y = JLArray(copy(GY_h)), Z = JLArray(copy(GZ_h)),
+        v = JLArray(copy(Gv_h))))
+
+    rep = Lift(; retraction = Geodesic())
+    jl_backend = get_backend(v_d)
+
+    for (x_d, G_leaf) in ((Y_d, JLArray(copy(GY_h))), (Z_d, JLArray(copy(GZ_h))))
+        geo = geometry(x_d, rep)
+        @test get_backend(geo.S) == jl_backend
+        pt = point(geo, x_d, Xoshiro(72))
+        ξ = zero_vector(geo, pt)
+        @test get_backend(ξ.v) == jl_backend
+        gradient_rep!!(ξ, geo, pt, G_leaf)
+        @test get_backend(ξ.v) == jl_backend
+        n = riemannian_norm(geo, pt, ξ)
+        @test n isa T && isfinite(n) && n > zero(T)
+        y = point(geo, x_d, Xoshiro(72))
+        retract!!(y, geo, pt, ξ, T(-0.1))
+        @test get_backend(y.Y.A) == jl_backend
+        @test drift(geo, y) ≤ 100 * eps(T)
+        sl = slope(geo, pt, ξ, T(-0.1), y, G_leaf)
+        @test sl isa T && isfinite(sl)
+        @test reorthonormalize!!(y, geo) === y
+        @test drift(geo, y) ≤ 100 * eps(T)
+    end
+
+    geo_t = geometry(ps_d, rep)
+    pt_t = point(geo_t, ps_d, Xoshiro(73))
+    ξ_t = gradient_rep!!(zero_vector(geo_t, pt_t), geo_t, pt_t, G_d)
+    @test get_backend(ξ_t.Y.v) == jl_backend
+    @test get_backend(ξ_t.Z.v) == jl_backend
+    @test get_backend(ξ_t.v) == jl_backend
+    y_t = point(geo_t, ps_d, Xoshiro(73))
+    retract!!(y_t, geo_t, pt_t, ξ_t, T(-0.1))
+    @test drift(geo_t, y_t) ≤ 100 * eps(T)
+    @test reorthonormalize!!(y_t, geo_t) === y_t
+    @test drift(geo_t, y_t) ≤ 100 * eps(T)
+end

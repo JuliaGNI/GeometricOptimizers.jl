@@ -239,7 +239,10 @@ end
 # The dense form of a skew block. On the host a broadcast reads it entry by entry and allocates
 # nothing; anywhere else the product with the identity runs the backend's kernel, whose launch
 # allocates. The two write the same matrix.
-function _dense_skew!(C::Matrix{T}, A::SkewSymMatrix{T, Vector{T}}, ::AbstractMatrix) where {T}
+function _dense_skew!(
+        C::Matrix{T},
+        A::SkewSymMatrix{T, <:Union{Vector{T}, SubArray{T, 1, Vector{T}}}},
+        ::AbstractMatrix) where {T}
     (C .= A)
 end
 _dense_skew!(C::AbstractMatrix, A::SkewSymMatrix, unit::AbstractMatrix) = mul!(C, A, unit)
