@@ -29,16 +29,18 @@ builds on this package; an optional extension integrates with
   `AbstractLieAlgHorMatrix` subtypes (`StiefelLieAlgHorMatrix`, `GrassmannLieAlgHorMatrix`,
   `SymplecticLieAlgHorMatrix`, `BiorthogonalLieAlgHorMatrix`) integrated with re-exported
   `NetworkParameters` trees from `NeuralNetworkParameters.jl`.
-- **Retractions and vector transports:** `GlobalSection`-based `Geodesic` (with `ScaledSquaring`,
-  `NativePade`, `AugmentedPade`, `ProjectedSkew`, and `TaylorSeries` exponential algorithms) and
-  `Cayley` retractions, plus direct $O(Mk^2)$ Cayley retractions (`cayley_direct`, `cayley_direct!`)
-  with `ProjectionTransport`, `RotationTransport`, and `DifferentiatedCayleyTransport`.
+- **Retractions and vector transports:** `GlobalSection`-based `Geodesic` (with
+  `GeometricOptimizers.ScaledSquaring`, `GeometricOptimizers.NativePade`,
+  `GeometricOptimizers.AugmentedPade`, `GeometricOptimizers.ProjectedSkew`, and
+  `GeometricOptimizers.TaylorSeries` exponential algorithms) and `Cayley` retractions, plus direct
+  $O(Mk^2)$ Cayley retractions (`cayley_direct`, `cayley_direct!`) with `ProjectionTransport`,
+  `RotationTransport`, and `DifferentiatedCayleyTransport`.
 - **Optimizer methods and line searches:** first-order and manifold methods (`GradientMethod`,
-  `MomentumMethod`, `Adam`, `ScalarMomentAdam`, `AdamWithEuclideanDecay`, `AdamOptimizerWithDecay`,
-  `CompositeMethod`, `DirectMomentum`, `DirectScalarMomentAdam`, `FactoredStiefelAdam`) and
-  second-order or quasi-Newton methods (`Newton`, `BFGS`, `DFP`, `LBFGS`) paired with `Static`,
-  `DecayingStatic`, `Backtracking`, `Quadratic`, `BierlaireQuadratic`, `Bisection`, and
-  `StrongWolfe` line searches.
+  `MomentumMethod`, `Adam`, `ScalarMomentAdam`, `AdamWithEuclideanDecay`, `CompositeMethod`,
+  `DirectMomentum`, `DirectScalarMomentAdam`, `FactoredStiefelAdam`) and second-order or
+  quasi-Newton methods (`Newton`, `BFGS`, `DFP`, `LBFGS`) paired with `Static`, `DecayingStatic`
+  (with the `AdamOptimizerWithDecay` convenience pairing), `Backtracking`, `Quadratic`,
+  `BierlaireQuadratic`, `Bisection`, and `StrongWolfe` line searches.
 - **Problem interfaces and minibatch training:** `OptimizationProblem` with `init`, `solve`,
   `solve!`, and `GeometricOptimizers.step!!`, `ADTypes`/`DifferentiationInterface` gradients,
   `GeometricOptimizers.Lift` and `GeometricOptimizers.Ambient` tangent representations, and
@@ -47,8 +49,8 @@ builds on this package; an optional extension integrates with
   minibatch updates.
 - **Diagnostics and observability:** `EventLog`, `PhaseTimer`, `NoStepObserver`, and
   `observe_optimizer_phase` for per-phase instrumentation, alongside
-  `GeometricOptimizers.OptimizationStatus` and `GeometricOptimizers.OptimizerResult` reporting
-  convergence return codes and manifold drift.
+  `GeometricOptimizers.OptimizationStatus` (convergence return codes and manifold drift) and
+  `GeometricOptimizers.OptimizerResult` (convergence measures and optional iteration traces).
 
 ## Installation
 
