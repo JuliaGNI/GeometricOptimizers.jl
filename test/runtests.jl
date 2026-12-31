@@ -67,6 +67,7 @@ const TESTS = [
         "Core: problem                " => "optimization/problem.jl",
         "Core: line function          " => "optimization/linefunction.jl",
         "Core: gradient method        " => "optimization/gradient.jl",
+        "Core: first-order methods    " => "optimization/first_order.jl",
         "Core: solver                 " => "optimization/solver.jl",
         "Core: known issues           " => "optimization/known_issues.jl",
         "Core: held-out stopping      " => "optimization/heldout.jl"
@@ -90,7 +91,8 @@ const TESTS = [
         "device products and sums     " => "integration/device_products.jl",
         "mixed-backend refusal        " => "integration/mixed_backend_refusal.jl",
         "device solve!                " => "integration/device_solve.jl",
-        "device least squares         " => "integration/device_least_squares.jl"
+        "device least squares         " => "integration/device_least_squares.jl",
+        "first-order backends         " => "integration/first_order_backends.jl"
     ],
     "optimizers" => [
         "Optimizers                   " => "integration/optimizer_tests.jl",

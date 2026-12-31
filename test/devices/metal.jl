@@ -471,6 +471,81 @@ if Metal.functional()
             @test st_re.drift ≤ 100 * eps(T)
         end
     end
+
+    @testset "First-order methods on the solve core run on Metal under allowscalar(false)" begin
+        T = Float32
+        allowscalar(false)
+        rng = Random.Xoshiro(701)
+        N, n = 8, 3
+        C_h = T.(randn(rng, N, n))
+        Y_h = rand(rng, StiefelManifold{T}, N, n)
+        v_h = T[1, -2, 3, -4]
+        d_h = T[1, 2, 3, 4]
+
+        C_d = MtlArray(copy(C_h))
+        Y_d = StiefelManifold(MtlArray(copy(Y_h.A)))
+        v_d = MtlArray(copy(v_h))
+        d_d = MtlArray(copy(d_h))
+
+        procrustes_f(Y, p) = sum(abs2, Y.A .- p) / 2
+        procrustes_g!(g, Y, p) = (g .= Y.A .- p; nothing)
+        vec_f(x, p) = sum(p .* x .^ 2) / 2 - sum(x)
+        vec_g!(g, x, p) = (g .= p .* x .- 1; nothing)
+
+        prob_st = OptimizationProblem(procrustes_f; gradient = procrustes_g!)
+        prob_v = OptimizationProblem(vec_f; gradient = vec_g!)
+        ls = GeometricOptimizers.GeometricSolvers.Static(T(1e-2))
+
+        st_methods = (
+            ("MomentumMethod Lift",
+                MomentumMethod(; α = T(0.5), linesearch = ls, representation = Lift())),
+            ("MomentumMethod Ambient",
+                MomentumMethod(; α = T(0.5), linesearch = ls,
+                    representation = Ambient(; transport = RotationTransport()))),
+            ("Adam Lift", Adam(; linesearch = ls, representation = Lift())),
+            ("ScalarMomentAdam default Ambient", ScalarMomentAdam(; linesearch = ls)),
+            ("ScalarMomentAdam ambient_norm",
+                ScalarMomentAdam(; ambient_norm = true, linesearch = ls)),
+            ("ScalarMomentAdam Lift",
+                ScalarMomentAdam(; linesearch = ls, representation = Lift())),
+            ("AdamWithEuclideanDecay Lift",
+                AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls, representation = Lift())),
+            ("FactoredStiefelAdam ProjectionTransport",
+                FactoredStiefelAdam(; transport = ProjectionTransport(), linesearch = ls)),
+            ("FactoredStiefelAdam DifferentiatedCayleyTransport",
+                FactoredStiefelAdam(;
+                    transport = DifferentiatedCayleyTransport(), linesearch = ls)),
+            ("FactoredStiefelAdam RotationTransport",
+                FactoredStiefelAdam(; transport = RotationTransport(), linesearch = ls))
+        )
+        @testset "Stiefel: $name" for (name, method) in st_methods
+            Y_sol_h, _ = solve(prob_st, Y_h, method, C_h;
+                rng = Random.Xoshiro(17), max_iterations = 5)
+            Y_sol_d, st_d = solve(prob_st, Y_d, method, C_d;
+                rng = Random.Xoshiro(17), max_iterations = 5)
+            @test Y_sol_d.A isa MtlMatrix{T}
+            @test st_d isa GeometricOptimizers.OptimizationStatus{T}
+            @test st_d.iterations == 5
+            @test st_d.drift ≤ 100 * eps(T)
+            @test norm(Array(Y_sol_d.A) - Y_sol_h.A) ≤ T(1e-4)
+        end
+
+        vec_methods = (
+            ("MomentumMethod", MomentumMethod(; α = T(0.5), linesearch = ls)),
+            ("Adam", Adam(; linesearch = ls)),
+            ("ScalarMomentAdam", ScalarMomentAdam(; linesearch = ls)),
+            ("AdamWithEuclideanDecay",
+                AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls))
+        )
+        @testset "Vector: $name" for (name, method) in vec_methods
+            v_sol_h, _ = solve(prob_v, v_h, method, d_h; max_iterations = 5)
+            v_sol_d, st_d = solve(prob_v, v_d, method, d_d; max_iterations = 5)
+            @test v_sol_d isa MtlVector{T}
+            @test st_d isa GeometricOptimizers.OptimizationStatus{T}
+            @test st_d.iterations == 5
+            @test norm(Array(v_sol_d) - v_sol_h) ≤ T(1e-4)
+        end
+    end
 else
     @test_skip Metal.functional()
 end
