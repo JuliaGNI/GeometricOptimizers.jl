@@ -422,9 +422,10 @@ whole matrix instead of one per coordinate. That is a reproduction of a publishe
 which of it and [`Adam`](@ref) reaches a lower loss depends on the objective, the step size and the
 number of steps.
 
-Only a single `StiefelManifold{T}` solution is supported; ordinary arrays, `NamedTuple`s, Grassmann
-solutions and mixed parameter trees throw a `MethodError`. As for [`Adam`](@ref), the
-coefficients carry no element type of the parameters, and [`Optimizer`](@ref) converts them.
+Under [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref), only a single `StiefelManifold{T}`
+solution is supported; ordinary arrays, `NamedTuple`s, Grassmann solutions and mixed parameter trees
+throw a `MethodError`. As for [`Adam`](@ref), the coefficients carry no element type of the
+parameters, and [`Optimizer`](@ref) converts them.
 
 !!! info "The Cayley transform is the retraction here, and it is exact"
     The source's lines 12–14 approximate the Cayley transform with two fixed-point iterations, and
@@ -825,8 +826,8 @@ For ``G = 0``, ``\varepsilon = 0``. Every operation commutes with ``Y \mapsto QY
 for ``Q \in O(M)``, so the iterates are left ``O(M)``-equivariant.
 
 The constraints on the coefficients, their element type and the learning rate are those of
-[`DirectScalarMomentAdam`](@ref). Only a single `StiefelManifold` is a leaf of this method, and only
-[`TrainingOptimizer`](@ref) steps it.
+[`DirectScalarMomentAdam`](@ref). Only a single `StiefelManifold` is a leaf of this method; outside
+[`OptimizationProblem`](@ref), only [`TrainingOptimizer`](@ref) steps it.
 
 Each off-diagonal entry of ``\tilde{A}`` and each column of ``\tilde{K}`` has a magnitude of about
 ``1``, so ``\lVert{}D\rVert_F \approx k``. At the step size of [`Adam`](@ref), whose direction has

@@ -182,7 +182,7 @@ function accept!!(state, method::MomentumMethod, prob, p)
         return take_step!!(state, method, prob, p, result.α, result.φ)
     end
     ms = state.method_state
-    if ms.has_momentum || !iszero(riemannian_norm(geo, pt, ms.p))
+    if !iszero(method.α) && (ms.has_momentum || !iszero(riemannian_norm(geo, pt, ms.p)))
         # Reset momentum to steepest descent and retry the line search along `-g_tan`.
         state.ξ = gradient_rep!!(state.ξ, geo, pt, g)
         state.ξ = scale!!(state.ξ, geo, -one(f))
@@ -197,9 +197,11 @@ function accept!!(state, method::MomentumMethod, prob, p)
             result.φ ≤ f || return result.code
         end
         ms.restarted = true
-        code = take_step!!(state, method, prob, p, result.α, result.φ)
-        ms.restarted = false
-        return code
+        try
+            return take_step!!(state, method, prob, p, result.α, result.φ)
+        finally
+            ms.restarted = false
+        end
     end
     result.evaluations == 0 && return result.code
     isfinite(result.φ) || return NONFINITE
@@ -586,7 +588,8 @@ function update_method!!(state, method::FactoredStiefelAdam{T}, α, step::Ambien
     ms.K₁ .= c₁₁ .* ms.K₁ .+ c₁₂ .* ms.K
     if method.transport isa RotationTransport
         # `Cay(W(Δ))(Y A₁) = Y_new A₁`, so the vertical skew-symmetric factor is invariant.
-        ms.A₁ .= (ms.A₁ .- ms.A₁') ./ 2
+        copyto!(ms.S, ms.A₁)
+        ms.A₁ .= (ms.S .- ms.S') ./ 2
         _rotation_transport!(ms.K₁, state.geo.ws, step.F, ms.K₁)
     else
         mul!(ms.A, state.pt.A', prev_pt.A)

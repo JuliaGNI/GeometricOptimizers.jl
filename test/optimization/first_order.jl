@@ -88,11 +88,11 @@ _rayleigh_gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
           FactoredStiefelAdam{Float32}
 
     # Keyword-only outer constructors refuse positional arguments.
-    @test_throws r"^MethodError: no method matching MomentumMethod\(" MomentumMethod(0.5)
-    @test_throws r"^MethodError: no method matching Adam\(" Adam(0.9)
-    @test_throws r"^MethodError: no method matching ScalarMomentAdam\(" ScalarMomentAdam(0.9)
-    @test_throws r"^MethodError: no method matching AdamWithEuclideanDecay\(" AdamWithEuclideanDecay(0.9)
-    @test_throws r"^MethodError: no method matching FactoredStiefelAdam\(" FactoredStiefelAdam(1e-3)
+    @test_throws r"^MethodError: no method matching (GeometricOptimizers\.)?MomentumMethod\(" MomentumMethod(0.5)
+    @test_throws r"^MethodError: no method matching (GeometricOptimizers\.)?Adam\(" Adam(0.9)
+    @test_throws r"^MethodError: no method matching (GeometricOptimizers\.)?ScalarMomentAdam\(" ScalarMomentAdam(0.9)
+    @test_throws r"^MethodError: no method matching (GeometricOptimizers\.)?AdamWithEuclideanDecay\(" AdamWithEuclideanDecay(0.9)
+    @test_throws r"^MethodError: no method matching (GeometricOptimizers\.)?FactoredStiefelAdam\(" FactoredStiefelAdam(1e-3)
 
     # Validation of `linesearch`, `representation`, and numeric coefficients.
     bad_ls_pat = r"^ArgumentError: `linesearch` is a line search of GeometricSolvers"
@@ -140,7 +140,7 @@ _rayleigh_gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
     @test ScalarMomentAdam(; δ = 0.0).δ === 0.0
     @test AdamWithEuclideanDecay(; δ = 0.0, λ = 0.0).λ === 0.0
 
-    # MU1: ScalarMomentAdam `α_max` validation (`α_max ≤ 0`, `NaN`, `Inf`, non-Real, `Bool`).
+    # ScalarMomentAdam `α_max` validation (`α_max ≤ 0`, `NaN`, `Inf`, non-Real, `Bool`).
     for bad_amax in (0.0, -0.0, -1.0, NaN, Inf, -Inf)
         @test_throws r"^ArgumentError: α_max must be positive" ScalarMomentAdam(;
             α_max = bad_amax)
@@ -161,7 +161,7 @@ _rayleigh_gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
     @test occursin("linesearch", string(AdamWithEuclideanDecay(; linesearch = ls)))
     @test occursin("linesearch", string(FactoredStiefelAdam(; linesearch = ls)))
 
-    # MU2: `change_precision` refuses any non-`nothing` new-core field across all five methods.
+    # `change_precision` refuses any non-`nothing` new-core field across all five methods.
     for m in (
         MomentumMethod(; linesearch = ls),
         MomentumMethod(; representation = Lift()),
@@ -192,7 +192,7 @@ _rayleigh_gr_g!(g, Y, p) = (g .= -2 .* (p * Y.A); nothing)
 end
 
 @testset "Method-state lifecycle, AmbientStep retention, and rollback, $T" for T in REAL_ELTYPES
-    # MU3: Multi-trial line search (rejects initial α = 1 and accepts smaller α, AND a case where
+    # Multi-trial line search (rejects initial α = 1 and accepts smaller α, AND a case where
     # an earlier best trial is re-retracted) must transport momentum using the AmbientStep for the
     # accepted α.
     fx = _make_manifold_fixtures(T, 6, 3, 101)
@@ -224,7 +224,7 @@ end
           16 * eps(T) * max(one(T), norm(p1_ref))
 
     # Also explicitly exercise re-retraction to an earlier trial inside `take_step!!` (`state.yα != α`),
-    # directly testing MU3 when a later trial overwrote `geo.ws` before `take_step!!` accepts an earlier α.
+    # verifying that a later trial overwriting `geo.ws` does not corrupt the accepted α's `AmbientStep`.
     s_re = init(prob_st, fx.Y_st, m_bt, p_st)
     GeometricOptimizers.evaluate!!(s_re)
     direction!!(s_re.state, s_re.method)
@@ -244,7 +244,7 @@ end
     @test norm(s_re.state.method_state.p - p_good_ref) ≤
           16 * eps(T) * max(one(T), norm(p_good_ref))
 
-    # MU4: `solve!(solver, x₀, p)` resets `method_state` (two identical solves match bit-for-bit);
+    # `solve!(solver, x₀, p)` resets `method_state` (two identical solves match bit-for-bit);
     # `step!!(solver, p)` preserves `method_state` across minibatch parameter updates.
     prob_vec = OptimizationProblem(
         (x, p) -> sum(abs2, x .- p) / 2;
@@ -448,7 +448,7 @@ end
         @test norm(s_tr.state.x.v - ps_old.v) ≤ 64 * eps(T) * max(one(T), norm(ps_old.v))
     end
 
-    # MU6: 10-step oracle match against `DirectMomentum` on `Ambient` (both metrics, both transports).
+    # 10-step oracle match against `DirectMomentum` on `Ambient` (both metrics, both transports).
     prob_st = OptimizationProblem(_rayleigh_st_f; gradient = _rayleigh_st_g!)
     p_st = (fx.M, fx.W)
     for metric in (CanonicalMetric(), EuclideanMetric()),
@@ -469,7 +469,7 @@ end
         end
     end
 
-    # MU7: `direction!!` does NOT mutate `state.method_state.p`.
+    # `direction!!` does not mutate `state.method_state.p`.
     s_dir = init(prob_v, x0_v, MomentumMethod(; α, linesearch = ls_core), d_v)
     step!!(s_dir)
     p_before = copy(s_dir.state.method_state.p)
@@ -503,7 +503,7 @@ end
         end
     end
 
-    # MU8: Non-descent momentum recovery with `Backtracking(; expand = true)`.
+    # Non-descent momentum recovery with `Backtracking(; expand = true)`.
     prob_q = OptimizationProblem(
         (x, p) -> (x[1]^2 + 10 * x[2]^2) / 2;
         gradient = (g, x, p) -> (g[1] = x[1]; g[2] = 10 * x[2]; nothing))
@@ -529,6 +529,18 @@ end
         max_iterations = 500)
     @test st_sol.code === SUCCESS
     @test norm(x_sol) ≤ 20 * sqrt(eps(T))
+
+    # With α = 0, a rejected line search on a non-descent gradient does not retry the identical direction.
+    prob_bad_g = OptimizationProblem(
+        (x, p) -> sum(abs2, x) / 2;
+        gradient = (g, x, p) -> (g .= .-x; nothing))
+    s_a0 = init(prob_bad_g, T[1.0, 1.0],
+        MomentumMethod(; α = zero(T),
+            linesearch = GeometricSolvers.Backtracking(; expand = true)))
+    s_a0.state.method_state.has_momentum = true
+    st_a0 = step!!(s_a0)
+    @test st_a0.code in (STALLED, LINESEARCH_FAILED)
+    @test st_a0.linesearch_failures == 1
 end
 
 @testset "Adam and AdamWithEuclideanDecay on the solve core, $T" for T in REAL_ELTYPES
@@ -543,7 +555,7 @@ end
     η = T(1e-3)
     ls_core = GeometricSolvers.Static(η)
 
-    # MU9: Refuse `Ambient()` on StiefelManifold, GrassmannManifold, and mixed trees.
+    # Refuse `Ambient()` on StiefelManifold, GrassmannManifold, and mixed trees.
     prob_st = OptimizationProblem(_rayleigh_st_f; gradient = _rayleigh_st_g!)
     prob_gr = OptimizationProblem(_rayleigh_gr_f; gradient = _rayleigh_gr_g!)
     ps_mix = NetworkParameters((Y = fx.Y_st, W = ones(T, 2, 2), v = T[1, 2]))
@@ -622,7 +634,7 @@ end
         end
     end
 
-    # Section-dependence contract (§4.3) on St(8, 3).
+    # Section-dependence contract on St(8, 3).
     fx8 = _make_manifold_fixtures(T, 8, 3, 302)
     prob_st8 = OptimizationProblem(_rayleigh_st_f; gradient = _rayleigh_st_g!)
     m_ad_big = Adam(; linesearch = GeometricSolvers.Static(T(0.05)))
@@ -635,7 +647,7 @@ end
     @test Y1a.A == Y1b.A
     @test norm(Y1a.A - Y2.A) > T(1e-3)
 
-    # MU10: Decoupled weight decay check — `λ * x` does not enter `m₁`/`m₂` and does not touch manifold leaves.
+    # Decoupled weight decay check — `λ * x` does not enter `m₁`/`m₂` and does not touch manifold leaves.
     λ_wd = T(0.5)
     α_wd = T(0.1)
     ps_wd = NetworkParameters((Y = fx.Y_st, w = T[2.0, -4.0, 6.0]))
@@ -668,7 +680,7 @@ end
 end
 
 @testset "ScalarMomentAdam on the solve core (K53 and K54), $T" for T in REAL_ELTYPES
-    # MU11: Default representation is `Ambient(; transport = RotationTransport())`, no `GlobalSection` (K54).
+    # Default representation is `Ambient(; transport = RotationTransport())`, no `GlobalSection` (K54).
     cm = core_method(T, ScalarMomentAdam())
     @test cm.linesearch === GeometricSolvers.Static(T(1e-3))
     @test cm.representation === Ambient(; transport = RotationTransport())
@@ -714,7 +726,7 @@ end
         @test s_amb.state.f_calls == 11
     end
 
-    # MU12: `δ` inside the square root (`sqrt(m₂_new + δ)` vs `sqrt(m₂_new) + δ`) and `ambient_norm` effect.
+    # `δ` inside the square root (`sqrt(m₂_new + δ)` vs `sqrt(m₂_new) + δ`) and `ambient_norm` effect.
     δ_big = T(0.25)
     prob_v = OptimizationProblem(
         (x, p) -> sum(abs2, x) / 2;
@@ -742,7 +754,7 @@ end
     @test s_euc.state.method_state.m₂ > s_riem.state.method_state.m₂ + one(T)
     @test norm(s_euc.state.x.A - s_riem.state.x.A) > T(1e-4)
 
-    # MU13: `α_max` cap enforcement on StiefelManifold and Vector with unit gradient.
+    # `α_max` cap enforcement on StiefelManifold and Vector with unit gradient.
     α_cap = T(0.02)
     m_cap = ScalarMomentAdam(; α_max = α_cap, δ = T(1e-8),
         linesearch = GeometricSolvers.Static(one(T)))
@@ -859,7 +871,7 @@ end
         @test norm(ξ_v - Y_v * (Y_v' * ξ_v)) ≤ 16 * sqrt(eps(T)) * norm(ξ_v)
     end
 
-    # MU14: Two-pass horizontal re-orthogonalisation of K₁.
+    # Two-pass horizontal re-orthogonalisation of K₁.
     # On `St(8, 1)`, a Cayley step of length `α = 2 - δ_ang` along `-K₀` (`‖K₀‖ = 1`) rotates `Y₀`
     # by nearly `π/2` onto `-K₀`, so `K₀ - Y₁(Y₁ᵀK₀)` cancels by `O(1 / δ_ang)`: one pass leaves
     # `‖Y₁ᵀK₁‖ / ‖K₁‖ ≈ eps(T) / δ_ang >> 64 * eps(T)`, while two passes keep `≤ 64 * eps(T)`.
@@ -915,7 +927,7 @@ end
         FactoredStiefelAdam(; linesearch = ls_st)
     )
 
-    # (a) MU15: Non-finite objective or gradient returns NONFINITE without advancing or corrupting method_state.
+    # (a) Non-finite objective or gradient returns NONFINITE without advancing or corrupting method_state.
     for bad_val in (T(NaN), T(Inf))
         for m in st_methods
             # Step 1 succeeds, step 2 returns non-finite objective/gradient at trial.
@@ -1073,7 +1085,7 @@ end
     end
 end
 
-@testset "MU16: JLArray vector backend keeps method state on device, $T" for T in REAL_ELTYPES
+@testset "JLArray vector backend keeps method state on device, $T" for T in REAL_ELTYPES
     prob = OptimizationProblem(
         (x, p) -> sum(p .* x .^ 2) / 2 - sum(x);
         gradient = (g, x, p) -> (g .= p .* x .- 1; nothing))

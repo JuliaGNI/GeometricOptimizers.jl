@@ -166,9 +166,9 @@ gradient test of the steps that follow is relative to the gradient at that itera
 
 ## The line search
 
-`GradientMethod` holds a line search of GeometricSolvers: `Static`, `Backtracking`, `Bisection` or
-`StrongWolfe`. The searches that this package exports under the same names are those of SimpleSolvers,
-which [`Optimizer`](@ref) takes, so the ones here are qualified:
+First-order methods on the solve core hold a line search of GeometricSolvers: `Static`,
+`Backtracking`, `Bisection` or `StrongWolfe`. The searches that this package exports under the same
+names are those of SimpleSolvers, which [`Optimizer`](@ref) takes, so the ones here are qualified:
 
 ```@example problem
 method = GradientMethod(; linesearch = GeometricSolvers.Backtracking(; expand = true))
