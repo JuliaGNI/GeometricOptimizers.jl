@@ -868,7 +868,9 @@ end
     st_tcr = step!!(s_tree_cr, nothing)
     @test st_tcr.iterations == 1 && s_tree_cr.state.x.Y.A[1, 1] > zero(T)
 
-    # Non-finite drift alone triggers NONFINITE in `_is_finite` without taking a trial step
+    # Huge starts with non-finite drift return NONFINITE without taking a trial step:
+    # `Y_huge` overflows both `gnorm` and `drift`; `Y_huge_orth` keeps `f` and `gnorm` finite
+    # so non-finite `drift` alone triggers NONFINITE in `_is_finite`.
     huge_s = T === Float32 ? T(1e20) : T(1e200)
     Y_huge = StiefelManifold(huge_s .* Y_st₀.A)
     A_huge_orth = copy(Y_st₀.A)

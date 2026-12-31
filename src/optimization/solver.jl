@@ -69,8 +69,8 @@ end
 Run a new solve and return `(x, status)`, where `status` is an
 [`GeometricOptimizers.OptimizationStatus`](@ref). The solve evaluates its start afresh and counts from 0.
 
-`solve!(solver)` starts at the iterate that `solver` holds and returns that array. `solve!(solver, x, p)`
-starts at `x`, which receives the solution. An `x` of another type or size than the iterate
+`solve!(solver)` starts at the iterate that `solver` holds and returns it. `solve!(solver, x, p)`
+starts at `x`, which receives the solution. An `x` of another type, size or key layout than the iterate
 `solver.state.x`, or a `p` of another type than that of [`init`](@ref CommonSolve.init), raises an
 `ArgumentError` and changes neither `solver` nor `x`. The iterate is a copy of the start and can have
 another type: that of a view of a `Vector` is a `Vector`.
