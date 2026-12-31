@@ -310,10 +310,9 @@ include("optimization/solver.jl")
 include("optimization/heldout.jl")
 include("optimization/least_squares.jl")
 
-# Teach `NeuralNetworkParameters.load` how to rebuild each of these types from a file, which has no
-# prototype to rebuild against. Was the extension's `__init__` before the package became a hard
-# dependency; the registry lives in that package's main module, not its HDF5 extension, so this costs
-# nothing when HDF5 is not loaded.
+# Register parameter types with `NeuralNetworkParameters.load` so deserialisation rebuilds each type
+# without a prototype. The registry lives in `NeuralNetworkParameters`, not its HDF5 extension, so
+# registration runs with no HDF5 dependency or load cost.
 function __init__()
     register_parameter_type!("StiefelManifold", (S, md) -> StiefelManifold(_dense(S)))
     register_parameter_type!("GrassmannManifold", (S, md) -> GrassmannManifold(_dense(S)))
