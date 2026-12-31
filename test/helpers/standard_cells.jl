@@ -221,14 +221,7 @@ cell_key(c::StandardCell) = (c.problem, c.column, c.eltype)
 
 is_converged_code(code) = code in ("G", "F", "X")
 
-"""
-    solve_cell(algorithm, column, T, x, F, G)
-    solve_cell(algorithm::GeometricSolvers.NonlinearMethod, column, T, x, R, m, g_exact)
-
-Solve from `x`, with the element type `T`, for the counted objective `F` and gradient `G` (or the
-counted residual `R` of length `m` and exact gradient `g_exact` for a least-squares method). Return
-the solution, and the code, the iterations and the norm of the gradient of the cell.
-"""
+# `solve_cell` for an `algorithm` that holds a line search of GeometricSolvers.
 function _solve_cell_core(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) where {T}
     prob = OptimizationProblem((v, p) -> F(v);
         gradient = (h, v, p) -> begin
@@ -240,6 +233,14 @@ function _solve_cell_core(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G
     (; x, code, s.iterations, s.gnorm)
 end
 
+"""
+    solve_cell(algorithm, column, T, x, F, G)
+    solve_cell(algorithm::GeometricSolvers.NonlinearMethod, column, T, x, R, m, g_exact)
+
+Solve from `x`, with the element type `T`, for the counted objective `F` and gradient `G` (or the
+counted residual `R` of length `m` and exact gradient `g_exact` for a least-squares method). Return
+the solution, and the code, the iterations and the norm of the gradient of the cell.
+"""
 function solve_cell(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) where {T}
     if hasfield(typeof(algorithm), :linesearch) &&
        algorithm.linesearch isa GeometricSolvers.LineSearch

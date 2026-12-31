@@ -1024,7 +1024,7 @@ end
         _assert_ms_equal(s_b.state.method_state, snap_ms)
     end
 
-    # (4) Range probe at `s ∈ (3 * sqrt(floatmin(T)) / 2^30, 3 * 1e4)` with `δ = 0`:
+    # (3) Range probe at `s ∈ (3 * sqrt(floatmin(T)) / 2^30, 3 * 1e4)` with `δ = 0`:
     #     step 1 (`g = [s, s]`) gives `ξ ≈ [-1, -1]`, step 2 (`g = [s, 0]`) gives
     #     `ξ[1] ≈ -1`, `ξ[2] ≈ -(c₁₁ / sqrt(c₂₁))` within `16 * eps(T)`.
     for s_val in (T(3) * sqrt(floatmin(T)) / T(2)^30, T(3) * T(1e4))
