@@ -1,11 +1,12 @@
 # The standard test set
 
-`test/verification/standard.jl` runs eleven problems with known minimum values under twelve columns,
+`test/verification/standard.jl` runs eleven problems with known minimum values under fourteen columns,
 a method with its line search or least-squares solver, in `Float32` and `Float64`. `Newton` runs on
-the seven problems on a `Vector` only, `GradientMethod core` and `GradientMethod core Backtracking`
-solve an `OptimizationProblem` across all eleven problems (in the default `Lift()` representation on
+the seven problems on a `Vector` only, the four `core` columns (`GradientMethod core`,
+`GradientMethod core Backtracking`, `MomentumMethod core Static`, and `Adam core Static`) solve an
+`OptimizationProblem` across all eleven problems (in the default `Lift()` representation on
 manifolds and parameter trees), and `LevenbergMarquardt` runs on problems with a residual
-(`network`) through `ParameterLeastSquaresProblem`, so there are 236 cells. The test compares each
+(`network`) through `ParameterLeastSquaresProblem`, so there are 280 cells. The test compares each
 cell with the reference table `test/verification/standard_reference.csv`. The problems are in
 `test/helpers/standard_problems.jl`, and the columns, the runner and the comparison in
 `test/helpers/standard_cells.jl`.
@@ -44,7 +45,7 @@ machine first, and compare with that table.
 | field | meaning |
 |:--|:--|
 | `problem`, `column`, `eltype` | the key of the cell |
-| `code` | the first that holds of `ERROR` (an exception, named in `comment`), `G`, `F`, `X` (the test on the gradient, on the change of the objective, on the change of the iterate), `MAXITERS` (the iteration cap) and `STOPPED` (a stop at a non-finite value); in the columns `GradientMethod core` and `LevenbergMarquardt`, `G` for `SUCCESS` and the name of the return code otherwise |
+| `code` | the first that holds of `ERROR` (an exception, named in `comment`), `G`, `F`, `X` (the test on the gradient, on the change of the objective, on the change of the iterate), `MAXITERS` (the iteration cap) and `STOPPED` (a stop at a non-finite value); in the `core` columns and `LevenbergMarquardt`, `G` for `SUCCESS` and the name of the return code otherwise |
 | `solved` | the objective is within `√eps(T) · max(1, abs(f(x₀)))` of the minimum value, whatever `code` is |
 | `iterations` | the iterations of the solve |
 | `f_evals`, `f_repeated`, `f_dual`, `g_evals` | the calls of the objective (or residual for `LevenbergMarquardt`), those of them at a point that the solve had evaluated before, the calls with dual numbers (the Hessian of `Newton` and the Jacobian of `LevenbergMarquardt`), and the calls of the gradient |

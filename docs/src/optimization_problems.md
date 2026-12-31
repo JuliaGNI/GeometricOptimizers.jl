@@ -40,7 +40,7 @@ such as `AutoZygote()` work on arrays and manifolds through the same wrapper. A 
 with `AutoForwardDiff()` or a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree with any
 `ADTypes` backend needs a function `gradient` or `value_and_gradient`.
 
-## Manifolds, parameter trees and representations
+## First-order methods and representations
 
 On a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a [`NeuralNetworkParameters.NetworkParameters`](@extref)
 tree containing them, `gradient(g, x, p)` writes the **Euclidean** gradient into `g` (a plain matrix
@@ -48,22 +48,43 @@ of the shape of `x.A` for a manifold, or a `NetworkParameters` of plain arrays w
 for a tree). The solve core converts it into the Riemannian gradient internally through the geometry
 interface.
 
-`GradientMethod(; linesearch = nothing, representation = nothing)` accepts a
-[`GeometricOptimizers.Representation`](@ref):
+Every first-order method on the solve core accepts `linesearch` (a line search of GeometricSolvers,
+or `nothing` for the method's default) and, except [`FactoredStiefelAdam`](@ref), `representation`
+([`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), or `nothing` for the
+method's default):
 
-- [`GeometricOptimizers.Lift`](@ref)`(; retraction = Cayley())` (the default when `representation`
-  is `nothing`): represents tangent vectors as horizontal lifts at a [`GlobalSection`](@ref) and
-  retracts with [`Cayley`](@ref) or [`Geodesic`](@ref). Pass `rng = Xoshiro(seed)` to `init` or
-  `solve` to thread a caller's random number generator into `GlobalSection` without perturbing
-  `Random.default_rng()`.
+- [`GeometricOptimizers.Lift`](@ref)`(; retraction = Cayley())`: represents tangent vectors as
+  horizontal lifts at a [`GlobalSection`](@ref) and retracts with [`Cayley`](@ref) or
+  [`Geodesic`](@ref). Pass `rng = Xoshiro(seed)` to `init` or `solve` to thread a caller's random
+  number generator into `GlobalSection` without perturbing `Random.default_rng()`.
 - [`GeometricOptimizers.Ambient`](@ref)`(; metric = CanonicalMetric(), transport = RotationTransport())`:
   represents tangent vectors as ambient ``N \times n`` matrices and retracts with
   [`cayley_direct!`](@ref). `StiefelManifold` supports [`CanonicalMetric`](@ref) and
   [`EuclideanMetric`](@ref); `GrassmannManifold` supports [`CanonicalMetric`](@ref) only.
 
+| method | default `linesearch` | default `representation` | allowed on manifolds | section invariance |
+|:--|:--|:--|:--|:--|
+| [`GradientMethod`](@ref) | `StrongWolfe(; approximate = true)` | `Lift()` | `Lift`, `Ambient` | section-invariant; `Lift(Cayley)` matches `Ambient(CanonicalMetric, RotationTransport)` |
+| [`MomentumMethod`](@ref) | `Backtracking(; expand = true)` | `Lift()` | `Lift`, `Ambient` | section-invariant; `Lift(Cayley)` matches `Ambient(CanonicalMetric, RotationTransport)` |
+| [`Adam`](@ref) | `Static(1e-3)` | `Lift()` | `Lift` only (`Ambient` throws `ArgumentError`) | section-dependent on manifolds with nontrivial isotropy (e.g. Stiefel with ``N - n \ge 2``, Grassmann with ``N - n \ge 2`` or ``n \ge 2``) |
+| [`AdamWithEuclideanDecay`](@ref) | `Static(1e-3)` | `Lift()` | `Lift` only (`Ambient` throws `ArgumentError`) | section-dependent as [`Adam`](@ref); decoupled decay acts on Euclidean leaves only |
+| [`ScalarMomentAdam`](@ref) | `Static(1e-3)` | `Ambient(; transport = RotationTransport())` | `Ambient`, `Lift` | section-invariant; default `Ambient` holds no ``N \times N`` `GlobalSection` |
+| [`FactoredStiefelAdam`](@ref) | `Static(1e-3)` | ambient from `(metric, transport)` | `StiefelManifold` only | section-free and left ``O(M)``-equivariant; supports `ProjectionTransport`, `DifferentiatedCayleyTransport`, and `RotationTransport` |
+
+[`MomentumMethod`](@ref) resets its momentum (`p ← 0`) and retries with steepest descent if a
+searching line search rejects the momentum direction. [`ScalarMomentAdam`](@ref) accepts an optional
+`α_max` keyword that caps the step length by `α_max / (riemannian_norm(geo, pt, ξ) + δ)`, and
+computes `ambient_norm = true` from the already-held Euclidean gradient without an extra gradient
+evaluation.
+
+`solve!(solver)` and `solve!(solver, x, p)` reset the method state before starting a fresh solve.
+`step!!(solver, p)` preserves the method state across calls so minibatch loops retain their moments
+and step counter.
+
 In exact arithmetic, `Lift(; retraction = Cayley())` and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` produce the same
-`GradientMethod` iterates, independent of the global section chosen for `Lift`.
+`GradientMethod`, `MomentumMethod`, and `ScalarMomentAdam` iterates, independent of the global
+section chosen for `Lift`.
 
 ## Manifold drift and periodic re-orthonormalisation
 
@@ -155,7 +176,8 @@ x, status = solve(prob, [-1.2, 1.0], method, [10.0, 1.0]; g_reltol = 1e-4)
 status.code, status.f_calls, status.g_calls
 ```
 
-The default is `StrongWolfe(; approximate = true)`. The searches differ in what they evaluate at a trial
+The default for `GradientMethod` is `StrongWolfe(; approximate = true)` (see the table above for
+the defaults of the other first-order methods). The searches differ in what they evaluate at a trial
 and in what they can decide:
 
 - `Static` takes a fixed step and evaluates nothing before it. Its step does not adapt to the objective.
@@ -173,5 +195,6 @@ and in what they can decide:
 ```@autodocs
 Modules = [GeometricOptimizers]
 Pages = ["/optimization/problem.jl", "/optimization/options.jl", "/optimization/geometry.jl",
-    "/optimization/linefunction.jl", "/optimization/gradient.jl", "/optimization/solver.jl"]
+    "/optimization/linefunction.jl", "/optimization/gradient.jl", "/optimization/first_order.jl",
+    "/optimization/solver.jl"]
 ```

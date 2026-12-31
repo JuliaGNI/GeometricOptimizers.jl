@@ -1,6 +1,6 @@
-# The standard test set: eleven problems with known minimum values × twelve columns of a method and its
-# line search or least-squares solver × the element types of `REAL_ELTYPES`, compared with the reference
-# table `test/verification/standard_reference.csv`.
+# The standard test set: eleven problems with known minimum values × fourteen columns of a method
+# and its line search or least-squares solver × the element types of `REAL_ELTYPES`, compared with
+# the reference table `test/verification/standard_reference.csv`.
 #
 # The table records what the code does, right or wrong. `scripts/standard/update_reference.jl`
 # regenerates it, and `scripts/standard/README.md` says what its flags mean and what a pull request
@@ -426,6 +426,8 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         ("Newton default", 200, true, false),
         ("GradientMethod core", 200, false, false),
         ("GradientMethod core Backtracking", 200, false, false),
+        ("MomentumMethod core Static", 1000, false, false),
+        ("Adam core Static", 1000, false, false),
         ("LevenbergMarquardt", 200, false, true)]
     for T in REAL_ELTYPES
         for name in ("GradientMethod", "BFGS", "DFP", "LBFGS")
@@ -437,12 +439,19 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         end
     end
     for cells in (CELLS, REFERENCE)
-        @test length(cells) == (11 * 10 + 7 * 1 + 1) * 2 == 236
-        core = filter(c -> startswith(c.column, "GradientMethod core"), cells)
-        @test length(core) == 44
+        @test length(cells) == (11 * 12 + 7 * 1 + 1) * 2 == 280
+        core = filter(c -> occursin(" core", c.column), cells)
+        @test length(core) == 88
         @test all(c -> c.f_repeated == 0, core)
         # a success away from the minimum value says that the gradient test holds there
-        @test all(c -> c.code != "G" || c.solved || !isempty(c.comment), core)
+        @test all(core) do c
+            c.code != "G" || c.solved || !isempty(c.comment) ||
+                begin
+                    T = c.eltype == "Float32" ? Float32 : Float64
+                    p = standard_problem(c.problem)
+                    c.gnorm ≤ sqrt(eps(T)) * norm(p.g(T)(flat_storage(p.x₀(T))))
+                end
+        end
         lm = filter(c -> c.column == "LevenbergMarquardt", cells)
         @test length(lm) == 2
         @test all(
@@ -451,7 +460,7 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
             lm)
         @test allunique(cell_key.(cells))
         @test !any(c -> c.code == "ERROR", cells)
-        @test count(c -> !ismissing(c.heldout), cells) == 24
+        @test count(c -> !ismissing(c.heldout), cells) == 28
         @test all(c -> ismissing(c.heldout) == (c.problem != "network"), cells)
         # `StrongWolfe` can try two step lengths near the round-off floor that round to one point
         @test [cell_key(c)
