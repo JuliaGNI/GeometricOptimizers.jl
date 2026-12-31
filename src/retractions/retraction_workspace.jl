@@ -437,7 +437,7 @@ function _checked_cayley_retract_matrix!(ws::RetractionWorkspace{T, Matrix{T}},
     LinearAlgebra.rdiv!(ws.B̂C, LinearAlgebra.LU(ws.M, ws.ipiv, info))
     copyto!(ws.retracted, ws.𝕀_big)
     mul!(ws.retracted, ws.B̂C, ws.B̄ᵗ, one(T), one(T))
-    true
+    all(isfinite, ws.retracted)
 end
 
 function _checked_cayley_retract_matrix!(ws::RetractionWorkspace{T},
@@ -452,7 +452,7 @@ function _checked_cayley_retract_matrix!(ws::RetractionWorkspace{T},
     mul!(ws.B̂C, ws.B̂, M_inv)
     copyto!(ws.retracted, ws.𝕀_big)
     mul!(ws.retracted, ws.B̂C, ws.B̄ᵗ, one(T), one(T))
-    true
+    all(isfinite, ws.retracted)
 end
 
 function _checked_cayley_differential!(

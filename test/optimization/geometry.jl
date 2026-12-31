@@ -7,11 +7,12 @@ using GeometricOptimizers: Ambient, Lift, Representation,
                            global_rep, gradient_rep!!, inner, keeps_inner, point,
                            reorthonormalize!!, retract!!, riemannian_norm, scale!!, slope,
                            solution!!, transport, transport!!, zero_vector, αmax,
-                           _dense_skew!, _geo_backend, _skew_from_matrix!
+                           _checked_lu_solve!, _dense_skew!, _geo_backend,
+                           _skew_from_matrix!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
 using KernelAbstractions: KernelAbstractions, CPU, get_backend
-using LinearAlgebra: I, dot, norm, tr
+using LinearAlgebra: BlasInt, I, dot, norm, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Random, Xoshiro
 using Test
@@ -872,9 +873,10 @@ end
         end
     end
 
-    # Numerically singular finite Cayley matrices on Lift(; retraction = Cayley()) (skew-only A
-    # swamping the identity block) return NaN instead of throwing SingularException, and normal
-    # host retract!! / slope allocate 0 bytes.
+    # Extreme finite Cayley steps on Lift(; retraction = Cayley()) (skew-only A swamping the
+    # identity block) never throw SingularException and return either all-NaN (when getrf!
+    # reports a zero pivot) or all-finite values (when getrf! succeeds), never partial/mixed
+    # Inf; normal host retract!! and slope allocate 0 bytes.
     s_sing = T === Float32 ? T(1e10) : T(1e75)
     for (N, n) in ((6, 3), (4, 3), (3, 3))
         Y_id = StiefelManifold(Matrix{T}(I, N, n))
@@ -888,24 +890,54 @@ end
 
         y_l = point(geo_l, Y_id, Xoshiro(113))
         retract!!(y_l, geo_l, pt_l, ξ_skew, s_sing)
-        @test all(isnan, y_l.Y.A)
-        @test isempty(y_l.λ) || all(isnan, y_l.λ)
+        @test (all(isnan, y_l.Y.A) && all(isnan, y_l.λ)) ||
+              (all(isfinite, y_l.Y.A) && all(isfinite, y_l.λ))
 
         y_l2 = point(geo_l, Y_id, Xoshiro(113))
         retract!!(y_l2, geo_l, pt_l, ξ_scaled, one(T))
-        @test all(isnan, y_l2.Y.A)
-        @test isempty(y_l2.λ) || all(isnan, y_l2.λ)
+        @test (all(isnan, y_l2.Y.A) && all(isnan, y_l2.λ)) ||
+              (all(isfinite, y_l2.Y.A) && all(isfinite, y_l2.λ))
 
         sl_s1 = slope(geo_l, pt_l, ξ_skew, s_sing, pt_l, G_id)
         sl_s2 = slope(geo_l, pt_l, ξ_scaled, one(T), pt_l, G_id)
-        @test sl_s1 isa T && isnan(sl_s1)
-        @test sl_s2 isa T && isnan(sl_s2)
+        @test sl_s1 isa T && (isnan(sl_s1) || isfinite(sl_s1))
+        @test sl_s2 isa T && (isnan(sl_s2) || isfinite(sl_s2))
 
         G_n = T.(randn(Xoshiro(114 + N), N, n))
         ξ_n = gradient_rep!!(zero_vector(geo_l, pt_l), geo_l, pt_l, G_n)
         y_n = point(geo_l, Y_id, Xoshiro(113))
         @test min_allocated(retract!!, y_n, geo_l, pt_l, ξ_n, T(0.25)) == 0
         @test min_allocated(slope, geo_l, pt_l, ξ_n, T(0.25), y_n, G_n) == 0
+    end
+
+    # Deterministic platform-independent check of `_checked_lu_solve!`: identically singular
+    # and non-finite matrices return `false` without throwing `SingularException` or
+    # `ArgumentError`, while non-singular matrices return `true` and solve `rhs` in place.
+    for n in (2, 3)
+        m = 2n
+        ipiv = zeros(BlasInt, m)
+        rhs0 = reshape(T.(collect(1:(m * n))), m, n)
+
+        @test !_checked_lu_solve!(zeros(T, m, m), ipiv, copy(rhs0))
+
+        M_rank1 = [T(j) for _ in 1:m, j in 1:m]
+        @test !_checked_lu_solve!(M_rank1, ipiv, copy(rhs0))
+
+        M_inf = Matrix{T}(I, m, m)
+        M_inf[1, 1] = T(Inf)
+        @test !_checked_lu_solve!(M_inf, ipiv, copy(rhs0))
+
+        M_nan = Matrix{T}(I, m, m)
+        M_nan[1, 1] = T(NaN)
+        @test !_checked_lu_solve!(M_nan, ipiv, copy(rhs0))
+
+        rhs_ok = copy(rhs0)
+        @test _checked_lu_solve!(Matrix{T}(I, m, m), ipiv, rhs_ok)
+        @test rhs_ok == rhs0
+
+        rhs_scaled = copy(rhs0)
+        @test _checked_lu_solve!(T(2) * Matrix{T}(I, m, m), ipiv, rhs_scaled)
+        @test rhs_scaled == rhs0 ./ T(2)
     end
 
     # Singular finite Cayley Lift on BigFloat exercises the generic `lu!(; check = false)` fallback
