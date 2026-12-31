@@ -1,11 +1,12 @@
 # The standard test set
 
 `test/verification/standard.jl` runs eleven problems with known minimum values under twelve columns,
-a method with its line search or least-squares solver, in `Float32` and `Float64`. `Newton` and the
-two columns `GradientMethod core`, which solve an `OptimizationProblem`, run on the seven problems
-on a `Vector` only, and `LevenbergMarquardt` runs on problems with a residual (`network`) through
-`ParameterLeastSquaresProblem`, so there are 220 cells. The test compares each cell with the
-reference table `test/verification/standard_reference.csv`. The problems are in
+a method with its line search or least-squares solver, in `Float32` and `Float64`. `Newton` runs on
+the seven problems on a `Vector` only, `GradientMethod core` and `GradientMethod core Backtracking`
+solve an `OptimizationProblem` across all eleven problems (in the default `Lift()` representation on
+manifolds and parameter trees), and `LevenbergMarquardt` runs on problems with a residual
+(`network`) through `ParameterLeastSquaresProblem`, so there are 236 cells. The test compares each
+cell with the reference table `test/verification/standard_reference.csv`. The problems are in
 `test/helpers/standard_problems.jl`, and the columns, the runner and the comparison in
 `test/helpers/standard_cells.jl`.
 
