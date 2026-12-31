@@ -61,7 +61,7 @@ Minimise `prob` from `x₀` and return `(x, status)`, where `status` is an
 [`init`](@ref CommonSolve.init), and `x₀` keeps its values.
 """
 function CommonSolve.solve(prob::OptimizationProblem, x₀, method, p = nothing; kwargs...)
-    CommonSolve.solve!(init(prob, x₀, method, p; kwargs...))
+    _solve_loop!(init(prob, x₀, method, p; kwargs...); refresh = false)
 end
 
 """
@@ -82,11 +82,15 @@ A second solve from a solution measures its gradient test against the small grad
 with `STALLED`; `g_abstol` avoids that.
 """
 function CommonSolve.solve!(solver::OptimizationSolver)
+    _solve_loop!(solver; refresh = true)
+end
+
+function _solve_loop!(solver::OptimizationSolver; refresh::Bool)
     (; state, method, options) = solver
     state.iterations = state.f_calls = state.g_calls = state.linesearch_failures = 0
     state.stepnorm = zero(state.stepnorm)
     reset_method!!(state, method)
-    evaluate!!(solver)
+    evaluate!!(solver; refresh)
     status = current_status(solver, SUCCESS)
     for _ in 1:(options.max_iterations)
         status.code === MAXITERS || break
@@ -188,9 +192,11 @@ function CommonSolve.solve!(solver::OptimizationSolver, x, p = solver.p)
     _check_disjoint_iterate(state.x, x)
     _check_parameters(solver, p)
     state.held = false
+    state.needs_refresh = true
     _reset_point!!(state.pt, state.geo, x, solver.rng)
+    state.needs_refresh = false
     solver.p = p
-    _, status = CommonSolve.solve!(solver)
+    _, status = _solve_loop!(solver; refresh = false)
     solution!!(x, state.geo, state.pt)
     x, status
 end
@@ -277,7 +283,7 @@ compare. A caller that changed the objective alone passes `solver.p`. A `p` of a
 """
 function step!!(solver::OptimizationSolver)
     (; state, method, options, prob) = solver
-    state.held || evaluate!!(solver)
+    state.held || evaluate!!(solver; refresh = false)
     _is_finite(state) || return current_status(solver, NONFINITE)
     f = state.f
     direction!!(state, method)
@@ -295,7 +301,7 @@ end
 function step!!(solver::OptimizationSolver, p)
     _check_parameters(solver, p)
     solver.p = p
-    solver.state.held = false
+    evaluate!!(solver; refresh = true)
     step!!(solver)
 end
 
@@ -326,11 +332,15 @@ end
 
 # Evaluate the value and the gradient at the iterate, and start the stop tests there. `held` is set
 # last, so that an objective that throws leaves a state that the next step evaluates again.
-function evaluate!!(solver::OptimizationSolver)
+function evaluate!!(solver::OptimizationSolver; refresh::Bool = true)
     (; state, method, prob, p) = solver
     state.held = false
-    changed = _refresh_point_changed!!(state.pt, state.geo, solver.rng)
-    _invalidate_method_frame!!(state, method, changed)
+    if refresh || state.needs_refresh
+        state.needs_refresh = true
+        changed = _refresh_point_changed!!(state.pt, state.geo, solver.rng)
+        _invalidate_method_frame!!(state, method, changed)
+        state.needs_refresh = false
+    end
     state.f = both_at!!(state.g, state, prob, state.x, p)
     state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
     state.measure = state.reference = state.smallest = stationarity(state, method)

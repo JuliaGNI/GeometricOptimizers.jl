@@ -33,9 +33,10 @@ end
 
 What a solve carries from step to step: the user-facing iterate view `x` backed by the internal
 geometry point `pt`, with its value `f` and Euclidean gradient `g`, which are valid where `held` is
-`true`; the tangent direction `ξ`; the geometry buffer object `geo`; the method-specific state
-`method_state`; the counters; and the reference values of the stop tests. `ad` is the preparation of
-an automatic gradient, or `nothing`.
+`true`; `needs_refresh`, which is `true` while a point refresh is pending; the tangent direction
+`ξ`; the geometry buffer object `geo`; the method-specific state `method_state`; the counters; and
+the reference values of the stop tests. `ad` is the preparation of an automatic gradient, or
+`nothing`.
 
 The two [`TrialRecord`](@ref GeometricOptimizers.trial!!)s, the trial point `y` (with its
 user-facing view `y_x`), reached with the step `yα` and retraction factors `y_step`, belong to the
@@ -49,6 +50,7 @@ mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS}
     g::G
     gnorm::T
     held::Bool
+    needs_refresh::Bool
     ξ::V
     y::PT
     const y_x::X
@@ -84,7 +86,7 @@ function OptimizationState(geo, pt, ad, method_state = nothing)
     OptimizationState{
         T, typeof(x), typeof(pt), typeof(g), typeof(ξ), typeof(geo), typeof(ad), ST,
         typeof(prev_pt), typeof(method_state)}(
-        x, pt, nan, g, nan, false, ξ, y, y_x, nan, nothing, prev_pt,
+        x, pt, nan, g, nan, false, false, ξ, y, y_x, nan, nothing, prev_pt,
         TrialRecord(T, _euclidean_gradient(geo, x)),
         TrialRecord(T, _euclidean_gradient(geo, x)),
         geo, ad, method_state, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)

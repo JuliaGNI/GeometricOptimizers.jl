@@ -559,9 +559,9 @@ function init_method_state(
         pt::StiefelManifold{T}) where {T}
     M, k = size(pt)
     backend = _geo_backend(pt)
-    small() = _geo_zeros(backend, T, k, k)
-    mat() = _geo_zeros(backend, T, M, k)
-    veck() = _geo_zeros(backend, T, k)
+    small() = _backend_zeros(backend, T, k, k)
+    mat() = _backend_zeros(backend, T, M, k)
+    veck() = _backend_zeros(backend, T, k)
     A₁ = small()
     K₁ = mat()
     V_W = small()
