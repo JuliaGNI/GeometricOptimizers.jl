@@ -8,6 +8,7 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: GeometricSolvers, g_residual, iteration_number, status
+using NeuralNetworkParameters: NetworkParameters, parameterlayout, unflatten!
 using Printf: @sprintf
 using Random: Xoshiro, seed!
 using SimpleSolvers: Backtracking, Bisection, Static, StrongWolfe
@@ -49,10 +50,11 @@ standard_fixed_step(T) = Static(T(1e-3))
 """
     STANDARD_COLUMNS
 
-The twelve columns of the standard test set, all with the default retraction. `Newton` and the two
-columns `GradientMethod core`, which solve an `OptimizationProblem`, run on the problems on a `Vector`
-only. The first of these two has the default line search of `GradientMethod`. `LevenbergMarquardt`
-runs on problems with a residual (`residual_only = true`) through `ParameterLeastSquaresProblem`.
+The twelve columns of the standard test set, all with the default retraction. `Newton` runs on the
+problems on a `Vector` only. The two columns `GradientMethod core` solve an `OptimizationProblem`
+across all eleven problems (in the default `Lift()` representation on manifolds and parameter
+trees); the first has the default line search of `GradientMethod`. `LevenbergMarquardt` runs on
+problems with a residual (`residual_only = true`) through `ParameterLeastSquaresProblem`.
 """
 const STANDARD_COLUMNS = (
     StandardColumn(
@@ -67,10 +69,10 @@ const STANDARD_COLUMNS = (
     StandardColumn("Adam Static", Adam(), standard_fixed_step, 1000, false),
     StandardColumn("Newton default", Newton(), T -> nothing, 200, true),
     StandardColumn("GradientMethod core",
-        GeometricOptimizers.core_method(Float64, GradientMethod()), T -> nothing, 200, true),
+        GeometricOptimizers.core_method(Float64, GradientMethod()), T -> nothing, 200, false),
     StandardColumn("GradientMethod core Backtracking",
         GradientMethod(; linesearch = GeometricSolvers.Backtracking(; expand = true)),
-        T -> nothing, 200, true),
+        T -> nothing, 200, false),
     StandardColumn("LevenbergMarquardt",
         GeometricSolvers.GaussNewton(;
             globalization = GeometricSolvers.LevenbergMarquardt()),
@@ -232,9 +234,19 @@ function solve_cell(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) wher
            iterations == column.max_iterations ? "MAXITERS" : "STOPPED"
     (; x, code, iterations, gnorm = g_residual(s))
 end
+_write_flat_gradient!(h::AbstractArray, g_flat) = (copyto!(h, g_flat); nothing)
+function _write_flat_gradient!(h::NetworkParameters, g_flat)
+    unflatten!(h, parameterlayout(h), g_flat)
+    nothing
+end
+
 function solve_cell(algorithm::GradientMethod{<:GeometricSolvers.LineSearch}, column,
         ::Type{T}, x, F, G) where {T}
-    prob = OptimizationProblem((v, p) -> F(v); gradient = (h, v, p) -> G(h, v))
+    prob = OptimizationProblem((v, p) -> F(v);
+        gradient = (h, v, p) -> begin
+            G.calls += 1
+            _write_flat_gradient!(h, G.g(flat_storage(v)))
+        end)
     x, s = solve(prob, x, algorithm; max_iterations = column.max_iterations)
     code = s.code === GeometricOptimizers.SUCCESS ? "G" : string(s.code)
     (; x, code, s.iterations, s.gnorm)

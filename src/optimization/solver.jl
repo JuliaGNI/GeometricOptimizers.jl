@@ -8,43 +8,51 @@ A solve that [`init`](@ref CommonSolve.init) prepared: the problem `prob`, the `
 `solver.state.x`.
 """
 mutable struct OptimizationSolver{
-    PR <: OptimizationProblem, M, O <: OptimizationOptions, S, P}
+    PR <: OptimizationProblem, M, O <: OptimizationOptions, S, P, RNG <: AbstractRNG}
     const prob::PR
     const method::M
     const options::O
     const state::S
     p::P
+    const rng::RNG
 end
 
 """
-    init(prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+    init(prob::OptimizationProblem, x₀, method, p = nothing;
+        options = nothing, rng = Random.default_rng(), kwargs...)
 
 Prepare an [`GeometricOptimizers.OptimizationSolver`](@ref) for the minimisation of `prob` from `x₀` with
 `method` and the parameters `p`. It holds a copy of `x₀` and evaluates neither the objective nor its
 gradient; the preparation of an automatic gradient by another backend than `AutoForwardDiff` can call
 the objective.
 
-`x₀` is an `AbstractArray` with a concrete floating-point element type, and any other start raises an
-`ArgumentError`, a [`Manifold`](@ref) point and a parameter tree among them. The solve writes every
-entry of an array like `x₀`, which a structured matrix such as a `Symmetric` does not allow. The stop
-tests are `options`, an [`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or
-the keywords of its constructor, not both. The numbers of `method` are converted to that element type.
+`x₀` is a plain `AbstractArray`, a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them with a uniform concrete floating-point element type and
+backend; any other start raises an `ArgumentError`. On a manifold in
+[`GeometricOptimizers.Lift`](@ref), `rng` is threaded into [`GlobalSection`](@ref) without
+perturbing `Random.default_rng()`. The stop tests are `options`, an
+[`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or the keywords of its
+constructor, not both. The numbers of `method` are converted to that element type.
 
 `solve!(solver)` runs the solve, and [`GeometricOptimizers.step!!`](@ref) takes one step of it.
 """
 function init(
-        prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+        prob::OptimizationProblem, x₀, method, p = nothing;
+        options = nothing, rng::AbstractRNG = Random.default_rng(), kwargs...)
     check_start(prob, x₀)
-    T = eltype(x₀)
+    T = _leaf_eltype(x₀)
     core = core_method(T, method)
     opts = _solve_options(T, options; kwargs...)
-    x = copyto!(similar(x₀), x₀)
+    geo = geometry(x₀, _method_representation(core))
+    pt = point(geo, x₀, rng)
+    x = _point_view(geo, pt)
     OptimizationSolver(
-        prob, core, opts, OptimizationState(x, prepare_gradient(prob, x, p)), p)
+        prob, core, opts, OptimizationState(geo, pt, prepare_gradient(prob, x, p)), p, rng)
 end
 
 """
-    solve(prob::OptimizationProblem, x₀, method, p = nothing; options = nothing, kwargs...)
+    solve(prob::OptimizationProblem, x₀, method, p = nothing;
+        options = nothing, rng = Random.default_rng(), kwargs...)
 
 Minimise `prob` from `x₀` and return `(x, status)`, where `status` is an
 [`GeometricOptimizers.OptimizationStatus`](@ref). The arguments are those of
@@ -61,11 +69,12 @@ end
 Run a new solve and return `(x, status)`, where `status` is an
 [`GeometricOptimizers.OptimizationStatus`](@ref). The solve evaluates its start afresh and counts from 0.
 
-`solve!(solver)` starts at the iterate that `solver` holds and returns that array. `solve!(solver, x, p)`
-starts at `x`, which receives the solution. An `x` of another type or size than the iterate
-`solver.state.x`, or a `p` of another type than that of [`init`](@ref CommonSolve.init), raises an
-`ArgumentError` and changes neither `solver` nor `x`. The iterate is a copy of the start and can have
-another type: that of a view of a `Vector` is a `Vector`.
+`solve!(solver)` starts at the iterate that `solver` holds and returns it. `solve!(solver, x, p)`
+starts at `x`, which receives the solution. An `x` of another type, size or key layout than the iterate
+`solver.state.x`, a `NetworkParameters` `x` with overlapping leaf storage (within `x` or across
+different leaves of `solver.state.x`), or a `p` of another type than that of
+[`init`](@ref CommonSolve.init), raises an `ArgumentError` and changes neither `solver` nor `x`. The
+iterate is a copy of the start and can have another type: that of a view of a `Vector` is a `Vector`.
 
 A second solve from a solution measures its gradient test against the small gradient there, and can end
 with `STALLED`; `g_abstol` avoids that.
@@ -83,16 +92,103 @@ function CommonSolve.solve!(solver::OptimizationSolver)
     state.x, status
 end
 
+function _check_same_iterate(state_x::AbstractArray, x)
+    typeof(x) === typeof(state_x) && axes(x) == axes(state_x) || throw(ArgumentError(
+        "the iterate of this solver is a $(typeof(state_x)) of size $(size(state_x)), not a " *
+        "$(typeof(x))" * (x isa AbstractArray ? " of size $(size(x))" : "")))
+    nothing
+end
+function _check_same_iterate(state_x::NetworkParameters, x)
+    x isa NetworkParameters || throw(ArgumentError(
+        "the iterate of this solver is a $(typeof(state_x)), not a $(typeof(x))"))
+    _check_same_tree(params(state_x), params(x))
+    nothing
+end
+function _check_same_tree(ref::NamedTuple{K}, got::NamedTuple) where {K}
+    ks = keys(got)
+    if length(ks) != length(K) || !all(k -> haskey(got, k), K)
+        throw(ArgumentError(
+            "the iterate of this solver has keys $(K), not $(ks)"))
+    end
+    for k in K
+        r = getfield(ref, k)
+        g = getfield(got, k)
+        if r isa NamedTuple
+            g isa NamedTuple || throw(ArgumentError(
+                "the iterate of this solver has a nested `NamedTuple` at key :$k, not " *
+                "$(typeof(g))"))
+            _check_same_tree(r, g)
+        else
+            _check_same_iterate(r, g)
+        end
+    end
+    nothing
+end
+
+_leaf_storage(x::Manifold) = x.A
+_leaf_storage(x::AbstractArray) = x
+
+@inline function _storages_alias(a::AbstractArray, b::AbstractArray)
+    !isempty(a) && !isempty(b) && Base.mightalias(a, b)
+end
+
+@generated function _flatten_leaf_storages(ref::NamedTuple{K}, got::NamedTuple) where {K}
+    stmts = Expr[]
+    rex = Expr[]
+    gex = Expr[]
+    for (i, k) in enumerate(K)
+        qk = QuoteNode(k)
+        if fieldtype(ref, k) <: NamedTuple
+            v = Symbol(:sub_, i)
+            push!(stmts,
+                :($v = _flatten_leaf_storages(getfield(ref, $qk), getfield(got, $qk))))
+            push!(rex, :($v[1]...))
+            push!(gex, :($v[2]...))
+        else
+            push!(rex, :(_leaf_storage(getfield(ref, $qk))))
+            push!(gex, :(_leaf_storage(getfield(got, $qk))))
+        end
+    end
+    push!(stmts, :(return (($(rex...),), ($(gex...),))))
+    Expr(:block, stmts...)
+end
+
+_check_disjoint_iterate(::AbstractArray, _) = nothing
+function _check_disjoint_iterate(state_x::NetworkParameters, x::NetworkParameters)
+    state_x === x && return nothing
+    refs, xs = _flatten_leaf_storages(params(state_x), params(x))
+    n = length(xs)
+    for i in 1:n
+        xi = xs[i]
+        for j in (i + 1):n
+            _storages_alias(xi, xs[j]) && throw(ArgumentError(
+                "solve!: parameter tree has leaves sharing overlapping storage; " *
+                "target leaves for in-place `solve!` must be disjoint"))
+        end
+    end
+    for i in 1:n
+        xi = xs[i]
+        for j in 1:n
+            rj = refs[j]
+            (i == j && xi === rj) && continue
+            _storages_alias(xi, rj) && throw(ArgumentError(
+                "solve!: parameter tree has leaves sharing overlapping storage with " *
+                "`solver.state.x`; target leaves for in-place `solve!` must be disjoint"))
+        end
+    end
+    nothing
+end
+
 function CommonSolve.solve!(solver::OptimizationSolver, x, p = solver.p)
     state = solver.state
-    typeof(x) === typeof(state.x) && axes(x) == axes(state.x) || throw(ArgumentError(
-        "the iterate of this solver is a $(typeof(state.x)) of size $(size(state.x)), not a " *
-        "$(typeof(x))" * (x isa AbstractArray ? " of size $(size(x))" : "")))
+    _check_same_iterate(state.x, x)
+    _check_disjoint_iterate(state.x, x)
     _check_parameters(solver, p)
-    copyto!(state.x, x)
+    state.held = false
+    _reset_point!!(state.pt, state.geo, x, solver.rng)
     solver.p = p
     _, status = CommonSolve.solve!(solver)
-    copyto!(x, state.x)
+    solution!!(x, state.geo, state.pt)
     x, status
 end
 
@@ -102,10 +198,53 @@ function solve(prob::OptimizationProblem, args...; kwargs...)
 end
 solve!(solver::OptimizationSolver, args...) = CommonSolve.solve!(solver, args...)
 
-function _check_parameters(::OptimizationSolver{<:Any, <:Any, <:Any, <:Any, P}, p) where {P}
+function _check_parameters(
+        ::OptimizationSolver{PR, M, O, S, P, RNG}, p) where {PR, M, O, S, P, RNG}
     p isa P || throw(ArgumentError(
         "the parameters of this solver are of type $P, as given to `init`, not $(typeof(p))"))
     nothing
+end
+
+function _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+    copy_point!!(state.pt, state.geo, prev_pt)
+    _copy_euclidean!!(state.g, state.geo, prev_g)
+    state.f = prev_f
+    state.gnorm = prev_gnorm
+    state.stepnorm = prev_stepnorm
+    state.held = true
+    state
+end
+
+function _accept_and_reorthonormalize!!(solver::OptimizationSolver)
+    (; state, method, prob) = solver
+    prev_pt = copy_point!!(_alloc_point_like(state.geo, state.pt), state.geo, state.pt)
+    prev_g = _copy_euclidean!!(_euclidean_gradient(state.geo, state.x), state.geo, state.g)
+    prev_f = state.f
+    prev_gnorm = state.gnorm
+    prev_stepnorm = state.stepnorm
+    code = accept!!(state, method, prob, solver.p)
+    code === SUCCESS || return code
+    state.held = false
+    try
+        if reorthonormalize!!(state.pt, state.geo) === nothing
+            _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+            return NONFINITE
+        end
+        f_proj = both_at!!(state.g, state, prob, state.x, solver.p)
+        gnorm_proj = _riemannian_gradient_norm(state.geo, state.pt, state.g)
+        if !(isfinite(f_proj) && isfinite(gnorm_proj) &&
+             isfinite(drift(state.geo, state.pt)))
+            _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+            return NONFINITE
+        end
+        state.f = f_proj
+        state.gnorm = gnorm_proj
+        state.held = true
+    catch
+        _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+        rethrow()
+    end
+    SUCCESS
 end
 
 """
@@ -129,13 +268,18 @@ compare. A caller that changed the objective alone passes `solver.p`. A `p` of a
 [`init`](@ref CommonSolve.init) raises an `ArgumentError`.
 """
 function step!!(solver::OptimizationSolver)
-    (; state, method, prob) = solver
+    (; state, method, options, prob) = solver
     state.held || evaluate!!(solver)
     _is_finite(state) || return current_status(solver, NONFINITE)
     f = state.f
     direction!!(state, method)
     clear_trials!!(state)
-    code = accept!!(state, method, prob, solver.p)
+    m = options.reorthonormalize_every
+    code = if m > 0 && _has_manifold(state.geo) && (state.iterations + 1) % m == 0
+        _accept_and_reorthonormalize!!(solver)
+    else
+        accept!!(state, method, prob, solver.p)
+    end
     code === SUCCESS && record_step!!(state, method, f)
     current_status(solver, code)
 end
@@ -152,15 +296,18 @@ end
 function evaluate!!(solver::OptimizationSolver)
     (; state, method, prob, p) = solver
     state.held = false
+    _refresh_point!!(state.pt, state.geo, solver.rng)
     state.f = both_at!!(state.g, state, prob, state.x, p)
-    state.gnorm = norm(state.g)
+    state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
     state.measure = state.reference = state.smallest = stationarity(state, method)
     state.stalls = 0
     state.held = true
     state
 end
 
-_is_finite(state) = isfinite(state.f) && isfinite(state.gnorm)
+function _is_finite(state)
+    isfinite(state.f) && isfinite(state.gnorm) && isfinite(drift(state.geo, state.pt))
+end
 
 # Count a step taken from the value `f`, and whether it is a stall: a change of the value within its
 # rounding error without a new smallest measure of stationarity. A step that lowers that measure is
@@ -184,10 +331,12 @@ end
 # The status at the iterate after a step that ended with `code`.
 function current_status(solver::OptimizationSolver, code)
     (; state, options) = solver
-    code = !_is_finite(state) ? NONFINITE :
+    d = drift(state.geo, state.pt)
+    finite = isfinite(state.f) && isfinite(state.gnorm) && isfinite(d)
+    code = (code === NONFINITE || !finite) ? NONFINITE :
            _is_stationary(state, options) ? SUCCESS :
            code !== SUCCESS ? code :
            state.stalls ≥ options.max_stalls ? STALLED : MAXITERS
     OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,
-        state.linesearch_failures, state.f, state.measure, state.stepnorm)
+        state.linesearch_failures, state.f, state.measure, state.stepnorm, d)
 end

@@ -2,8 +2,8 @@
 # line search, and the two seams that a method of another kind overrides.
 
 using GeometricOptimizers
-using GeometricOptimizers: GeometricSolvers, LINESEARCH_FAILED, OptimizerMethod, SUCCESS,
-                           step!!
+using GeometricOptimizers: Ambient, GeometricSolvers, Lift, LINESEARCH_FAILED,
+                           OptimizerMethod, SUCCESS, step!!
 using LinearAlgebra: norm
 using SimpleSolvers: SimpleSolvers
 using Test
@@ -46,11 +46,20 @@ real_type(::GeometricSolvers.LineSearch{R}) where {R} = R
         approximate = true)
 end
 
-@testset "The refused searches" begin
+@testset "The refused searches and representations" begin
     for search in (SimpleSolvers.Backtracking(), SimpleSolvers.StrongWolfe(),
         Backtracking(Float32), 0.1, GeometricSolvers.Backtracking)
         @test_throws r"^ArgumentError: .*GeometricSolvers"s GradientMethod(;
             linesearch = search)
+    end
+    for rep in (:lift, :ambient, 1, Cayley(), RotationTransport())
+        @test_throws r"^ArgumentError: `representation` is a `Representation`" GradientMethod(;
+            representation = rep)
+    end
+    for T in REAL_ELTYPES
+        @test GeometricOptimizers.core_method(T, GradientMethod()).representation === Lift()
+        @test GeometricOptimizers.core_method(
+            T, GradientMethod(; representation = Ambient())).representation === Ambient()
     end
 end
 
@@ -58,12 +67,18 @@ end
     @test string(GradientMethod()) == "GradientMethod()"
     text = string(GradientMethod(; linesearch = GeometricSolvers.Static(0.5)))
     @test occursin("linesearch = ", text) && occursin("Static", text)
+    text_rep = string(GradientMethod(; representation = Ambient()))
+    @test occursin("representation = ", text_rep) && occursin("Ambient", text_rep)
+    text_both = string(GradientMethod(; linesearch = GeometricSolvers.Static(0.5),
+        representation = Lift(; retraction = Geodesic())))
+    @test occursin("linesearch = ", text_both) && occursin("representation = ", text_both)
 end
 
 @testset "The old core, $T" for T in REAL_ELTYPES
     f(x) = quadratic(x, nothing)
     holding = GradientMethod(; linesearch = GeometricSolvers.Static(0.1))
     refusal = r"^ArgumentError: the line search in a `GradientMethod` belongs to the solve of an"
+    rep_refusal = r"^ArgumentError: the representation in a `GradientMethod` belongs to the solve of an"
 
     x = T[1, 1]
     solve!(x, OptimizerState(GradientMethod(), x), Optimizer(x, f; algorithm = GradientMethod()))
@@ -78,6 +93,15 @@ end
     @test_throws refusal TrainingOptimizer(T[1, 1]; algorithm = holding)
     @test_throws refusal TrainingOptimizer(NetworkParameters((a = T[1, 1],));
         algorithm = CompositeMethod(; manifold = GradientMethod(), array = holding))
+
+    for rep_alg in (GradientMethod(; representation = Lift()),
+        GradientMethod(; representation = Ambient()))
+        @test_throws rep_refusal Optimizer(T[1, 1], f; algorithm = rep_alg)
+        @test_throws rep_refusal Optimizer(T[1, 1], problem; algorithm = rep_alg)
+        @test_throws rep_refusal TrainingOptimizer(T[1, 1]; algorithm = rep_alg)
+        @test_throws rep_refusal TrainingOptimizer(NetworkParameters((a = T[1, 1],));
+            algorithm = CompositeMethod(; manifold = GradientMethod(), array = rep_alg))
+    end
 end
 
 # A method that accepts a step by the ratio of the actual to the predicted decrease, halves the step

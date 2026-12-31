@@ -1,40 +1,1146 @@
-# The geometry of an iterate. A method, the line function and the solver reach the space of the
-# iterate through these operations only. The methods here are those of a vector space, on which a
-# tangent vector is an array like the iterate. The norm of the gradient is the exception: it is the
-# Euclidean one, which is that of the metric on a vector space.
+# The geometry interface of the solve core: representations (`Lift` and `Ambient`),
+# per-space buffer objects (`EuclideanGeometry`, `LiftGeometry`, `AmbientGeometry`,
+# `TreeGeometry`), and the operations through which every method, line function and solver reaches
+# an iterate.
 
 """
-    gradient_rep!!(ξ, x, G)
+    Representation
 
-Write the Euclidean gradient `G` at `x` into `ξ` as a tangent vector, with respect to the metric at `x`.
+Abstract supertype of tangent-vector representations on manifolds in the solve core:
+[`GeometricOptimizers.Lift`](@ref) and [`GeometricOptimizers.Ambient`](@ref).
 """
-gradient_rep!!(ξ, x::AbstractArray, G) = copyto!(ξ, G)
-
-"""
-    inner(x, ξ, η)
-
-The metric at `x` of the tangent vectors `ξ` and `η`.
-"""
-inner(x::AbstractArray, ξ, η) = dot(ξ, η)
+abstract type Representation end
 
 """
-    retract!!(y, x, ξ, α)
+    Lift(; retraction = Cayley()) <: Representation
 
-Write into `y` the point that the retraction reaches from `x` along `αξ`.
+Represent tangent vectors on a [`StiefelManifold`](@ref) or [`GrassmannManifold`](@ref) as
+horizontal lifts at a [`GlobalSection`](@ref), retracted with `retraction` ([`Cayley`](@ref) or
+[`Geodesic`](@ref)). Vector transport is the identity on the lift coordinates and preserves the
+inner product.
 """
-retract!!(y, x::AbstractArray, ξ, α) = (y .= x .+ α .* ξ; y)
+struct Lift{R <: AbstractRetraction} <: Representation
+    retraction::R
+    function Lift(; retraction = Cayley())
+        retraction isa AbstractRetraction || throw(ArgumentError(
+            "`Lift` takes an `AbstractRetraction` (`Cayley()` or `Geodesic()`), not a " *
+            "$(typeof(retraction))"))
+        new{typeof(retraction)}(retraction)
+    end
+end
 
 """
-    slope(x, ξ, α, G)
+    Ambient(; metric = CanonicalMetric(), transport = RotationTransport()) <: Representation
 
-The derivative at `α` of the objective along the curve `α ↦ retract(x, αξ)`, where `G` is the Euclidean
-gradient at the point of the curve.
+Represent tangent vectors on a [`StiefelManifold`](@ref) or [`GrassmannManifold`](@ref) as
+``N \\times n`` ambient tangent matrices, retracted with [`cayley_direct!`](@ref) and transported
+with `transport` ([`RotationTransport`](@ref), [`ProjectionTransport`](@ref), or
+[`DifferentiatedCayleyTransport`](@ref)).
+
+On [`StiefelManifold`](@ref), `metric` may be [`CanonicalMetric`](@ref) or
+[`EuclideanMetric`](@ref). On [`GrassmannManifold`](@ref), only [`CanonicalMetric`](@ref) is
+supported.
 """
-slope(x::AbstractArray, ξ, α, G) = dot(G, ξ)
+struct Ambient{M <: StiefelMetric, TR <: AbstractVectorTransport} <: Representation
+    metric::M
+    transport::TR
+    function Ambient(; metric = CanonicalMetric(), transport = RotationTransport())
+        metric isa StiefelMetric || throw(ArgumentError(
+            "`Ambient` takes a `StiefelMetric` (`CanonicalMetric()` or `EuclideanMetric()`), " *
+            "not a $(typeof(metric))"))
+        transport isa AbstractVectorTransport || throw(ArgumentError(
+            "`Ambient` takes an `AbstractVectorTransport` (`RotationTransport()`, " *
+            "`ProjectionTransport()` or `DifferentiatedCayleyTransport()`), not a " *
+            "$(typeof(transport))"))
+        new{typeof(metric), typeof(transport)}(metric, transport)
+    end
+end
+
+# Backend allocation helper: uses plain `zeros` on `CPU` (supporting `BigFloat` and avoiding
+# kernel-launch overhead) and `KernelAbstractions.zeros` on device backends.
+_geo_zeros(::CPU, ::Type{T}, dims::Integer...) where {T} = zeros(T, dims...)
+function _geo_zeros(backend::KernelAbstractions.Backend, ::Type{T},
+        dims::Integer...) where {T}
+    KernelAbstractions.zeros(backend, T, dims...)
+end
+
+_geo_backend(::Array) = CPU()
+_geo_backend(x::AbstractArray) = KernelAbstractions.get_backend(x)
+_geo_backend(x::Manifold) = _geo_backend(x.A)
+
+function _check_same_backend_geo(ref::AbstractArray, other::AbstractArray)
+    typeof(ref) === typeof(other) && return nothing
+    b_ref = _geo_backend(ref)
+    b_other = _geo_backend(other)
+    b_ref == b_other || throw(ArgumentError(
+        "mixed backends: expected $(b_ref), got $(typeof(other)) on $(b_other)"))
+    nothing
+end
+
+function _skew_from_matrix!(
+        A::SkewSymMatrix{T, <:Union{Vector{T}, SubArray{T, 1, Vector{T}}}},
+        M::Matrix{T}) where {T}
+    S = A.S
+    for i in 2:(A.n), j in 1:(i - 1)
+
+        S[(i - 2) * (i - 1) ÷ 2 + j] = T(0.5) * M[i, j] - T(0.5) * M[j, i]
+    end
+    A
+end
+_skew_from_matrix!(A::SkewSymMatrix, M::AbstractMatrix) = map_to_Skew!(A, M)
+
+## Geometry buffer objects
 
 """
-    αmax(x, ξ)
+    EuclideanGeometry{T}
 
-The largest step along `ξ` that the geometry at `x` allows, `Inf` on a vector space.
+Geometry object for a plain vector-space `AbstractArray{T}` iterate.
 """
-αmax(x::AbstractArray, ξ) = eltype(x)(Inf)
+struct EuclideanGeometry{T <: AbstractFloat} end
+
+"""
+    LiftVector{T, VT, LT}
+
+A tangent vector in the [`GeometricOptimizers.Lift`](@ref) representation: a flat backend vector
+`v` paired with a zero-copy horizontal lift view `D` over `v`.
+"""
+struct LiftVector{
+    T <: AbstractFloat, VT <: AbstractVector{T}, LT <: AbstractLieAlgHorMatrix{T}}
+    v::VT
+    D::LT
+end
+
+function _lift_vector(
+        backend, ::Type{<:StiefelManifold}, ::Type{T}, N::Int, n::Int) where {T}
+    len = n * (n - 1) ÷ 2 + (N - n) * n
+    v = _geo_zeros(backend, T, len)
+    LiftVector(v, StiefelLieAlgHorMatrix(v, N, n))
+end
+
+function _lift_vector(
+        backend, ::Type{<:GrassmannManifold}, ::Type{T}, N::Int, n::Int) where {T}
+    len = (N - n) * n
+    v = _geo_zeros(backend, T, len)
+    LiftVector(v, GrassmannLieAlgHorMatrix(reshape(v, N - n, n), N, n))
+end
+
+"""
+    LiftGeometry
+
+Geometry and preallocated scratch buffers for a [`StiefelManifold`](@ref) or
+[`GrassmannManifold`](@ref) iterate in the [`GeometricOptimizers.Lift`](@ref) representation.
+"""
+struct LiftGeometry{
+    MT <: Union{StiefelManifold, GrassmannManifold},
+    T <: AbstractFloat,
+    R <: AbstractRetraction,
+    AT <: AbstractMatrix{T},
+    LV <: LiftVector{T}
+}
+    retraction::R
+    ws::RetractionWorkspace{T, AT}
+    Δ::AT
+    S::AT
+    scaled::LV
+    diff::LV
+    grad_tmp::LV
+end
+
+"""
+    AmbientStep
+
+Step factors returned by [`GeometricOptimizers.retract!!`](@ref) on an
+[`GeometricOptimizers.AmbientGeometry`](@ref) and consumed by
+[`GeometricOptimizers.transport!!`](@ref). The factors reference `geo`'s retraction scratch buffers
+and remain valid across [`GeometricOptimizers.slope`](@ref), [`GeometricOptimizers.inner`](@ref),
+and [`GeometricOptimizers.gradient_rep!!`](@ref) calls; a subsequent
+[`GeometricOptimizers.retract!!`](@ref) on the same `geo` overwrites them.
+"""
+struct AmbientStep{AT <: AbstractMatrix, FT}
+    Δ::AT
+    F::FT
+end
+
+"""
+    AmbientGeometry
+
+Geometry and preallocated scratch buffers for a [`StiefelManifold`](@ref) or
+[`GrassmannManifold`](@ref) iterate in the [`GeometricOptimizers.Ambient`](@ref) representation.
+"""
+struct AmbientGeometry{
+    MT <: Union{StiefelManifold, GrassmannManifold},
+    T <: AbstractFloat,
+    M <: StiefelMetric,
+    TR <: AbstractVectorTransport,
+    AT <: AbstractMatrix{T}
+}
+    metric::M
+    transport::TR
+    ws::DirectCayleyWorkspace{T, AT}
+    slope_ws::DirectCayleyWorkspace{T, AT}
+    scaled::AT
+    slope_scaled::AT
+    vel::AT
+    grad_tmp::AT
+    S::AT
+end
+
+"""
+    TreeGeometry{T, L, G}
+
+Geometry object for a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree, holding one
+child geometry per key in `leaves` and a matching scratch tangent tree `grad_tmp`.
+"""
+struct TreeGeometry{T <: AbstractFloat, L <: NamedTuple, G <: NamedTuple}
+    leaves::L
+    grad_tmp::G
+end
+
+## Tree key-pairing and compile-time traversal helpers
+
+_tree_fields(x::NetworkParameters) = params(x)
+_tree_fields(x::NamedTuple) = x
+
+@inline _align_nt(::Val{K}, nt::NamedTuple{K}) where {K} = nt
+@generated function _align_nt(::Val{K}, nt::NamedTuple{K2}) where {K, K2}
+    if length(K) != length(K2) || !all(k -> k in K2, K)
+        return :(throw(ArgumentError(
+            "tree keys $(K2) do not match expected keys $(K)")))
+    end
+    vals = [:(getfield(nt, $(QuoteNode(k)))) for k in K]
+    :(NamedTuple{K}(($(vals...),)))
+end
+
+@inline function _check_tree_container(::Val{K}, x) where {K}
+    x isa Union{NetworkParameters, NamedTuple} || throw(ArgumentError(
+        "expected a `NetworkParameters` or `NamedTuple` with keys $(K), got " *
+        "$(typeof(x))"))
+    _align_nt(Val(K), _tree_fields(x))
+end
+
+@generated function _tree_map(
+        f::F, ::Val{K}, nts::Vararg{NamedTuple{K}, N}) where {F, K, N}
+    vals = [:(f($((:(getfield(nts[$j], $(QuoteNode(k)))) for j in 1:N)...))) for k in K]
+    :(NamedTuple{K}(($(vals...),)))
+end
+
+@generated function _tree_foreach(
+        f::F, ::Val{K}, nts::Vararg{NamedTuple{K}, N}) where {F, K, N}
+    stmts = Expr[]
+    for k in K
+        qk = QuoteNode(k)
+        args = [:(getfield(nts[$j], $qk)) for j in 1:N]
+        push!(stmts, :(f($(args...))))
+    end
+    push!(stmts, :(return nothing))
+    Expr(:block, stmts...)
+end
+
+@generated function _tree_fold(
+        op::OP, init, f::F, ::Val{K}, nts::Vararg{NamedTuple{K}, N}) where {OP, F, K, N}
+    stmts = Expr[:(acc = init)]
+    for k in K
+        qk = QuoteNode(k)
+        args = [:(getfield(nts[$j], $qk)) for j in 1:N]
+        push!(stmts, :(acc = op(acc, f($(args...)))))
+    end
+    push!(stmts, :(return acc))
+    Expr(:block, stmts...)
+end
+
+## Constructors: `geometry`
+
+"""
+    geometry(x, rep::Representation = Lift())
+
+Build the geometry and scratch-buffer object for iterates of the type, shape and backend of `x`
+under representation `rep`.
+"""
+function geometry(x, ::Representation = Lift())
+    throw(ArgumentError(
+        "`geometry` does not support $(typeof(x)); supported starts are plain `AbstractArray`s, " *
+        "`StiefelManifold`, `GrassmannManifold`, and `NetworkParameters` trees of them"))
+end
+
+function geometry(x::AbstractArray{T}, ::Representation = Lift()) where {T}
+    T <: AbstractFloat && isconcretetype(T) || throw(ArgumentError(
+        "`geometry` requires a concrete `AbstractFloat` element type, got $(typeof(x))"))
+    EuclideanGeometry{T}()
+end
+
+function geometry(
+        x::Union{Manifold, VectorStorageMatrix, AbstractLieAlgHorMatrix}, ::Representation = Lift())
+    throw(ArgumentError(
+        "`geometry` does not support $(nameof(typeof(x))); supported manifold types are " *
+        "`StiefelManifold` and `GrassmannManifold`"))
+end
+
+function geometry(Y::MT,
+        rep::Lift = Lift()) where {
+        T <: AbstractFloat, MT <: Union{StiefelManifold{T}, GrassmannManifold{T}}}
+    isconcretetype(T) || throw(ArgumentError(
+        "`geometry` requires a concrete `AbstractFloat` element type, got $(typeof(Y))"))
+    N, n = size(Y)
+    N ≥ n || throw(ArgumentError(
+        "`$(nameof(MT))` requires rows ≥ columns, got size $((N, n))"))
+    backend = _geo_backend(Y)
+    ws = RetractionWorkspace(backend, T, N, n, rep.retraction)
+    AT = typeof(ws.unit)
+    Δ = _geo_zeros(backend, T, N, n)
+    S = _geo_zeros(backend, T, n, n)
+    scaled = _lift_vector(backend, MT, T, N, n)
+    diff = _lift_vector(backend, MT, T, N, n)
+    grad_tmp = _lift_vector(backend, MT, T, N, n)
+    LiftGeometry{MT, T, typeof(rep.retraction), AT, typeof(scaled)}(
+        rep.retraction, ws, Δ, S, scaled, diff, grad_tmp)
+end
+
+function geometry(Y::MT,
+        rep::Ambient) where {
+        T <: AbstractFloat, MT <: Union{StiefelManifold{T}, GrassmannManifold{T}}}
+    isconcretetype(T) || throw(ArgumentError(
+        "`geometry` requires a concrete `AbstractFloat` element type, got $(typeof(Y))"))
+    if Y isa GrassmannManifold && !(rep.metric isa CanonicalMetric)
+        throw(ArgumentError(
+            "`Ambient` on `GrassmannManifold` supports `CanonicalMetric()` only, not " *
+            "$(rep.metric)"))
+    end
+    N, n = size(Y)
+    N ≥ n || throw(ArgumentError(
+        "`$(nameof(MT))` requires rows ≥ columns, got size $((N, n))"))
+    backend = _geo_backend(Y)
+    ws = DirectCayleyWorkspace(Y)
+    slope_ws = DirectCayleyWorkspace(Y)
+    AT = typeof(ws.Y_out)
+    scaled = _geo_zeros(backend, T, N, n)
+    slope_scaled = _geo_zeros(backend, T, N, n)
+    vel = _geo_zeros(backend, T, N, n)
+    grad_tmp = _geo_zeros(backend, T, N, n)
+    S = _geo_zeros(backend, T, n, n)
+    AmbientGeometry{MT, T, typeof(rep.metric), typeof(rep.transport), AT}(
+        rep.metric, rep.transport, ws, slope_ws, scaled, slope_scaled, vel, grad_tmp, S)
+end
+
+_leaf_geometry(v::NamedTuple, rep::Representation) = _tree_geometry(v, rep)
+function _leaf_geometry(v::Union{StiefelManifold, GrassmannManifold}, rep::Representation)
+    geometry(
+        v, rep)
+end
+function _leaf_geometry(v::AbstractArray, rep::Representation)
+    v isa StridedArray || throw(ArgumentError(
+        "`geometry` requires strided `AbstractArray`, `StiefelManifold`, or " *
+        "`GrassmannManifold` leaves in a `NetworkParameters` tree, got $(typeof(v))"))
+    geometry(v, rep)
+end
+_leaf_geometry(v, rep::Representation) = geometry(v, rep)
+
+_geo_leaf_backend(::EuclideanGeometry, x::AbstractArray) = _geo_backend(x)
+_geo_leaf_backend(geo::LiftGeometry, _) = _geo_backend(geo.S)
+_geo_leaf_backend(geo::AmbientGeometry, _) = _geo_backend(geo.S)
+function _geo_leaf_backend(geo::TreeGeometry, x)
+    _geo_leaf_backend(first(geo.leaves), first(_tree_fields(x)))
+end
+
+function _tree_geometry(nt::NamedTuple{K}, rep::Representation) where {K}
+    isempty(K) && throw(ArgumentError("a `NetworkParameters` tree cannot be empty"))
+    leaves = _tree_map(v -> _leaf_geometry(v, rep), Val(K), nt)
+    T = _geo_eltype(first(leaves))
+    B = _geo_leaf_backend(first(leaves), first(nt))
+    _tree_foreach(
+        (g, x) -> begin
+            b = _geo_leaf_backend(g, x)
+            b == B || throw(ArgumentError(
+                "mixed backends in `NetworkParameters` tree: $B and $b"))
+        end,
+        Val(K), leaves, nt)
+    grad_tmp = _tree_grad_tmp_nt(Val(K), leaves, nt)
+    TreeGeometry{T, typeof(leaves), typeof(grad_tmp)}(leaves, grad_tmp)
+end
+
+@generated function _tree_grad_tmp_nt(
+        ::Val{K}, leaves::NamedTuple{K}, nt::NamedTuple{K}) where {K}
+    vals = [:(_tree_grad_tmp(
+                getfield(leaves, $(QuoteNode(k))), getfield(nt, $(QuoteNode(k)))))
+            for k in K]
+    :(NamedTuple{K}(($(vals...),)))
+end
+
+_tree_grad_tmp(geo::EuclideanGeometry, x) = zero_vector(geo, x)
+_tree_grad_tmp(geo::LiftGeometry, x) = geo.grad_tmp
+_tree_grad_tmp(geo::AmbientGeometry, x) = geo.grad_tmp
+_tree_grad_tmp(geo::TreeGeometry, x) = geo.grad_tmp
+
+_geo_eltype(::EuclideanGeometry{T}) where {T} = T
+_geo_eltype(::LiftGeometry{MT, T}) where {MT, T} = T
+_geo_eltype(::AmbientGeometry{MT, T}) where {MT, T} = T
+_geo_eltype(::TreeGeometry{T}) where {T} = T
+
+_has_manifold(::EuclideanGeometry) = false
+_has_manifold(::LiftGeometry) = true
+_has_manifold(::AmbientGeometry) = true
+function _has_manifold(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
+    _tree_fold(|, false, _has_manifold, Val(K), geo.leaves)
+end
+
+function geometry(ps::NetworkParameters, rep::Representation = Lift())
+    _tree_geometry(params(ps), rep)
+end
+
+## Point creation, copying, views and solution export
+
+# Construct an owned manifold wrapper (`StiefelManifold` or `GrassmannManifold`) around `A`,
+# normalizing view-backed storage (such as `SubArray`) without re-wrapping in `typeof(Y)`.
+_wrap_manifold(::StiefelManifold, A::AbstractMatrix) = StiefelManifold(A)
+_wrap_manifold(::GrassmannManifold, A::AbstractMatrix) = GrassmannManifold(A)
+
+"""
+    point(geo, x, rng::AbstractRNG = Random.default_rng())
+
+Create an internal point representation for `x` under `geo`, copying storage so `x` is never
+mutated. For [`GeometricOptimizers.LiftGeometry`](@ref), `rng` is threaded into
+[`GlobalSection`](@ref) without perturbing `Random.default_rng()`.
+"""
+function point(::EuclideanGeometry, x::AbstractArray, ::AbstractRNG = Random.default_rng())
+    copyto!(similar(x), x)
+end
+
+function _lift_point(geo::LiftGeometry{MT, T}, Y, rng::AbstractRNG) where {MT, T}
+    size(Y) == (geo.ws.N, geo.ws.n) || throw(DimensionMismatch(
+        "point of size $(size(Y)) does not match geometry size $((geo.ws.N, geo.ws.n))"))
+    Y_owned = _wrap_manifold(Y, copy(Y.A))
+    if all(isfinite, Y_owned.A) && isfinite(_orthonormality_drift(geo.S, Y_owned.A))
+        return GlobalSection(rng, Y_owned)
+    end
+    Y_zero = _wrap_manifold(Y, fill!(similar(Y_owned.A), zero(T)))
+    Λ = GlobalSection(Random.Xoshiro(0), Y_zero)
+    copyto!(Λ.Y.A, Y_owned.A)
+    fill!(Λ.λ, T(NaN))
+    Λ
+end
+
+function point(geo::LiftGeometry{<:StiefelManifold, T}, Y::StiefelManifold{T},
+        rng::AbstractRNG = Random.default_rng()) where {T}
+    _lift_point(geo, Y, rng)
+end
+function point(geo::LiftGeometry{<:GrassmannManifold, T}, Y::GrassmannManifold{T},
+        rng::AbstractRNG = Random.default_rng()) where {T}
+    _lift_point(geo, Y, rng)
+end
+
+function _ambient_point(geo::AmbientGeometry, Y)
+    size(Y) == size(geo.ws.Y_out) || throw(DimensionMismatch(
+        "point of size $(size(Y)) does not match geometry size $(size(geo.ws.Y_out))"))
+    _wrap_manifold(Y, copy(Y.A))
+end
+
+function point(geo::AmbientGeometry{<:StiefelManifold, T}, Y::StiefelManifold{T},
+        ::AbstractRNG = Random.default_rng()) where {T}
+    _ambient_point(geo, Y)
+end
+function point(geo::AmbientGeometry{<:GrassmannManifold, T}, Y::GrassmannManifold{T},
+        ::AbstractRNG = Random.default_rng()) where {T}
+    _ambient_point(geo, Y)
+end
+
+function point(geo::TreeGeometry{T, <:NamedTuple{K}}, x,
+        rng::AbstractRNG = Random.default_rng()) where {T, K}
+    nt = _check_tree_container(Val(K), x)
+    _tree_map((gᵢ, xᵢ) -> point(gᵢ, xᵢ, rng), Val(K), geo.leaves, nt)
+end
+
+# Allocate an independent scratch point buffer of the exact same concrete type as `pt`, without
+# drawing from the caller's `rng` or `Random.default_rng()`.
+_alloc_point_like(::EuclideanGeometry, pt::AbstractArray) = similar(pt)
+function _alloc_point_like(::LiftGeometry{MT, T}, pt::GlobalSection) where {MT, T}
+    Y_zero = _wrap_manifold(pt.Y, fill!(similar(pt.Y.A), zero(T)))
+    Λ = GlobalSection(Random.Xoshiro(0), Y_zero)
+    copyto!(Λ.Y.A, pt.Y.A)
+    copyto!(Λ.λ, pt.λ)
+    Λ
+end
+function _alloc_point_like(::AmbientGeometry, pt::Union{StiefelManifold, GrassmannManifold})
+    _wrap_manifold(pt, similar(pt.A))
+end
+function _alloc_point_like(geo::TreeGeometry{T, <:NamedTuple{K}}, pt::NamedTuple) where {
+        T, K}
+    _tree_map(_alloc_point_like, Val(K), geo.leaves, _align_nt(Val(K), pt))
+end
+
+# User-facing iterate view sharing storage with an internal point `pt`.
+_point_view(::EuclideanGeometry, pt) = pt
+_point_view(::LiftGeometry, pt::GlobalSection) = pt.Y
+_point_view(::AmbientGeometry, pt) = pt
+_leaf_point_view(sub_geo::TreeGeometry, sub_pt) = _point_view_nt(sub_geo, sub_pt)
+_leaf_point_view(sub_geo, sub_pt) = _point_view(sub_geo, sub_pt)
+function _point_view_nt(geo::TreeGeometry{T, <:NamedTuple{K}}, pt::NamedTuple) where {T, K}
+    _tree_map(_leaf_point_view, Val(K), geo.leaves, _align_nt(Val(K), pt))
+end
+function _point_view(geo::TreeGeometry, pt::NamedTuple)
+    NetworkParameters(_point_view_nt(geo, pt))
+end
+
+# Allocate a mutable Euclidean gradient buffer matching the user-facing iterate `x`.
+_euclidean_gradient(::EuclideanGeometry, x::AbstractArray) = similar(x)
+function _euclidean_gradient(::Union{LiftGeometry, AmbientGeometry},
+        x::Union{StiefelManifold, GrassmannManifold})
+    similar(x.A)
+end
+function _leaf_euclidean_gradient(sub_geo::TreeGeometry, sub_x)
+    _euclidean_gradient_nt(sub_geo, sub_x)
+end
+_leaf_euclidean_gradient(sub_geo, sub_x) = _euclidean_gradient(sub_geo, sub_x)
+function _euclidean_gradient_nt(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
+    _tree_map(_leaf_euclidean_gradient, Val(K), geo.leaves, _check_tree_container(Val(K), x))
+end
+function _euclidean_gradient(geo::TreeGeometry, x::NetworkParameters)
+    NetworkParameters(_euclidean_gradient_nt(geo, x))
+end
+
+# Copy a user-facing Euclidean gradient buffer `src` into `dest` under `geo`.
+function _copy_euclidean!!(dest::AbstractArray,
+        ::Union{EuclideanGeometry, LiftGeometry, AmbientGeometry},
+        src::AbstractArray)
+    (copyto!(dest, src); dest)
+end
+function _copy_euclidean!!(dest, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, src) where {K}
+    dest_nt = _check_tree_container(Val(K), dest)
+    src_nt = _check_tree_container(Val(K), src)
+    _tree_foreach(_copy_euclidean!!, Val(K), dest_nt, geo.leaves, src_nt)
+    dest
+end
+
+function _section_valid(pt::GlobalSection{T}, d::T) where {T}
+    all(isfinite, pt.λ) || return false
+    orth = T(norm(pt.Y.A' * pt.λ))
+    tol = max(T(32) * eps(T), min(T(0.1), d)) * max(one(T), T(norm(pt.Y.A)))
+    isfinite(orth) && orth ≤ tol
+end
+
+# Refresh any `Lift` complement `pt.λ` when an external write to `state.x` invalidated it
+# (e.g. before `evaluate!!` in `solve!(solver)` or `step!!(solver, p)`). No-op when `pt.λ` is
+# already a valid orthogonal complement of `pt.Y`, or on vector and `Ambient` leaves.
+_refresh_point!!(pt::AbstractArray, ::EuclideanGeometry, ::AbstractRNG) = pt
+function _refresh_point!!(pt::Union{StiefelManifold, GrassmannManifold}, ::AmbientGeometry,
+        ::AbstractRNG)
+    pt
+end
+function _refresh_point!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T},
+        rng::AbstractRNG) where {MT, T}
+    if !isempty(pt.λ)
+        d = all(isfinite, pt.Y.A) ? _orthonormality_drift(geo.S, pt.Y.A) : T(NaN)
+        if isfinite(d)
+            _section_valid(pt, d) || copyto!(pt.λ, global_section(rng, pt.Y))
+        else
+            fill!(pt.λ, T(NaN))
+        end
+    end
+    pt
+end
+function _refresh_point!!(pt::NamedTuple, geo::TreeGeometry{T, <:NamedTuple{K}},
+        rng::AbstractRNG) where {T, K}
+    pt_nt = _align_nt(Val(K), pt)
+    _tree_foreach((pᵢ, gᵢ) -> _refresh_point!!(pᵢ, gᵢ, rng), Val(K), pt_nt, geo.leaves)
+    pt
+end
+
+# Reset an internal point `pt` from a new user-facing iterate `x` (used by `solve!(solver, x, p)`).
+function _reset_point!!(pt::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ::AbstractRNG)
+    (copyto!(pt, x); pt)
+end
+function _reset_point!!(pt::GlobalSection{T, <:StiefelManifold},
+        geo::LiftGeometry{<:StiefelManifold, T}, x::StiefelManifold{T},
+        rng::AbstractRNG) where {T}
+    copyto!(pt.Y.A, x.A)
+    _refresh_point!!(pt, geo, rng)
+end
+function _reset_point!!(pt::GlobalSection{T, <:GrassmannManifold},
+        geo::LiftGeometry{<:GrassmannManifold, T}, x::GrassmannManifold{T},
+        rng::AbstractRNG) where {T}
+    copyto!(pt.Y.A, x.A)
+    _refresh_point!!(pt, geo, rng)
+end
+function _reset_point!!(pt::StiefelManifold{T}, ::AmbientGeometry{<:StiefelManifold, T},
+        x::StiefelManifold{T}, ::AbstractRNG) where {T}
+    copyto!(pt.A, x.A)
+    pt
+end
+function _reset_point!!(
+        pt::GrassmannManifold{T}, ::AmbientGeometry{<:GrassmannManifold, T},
+        x::GrassmannManifold{T}, ::AbstractRNG) where {T}
+    copyto!(pt.A, x.A)
+    pt
+end
+function _reset_point!!(pt::NamedTuple, geo::TreeGeometry{T, <:NamedTuple{K}}, x,
+        rng::AbstractRNG) where {T, K}
+    pt_nt = _align_nt(Val(K), pt)
+    nt = _check_tree_container(Val(K), x)
+    _tree_foreach((pᵢ, gᵢ, xᵢ) -> _reset_point!!(pᵢ, gᵢ, xᵢ, rng), Val(K), pt_nt,
+        geo.leaves, nt)
+    pt
+end
+
+"""
+    solution!!(out, geo, pt)
+
+Write the user-facing iterate of internal point `pt` into `out` and return `out`.
+"""
+function solution!!(out::AbstractArray, ::EuclideanGeometry, pt::AbstractArray)
+    out === pt || copyto!(out, pt)
+    out
+end
+function solution!!(out::MT, ::LiftGeometry,
+        pt::GlobalSection) where {MT <: Union{StiefelManifold, GrassmannManifold}}
+    out.A === pt.Y.A || copyto!(out.A, pt.Y.A)
+    out
+end
+function solution!!(out::MT, ::AmbientGeometry,
+        pt::MT) where {MT <: Union{StiefelManifold, GrassmannManifold}}
+    out.A === pt.A || copyto!(out.A, pt.A)
+    out
+end
+function solution!!(out, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
+    out_nt = _check_tree_container(Val(K), out)
+    pt_nt = _check_tree_container(Val(K), pt)
+    _tree_foreach(solution!!, Val(K), out_nt, geo.leaves, pt_nt)
+    out
+end
+
+"""
+    copy_point!!(dest, geo, src)
+
+Copy internal point `src` into `dest` under `geo` and return `dest`.
+"""
+function copy_point!!(dest::AbstractArray, ::EuclideanGeometry, src::AbstractArray)
+    copyto!(dest, src)
+    dest
+end
+function copy_point!!(dest::GlobalSection, ::LiftGeometry, src::GlobalSection)
+    copyto!(dest.Y.A, src.Y.A)
+    copyto!(dest.λ, src.λ)
+    dest
+end
+function copy_point!!(dest::MT, ::AmbientGeometry,
+        src::MT) where {MT <: Union{StiefelManifold, GrassmannManifold}}
+    copyto!(dest.A, src.A)
+    dest
+end
+function copy_point!!(dest, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, src) where {K}
+    dest_nt = _check_tree_container(Val(K), dest)
+    src_nt = _check_tree_container(Val(K), src)
+    _tree_foreach(copy_point!!, Val(K), dest_nt, geo.leaves, src_nt)
+    dest
+end
+
+## Tangent vector allocation and gradient validation
+
+"""
+    zero_vector(geo, x)
+
+Allocate a zero tangent vector in `geo`'s representation on the backend of `x`.
+"""
+function zero_vector(::EuclideanGeometry{T}, x::AbstractArray) where {T}
+    fill!(similar(x), zero(T))
+end
+function zero_vector(geo::LiftGeometry{MT, T}, x) where {MT, T}
+    _lift_vector(_geo_backend(geo.S), MT, T, geo.ws.N, geo.ws.n)
+end
+function zero_vector(geo::AmbientGeometry{MT, T}, x) where {MT, T}
+    N, n = size(geo.ws.Y_out)
+    _geo_zeros(_geo_backend(geo.S), T, N, n)
+end
+function zero_vector(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
+    nt = _check_tree_container(Val(K), x)
+    _tree_map(zero_vector, Val(K), geo.leaves, nt)
+end
+
+"""
+    check_gradient(geo, x, G)
+
+Validate that the Euclidean gradient `G` matches the iterate `x` under `geo` in type, shape/keys,
+and backend. Throws `ArgumentError` or `DimensionMismatch` on a mismatch.
+"""
+function check_gradient(::EuclideanGeometry, x::AbstractArray, G)
+    G isa AbstractArray || throw(ArgumentError(
+        "expected an `AbstractArray` gradient matching $(typeof(x)), got $(typeof(G))"))
+    size(G) == size(x) || throw(DimensionMismatch(
+        "gradient has size $(size(G)), expected $(size(x))"))
+    _check_same_backend_geo(x, G)
+    nothing
+end
+_manifold_size(geo::LiftGeometry) = (geo.ws.N, geo.ws.n)
+_manifold_size(geo::AmbientGeometry) = size(geo.ws.Y_out)
+
+function check_gradient(geo::Union{LiftGeometry, AmbientGeometry}, x, G)
+    expected = _manifold_size(geo)
+    G isa AbstractMatrix || throw(ArgumentError(
+        "expected an `AbstractMatrix` Euclidean gradient of size $(expected), got $(typeof(G))"))
+    size(G) == expected || throw(DimensionMismatch(
+        "gradient has size $(size(G)), expected $(expected)"))
+    _check_same_backend_geo(geo.S, G)
+    nothing
+end
+function check_gradient(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x, G) where {K}
+    x_nt = _check_tree_container(Val(K), x)
+    G_nt = _check_tree_container(Val(K), G)
+    _tree_foreach(check_gradient, Val(K), geo.leaves, x_nt, G_nt)
+    nothing
+end
+
+## Gradient representation, inner product, and underflow-free Riemannian norm
+
+"""
+    gradient_rep!!(ξ, geo, x, G)
+
+Write the Riemannian gradient representation of the Euclidean gradient `G` at `x` into `ξ` under
+`geo`, without mutating `G`, and return `ξ`.
+"""
+function gradient_rep!!(ξ::AbstractArray, geo::EuclideanGeometry, x::AbstractArray, G)
+    check_gradient(geo, x, G)
+    copyto!(ξ, G)
+    ξ
+end
+
+function gradient_rep!!(ξ::LiftVector, geo::LiftGeometry{MT, T},
+        x::GlobalSection, G) where {MT <: StiefelManifold, T}
+    check_gradient(geo, x, G)
+    rgrad!(geo.Δ, geo.S, x.Y, G)
+    mul!(geo.S, x.Y.A', geo.Δ)
+    _skew_from_matrix!(ξ.D.A, geo.S)
+    isempty(ξ.D.B) || mul!(fill!(ξ.D.B, zero(T)), x.λ', geo.Δ)
+    ξ
+end
+
+function gradient_rep!!(ξ::LiftVector, geo::LiftGeometry{MT, T},
+        x::GlobalSection, G) where {MT <: GrassmannManifold, T}
+    check_gradient(geo, x, G)
+    rgrad!(geo.Δ, geo.S, x.Y, G)
+    isempty(ξ.D.B) || mul!(fill!(ξ.D.B, zero(T)), x.λ', geo.Δ)
+    ξ
+end
+
+function gradient_rep!!(ξ::AbstractMatrix, geo::AmbientGeometry{MT, T},
+        x::StiefelManifold, G) where {MT, T}
+    check_gradient(geo, x, G)
+    if geo.metric isa CanonicalMetric
+        rgrad!(ξ, geo.S, x, G)
+    else
+        mul!(geo.S, x.A', G)
+        geo.slope_ws.A .= (geo.S .+ geo.S') ./ 2
+        copyto!(ξ, G)
+        mul!(ξ, x.A, geo.slope_ws.A, -one(T), one(T))
+    end
+    ξ
+end
+
+function gradient_rep!!(ξ::AbstractMatrix, geo::AmbientGeometry{MT, T},
+        x::GrassmannManifold, G) where {MT, T}
+    check_gradient(geo, x, G)
+    rgrad!(ξ, geo.S, x, G)
+    ξ
+end
+
+function gradient_rep!!(ξ, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x, G) where {K}
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    x_nt = _check_tree_container(Val(K), x)
+    G_nt = _check_tree_container(Val(K), G)
+    _tree_foreach(gradient_rep!!, Val(K), ξ_nt, geo.leaves, x_nt, G_nt)
+    ξ
+end
+
+"""
+    inner(geo, x, ξ, η)
+
+The Riemannian inner product at `x` of the tangent vectors `ξ` and `η` under `geo`.
+"""
+inner(::EuclideanGeometry{T}, x::AbstractArray, ξ, η) where {T} = T(dot(ξ, η))
+function inner(::LiftGeometry{MT, T}, x, ξ::LiftVector, η::LiftVector) where {MT, T}
+    T(dot(ξ.v, η.v))
+end
+function inner(geo::AmbientGeometry{MT, T}, x::StiefelManifold, ξ::AbstractMatrix,
+        η::AbstractMatrix) where {MT, T}
+    if geo.metric isa CanonicalMetric
+        mul!(geo.S, x.A', ξ)
+        mul!(geo.slope_ws.A, x.A', η)
+        return T(dot(ξ, η) - dot(geo.S, geo.slope_ws.A) / 2)
+    end
+    T(dot(ξ, η))
+end
+function inner(::AmbientGeometry{MT, T}, x::GrassmannManifold, ξ::AbstractMatrix,
+        η::AbstractMatrix) where {MT, T}
+    T(dot(ξ, η))
+end
+function inner(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ, η) where {T, K}
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    η_nt = _check_tree_container(Val(K), η)
+    _tree_fold(+, zero(T), inner, Val(K), geo.leaves, x_nt, ξ_nt, η_nt)
+end
+
+"""
+    riemannian_norm(geo, x, ξ)
+
+The Riemannian norm ``\\sqrt{\\langle\\xi, \\xi\\rangle_x}`` under `geo`, computed without
+intermediate squaring underflow or overflow. Returns `zero(T)` on a zero vector and `NaN`/`Inf`
+on a non-finite input.
+"""
+riemannian_norm(::EuclideanGeometry{T}, x::AbstractArray, ξ) where {T} = T(norm(ξ))
+riemannian_norm(::LiftGeometry{MT, T}, x, ξ::LiftVector) where {MT, T} = T(norm(ξ.v))
+function riemannian_norm(geo::AmbientGeometry{MT, T}, x::StiefelManifold,
+        ξ::AbstractMatrix) where {MT, T}
+    n = T(norm(ξ))
+    geo.metric isa EuclideanMetric && return n
+    (iszero(n) || !isfinite(n)) && return n
+    geo.vel .= ξ ./ n
+    mul!(geo.S, x.A', geo.vel)
+    s = T(dot(geo.S, geo.S))
+    T(n * sqrt(max(zero(T), one(T) - s / 2)))
+end
+function riemannian_norm(::AmbientGeometry{MT, T}, x::GrassmannManifold,
+        ξ::AbstractMatrix) where {MT, T}
+    T(norm(ξ))
+end
+function riemannian_norm(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ) where {T, K}
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    _tree_fold((acc, r) -> T(hypot(acc, r)), zero(T), riemannian_norm, Val(K),
+        geo.leaves, x_nt, ξ_nt)
+end
+
+_finite_gradient(::EuclideanGeometry, G::AbstractArray) = true
+function _finite_gradient(::Union{LiftGeometry, AmbientGeometry}, G::AbstractMatrix)
+    all(isfinite, G)
+end
+function _finite_gradient(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, G) where {K}
+    G_nt = _check_tree_container(Val(K), G)
+    _tree_fold(&, true, _finite_gradient, Val(K), geo.leaves, G_nt)
+end
+
+# Riemannian gradient norm from a Euclidean gradient `G` at internal point `pt`, without
+# overwriting `state.ξ`.
+_riemannian_gradient_norm(geo::EuclideanGeometry, pt, G) = riemannian_norm(geo, pt, G)
+function _riemannian_gradient_norm(
+        geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry}, pt, G)
+    ξ_g = gradient_rep!!(geo.grad_tmp, geo, pt, G)
+    _finite_gradient(geo, G) || return _geo_eltype(geo)(NaN)
+    riemannian_norm(geo, pt, ξ_g)
+end
+
+## Retraction, transport, keeps_inner, slope, αmax
+
+"""
+    retract!!(y, geo, x, ξ, α)
+
+Write the point reached from `x` along `α * ξ` under `geo` into `y`, and return `(y, step)`,
+where `step` holds the factors read by [`GeometricOptimizers.transport!!`](@ref). On an
+[`GeometricOptimizers.AmbientGeometry`](@ref), `step` references `geo`'s retraction scratch buffers
+and remains valid until the next `retract!!` call on the same `geo`.
+"""
+function retract!!(y::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ξ, α)
+    y .= x .+ α .* ξ
+    (y, nothing)
+end
+
+function retract!!(y::GlobalSection, geo::LiftGeometry{MT, T}, x::GlobalSection,
+        ξ::LiftVector, α) where {MT, T}
+    geo.scaled.v .= T(α) .* ξ.v
+    _update_section!(geo.ws, y, x, geo.scaled.D, geo.retraction)
+    (y, nothing)
+end
+
+function _ambient_retract!!(y, geo::AmbientGeometry{<:Any, T}, x, ξ::AbstractMatrix,
+        α) where {T}
+    geo.scaled .= T(α) .* ξ
+    F = _cayley_system!(geo.ws, x, geo.scaled)
+    mul!(geo.ws.VY, geo.ws.Vᵗ', x.A)
+    LinearAlgebra.ldiv!(F, geo.ws.VY)
+    copyto!(geo.ws.Y_out, x.A)
+    mul!(geo.ws.Y_out, geo.ws.U, geo.ws.VY, one(T), one(T))
+    copyto!(y.A, geo.ws.Y_out)
+    (y, AmbientStep(geo.scaled, F))
+end
+
+function retract!!(y::StiefelManifold{T}, geo::AmbientGeometry{<:StiefelManifold, T},
+        x::StiefelManifold{T}, ξ::AbstractMatrix, α) where {T}
+    _ambient_retract!!(y, geo, x, ξ, α)
+end
+function retract!!(y::GrassmannManifold{T}, geo::AmbientGeometry{<:GrassmannManifold, T},
+        x::GrassmannManifold{T}, ξ::AbstractMatrix, α) where {T}
+    _ambient_retract!!(y, geo, x, ξ, α)
+end
+
+function retract!!(y, geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ, α) where {T, K}
+    y_nt = _check_tree_container(Val(K), y)
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    step = _tree_map((yᵢ, gᵢ, xᵢ, ξᵢ) -> last(retract!!(yᵢ, gᵢ, xᵢ, ξᵢ, α)), Val(K),
+        y_nt, geo.leaves, x_nt, ξ_nt)
+    (y, step)
+end
+
+"""
+    transport!!(η, geo, x, step, y)
+
+Transport tangent vector `η` from `x` to `y` in place under `geo`, using `step` returned by the
+most recent [`GeometricOptimizers.retract!!`](@ref) on `geo`, and return `η`.
+"""
+transport!!(η::AbstractArray, ::EuclideanGeometry, x, step, y) = η
+transport!!(η::LiftVector, ::LiftGeometry, x, step, y) = η
+function transport!!(η::AbstractMatrix, geo::AmbientGeometry, x, step::AmbientStep, y)
+    if geo.transport isa RotationTransport
+        _rotation_transport!(η, geo.ws, step.F, η)
+    else
+        _transport!(η, y, x, step.Δ, η, geo.transport, geo.ws)
+    end
+    η
+end
+function transport!!(η, geo::TreeGeometry{T, <:NamedTuple{K}}, x, step, y) where {T, K}
+    η_nt = _check_tree_container(Val(K), η)
+    x_nt = _check_tree_container(Val(K), x)
+    step_nt = _check_tree_container(Val(K), step)
+    y_nt = _check_tree_container(Val(K), y)
+    _tree_foreach(transport!!, Val(K), η_nt, geo.leaves, x_nt, step_nt, y_nt)
+    η
+end
+
+"""
+    keeps_inner(geo)
+
+Return `true` when [`GeometricOptimizers.transport!!`](@ref) under `geo` preserves
+[`GeometricOptimizers.inner`](@ref), and `false` otherwise.
+"""
+keeps_inner(::EuclideanGeometry) = true
+keeps_inner(::LiftGeometry) = true
+keeps_inner(geo::AmbientGeometry) = geo.transport isa RotationTransport
+function keeps_inner(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
+    _tree_fold(&, true, keeps_inner, Val(K), geo.leaves)
+end
+
+"""
+    slope(geo, x, ξ, α, y, G)
+
+The derivative at `α` of the objective along the retraction curve ``\\alpha \\mapsto \\mathrm{retract}(x, \\alpha\\xi)``,
+given the retracted point `y` and the Euclidean gradient `G` at `y`.
+"""
+slope(::EuclideanGeometry{T}, x::AbstractArray, ξ, α, y, G) where {T} = T(dot(G, ξ))
+
+function slope(geo::LiftGeometry{MT, T}, x::GlobalSection, ξ::LiftVector, α,
+        y::GlobalSection, G) where {MT, T}
+    gradient_rep!!(geo.grad_tmp, geo, y, G)
+    all(isfinite, G) || return T(NaN)
+    if geo.retraction isa Geodesic || iszero(α)
+        return T(dot(geo.grad_tmp.v, ξ.v))
+    end
+    retraction_differential!(geo.diff.D, geo.ws, geo.retraction, ξ.D, T(α))
+    T(dot(geo.grad_tmp.v, geo.diff.v))
+end
+
+function slope(geo::AmbientGeometry{MT, T}, x, ξ::AbstractMatrix, α, y, G) where {MT, T}
+    gradient_rep!!(geo.grad_tmp, geo, y, G)
+    all(isfinite, G) || return T(NaN)
+    if iszero(α)
+        return inner(geo, y, geo.grad_tmp, ξ)
+    end
+    geo.slope_scaled .= T(α) .* ξ
+    _transport!(geo.vel, y, x, geo.slope_scaled, ξ, DifferentiatedCayleyTransport(),
+        geo.slope_ws)
+    inner(geo, y, geo.grad_tmp, geo.vel)
+end
+
+function slope(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ, α, y, G) where {T, K}
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    y_nt = _check_tree_container(Val(K), y)
+    G_nt = _check_tree_container(Val(K), G)
+    _tree_fold(+, zero(T), (gᵢ, xᵢ, ξᵢ, yᵢ, Gᵢ) -> slope(gᵢ, xᵢ, ξᵢ, α, yᵢ, Gᵢ),
+        Val(K), geo.leaves, x_nt, ξ_nt, y_nt, G_nt)
+end
+
+"""
+    αmax(geo, x, ξ)
+
+The largest step along `ξ` that the geometry at `x` allows: `Inf` on a vector space,
+``2\\pi / \\|\\xi\\|`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) (`Inf` when
+the norm is zero or non-finite), and the minimum across leaves on a parameter tree.
+"""
+αmax(::EuclideanGeometry{T}, x::AbstractArray, ξ) where {T} = T(Inf)
+
+function αmax(geo::Union{LiftGeometry{MT, T}, AmbientGeometry{MT, T}}, x, ξ) where {MT, T}
+    n = riemannian_norm(geo, x, ξ)
+    (isfinite(n) && n > zero(n)) ? T(2π) / n : T(Inf)
+end
+
+function αmax(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ) where {T, K}
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    _tree_fold(min, T(Inf), αmax, Val(K), geo.leaves, x_nt, ξ_nt)
+end
+
+## Drift and periodic re-orthonormalisation
+
+"""
+    drift(geo, x)
+
+Distance of internal point `x` from its manifold constraint: `zero(T)` on a vector space,
+``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the
+maximum across leaves on a parameter tree.
+"""
+drift(::EuclideanGeometry{T}, x::AbstractArray) where {T} = zero(T)
+
+function _orthonormality_drift(S::AbstractMatrix{T}, A::AbstractMatrix{T}) where {T}
+    mul!(S, A', A)
+    view(S, LinearAlgebra.diagind(S)) .-= one(T)
+    T(norm(S))
+end
+
+drift(geo::LiftGeometry, x::GlobalSection) = _orthonormality_drift(geo.S, x.Y.A)
+function drift(geo::AmbientGeometry, x::Union{StiefelManifold, GrassmannManifold})
+    _orthonormality_drift(geo.S, x.A)
+end
+
+function drift(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
+    x_nt = _check_tree_container(Val(K), x)
+    _tree_fold(max, zero(T), drift, Val(K), geo.leaves, x_nt)
+end
+
+"""
+    reorthonormalize!!(pt, geo)
+
+Project manifold leaves of internal point `pt` back onto their manifolds using
+[`GeometricOptimizers._cholesky_qr2`](@ref) (and re-orthogonalise the [`GlobalSection`](@ref)
+complement `λ` against `Y` in [`GeometricOptimizers.Lift`](@ref)). Returns `pt` on success, or
+`nothing` without mutating `pt` if `_cholesky_qr2` fails on any leaf.
+"""
+reorthonormalize!!(pt::AbstractArray, ::EuclideanGeometry) = pt
+
+function _reorthonormalize_plan(::LiftGeometry, pt::GlobalSection)
+    Q = _cholesky_qr2(pt.Y.A)
+    Q === nothing && return nothing
+    isempty(pt.λ) && return (Q, pt.λ)
+    λ1 = _cholesky_qr2(pt.λ - Q * (Q' * pt.λ))
+    λ1 === nothing && return nothing
+    λ2 = _cholesky_qr2(λ1 - Q * (Q' * λ1))
+    λ2 === nothing && return nothing
+    (Q, λ2)
+end
+
+function _reorthonormalize_plan(::AmbientGeometry,
+        pt::Union{StiefelManifold, GrassmannManifold})
+    _cholesky_qr2(pt.A)
+end
+
+@generated function _reorthonormalize_plan_nt(
+        ::Val{K}, leaves::NamedTuple{K, GT}, pt::NamedTuple{K}) where {K, GT <: Tuple}
+    stmts = Expr[]
+    vars = Symbol[]
+    for (i, k) in enumerate(K)
+        qk = QuoteNode(k)
+        v = Symbol(:p_, i)
+        push!(vars, v)
+        if fieldtype(GT, i) <: EuclideanGeometry
+            push!(stmts, :($v = nothing))
+        else
+            push!(stmts,
+                :($v = _reorthonormalize_plan(
+                    getfield(leaves, $qk), getfield(pt, $qk))))
+            push!(stmts, :($v === nothing && return nothing))
+        end
+    end
+    push!(stmts, :(return NamedTuple{K}(($(vars...),))))
+    Expr(:block, stmts...)
+end
+
+function _reorthonormalize_plan(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
+    _reorthonormalize_plan_nt(Val(K), geo.leaves, _check_tree_container(Val(K), pt))
+end
+
+_apply_reorthonormalize!!(pt, ::EuclideanGeometry, ::Nothing) = pt
+function _apply_reorthonormalize!!(pt::GlobalSection, ::LiftGeometry, plan::Tuple)
+    Q, λ2 = plan
+    copyto!(pt.Y.A, Q)
+    isempty(pt.λ) || copyto!(pt.λ, λ2)
+    pt
+end
+function _apply_reorthonormalize!!(pt::Union{StiefelManifold, GrassmannManifold},
+        ::AmbientGeometry, plan::AbstractMatrix)
+    copyto!(pt.A, plan)
+    pt
+end
+function _apply_reorthonormalize!!(pt, geo::TreeGeometry{<:Any, <:NamedTuple{K}},
+        plan::NamedTuple{K}) where {K}
+    pt_nt = _align_nt(Val(K), _tree_fields(pt))
+    _tree_foreach(_apply_reorthonormalize!!, Val(K), pt_nt, geo.leaves, plan)
+    pt
+end
+
+function reorthonormalize!!(pt, geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry})
+    plan = _reorthonormalize_plan(geo, pt)
+    plan === nothing && return nothing
+    _apply_reorthonormalize!!(pt, geo, plan)
+end
+
+## Vector algebra: axpby!!, scale!!, copy!!
+
+function _axpby_array!(y::AbstractArray, a, x::AbstractArray, b)
+    if iszero(b)
+        if iszero(a)
+            fill!(y, zero(eltype(y)))
+        else
+            y .= a .* x
+        end
+    elseif iszero(a)
+        y .*= b
+    else
+        y .= a .* x .+ b .* y
+    end
+    y
+end
+
+"""
+    axpby!!(y, geo, a, x, b)
+
+Overwrite tangent vector `y` with `a * x + b * y` under `geo` and return `y`.
+"""
+function axpby!!(y::AbstractArray, ::Union{EuclideanGeometry, AmbientGeometry}, a,
+        x::AbstractArray, b)
+    _axpby_array!(y, a, x, b)
+end
+function axpby!!(y::LiftVector, ::LiftGeometry, a, x::LiftVector, b)
+    _axpby_array!(y.v, a, x.v, b)
+    y
+end
+function axpby!!(y, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, a, x, b) where {K}
+    y_nt = _check_tree_container(Val(K), y)
+    x_nt = _check_tree_container(Val(K), x)
+    _tree_foreach((yᵢ, gᵢ, xᵢ) -> axpby!!(yᵢ, gᵢ, a, xᵢ, b), Val(K), y_nt, geo.leaves, x_nt)
+    y
+end
+
+"""
+    scale!!(y, geo, a)
+
+Scale tangent vector `y` in place by `a` under `geo` and return `y`.
+"""
+scale!!(y::AbstractArray, ::Union{EuclideanGeometry, AmbientGeometry}, a) = (y .*= a; y)
+scale!!(y::LiftVector, ::LiftGeometry, a) = (y.v .*= a; y)
+function scale!!(y, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, a) where {K}
+    y_nt = _check_tree_container(Val(K), y)
+    _tree_foreach((yᵢ, gᵢ) -> scale!!(yᵢ, gᵢ, a), Val(K), y_nt, geo.leaves)
+    y
+end
+
+"""
+    copy!!(dest, geo, src)
+
+Copy tangent vector `src` into `dest` under `geo` and return `dest`.
+"""
+function copy!!(dest::AbstractArray, ::Union{EuclideanGeometry, AmbientGeometry},
+        src::AbstractArray)
+    (copyto!(dest, src); dest)
+end
+copy!!(dest::LiftVector, ::LiftGeometry, src::LiftVector) = (copyto!(dest.v, src.v); dest)
+function copy!!(dest, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, src) where {K}
+    dest_nt = _check_tree_container(Val(K), dest)
+    src_nt = _check_tree_container(Val(K), src)
+    _tree_foreach(copy!!, Val(K), dest_nt, geo.leaves, src_nt)
+    dest
+end

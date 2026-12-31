@@ -227,7 +227,8 @@ end
     for s in (:OptimizationProblem, :init, :ParameterLeastSquaresProblem, :HeldOutStopping)
         @test Base.isexported(GeometricOptimizers, s)
     end
-    for s in (:OptimizationOptions, :OptimizationStatus,
+    for s in (:Representation, :Lift, :Ambient,
+        :OptimizationOptions, :OptimizationStatus,
         :OptimizationSolver, :step!!, :ParameterLeastSquaresSolver, :reset!, :ReturnCode,
         :SUCCESS, :STALLED, :MAXITERS, :NONFINITE, :LINESEARCH_FAILED)
         @test Base.ispublic(GeometricOptimizers, s)
@@ -235,6 +236,7 @@ end
     end
     documented = keys(Base.Docs.meta(GeometricOptimizers))
     for s in (:OptimizationProblem, :init, :ParameterLeastSquaresProblem, :HeldOutStopping,
+        :Representation, :Lift, :Ambient,
         :OptimizationOptions, :OptimizationStatus,
         :OptimizationSolver, :step!!, :ParameterLeastSquaresSolver, :reset!,
         :ReturnCode, :SUCCESS, :STALLED, :MAXITERS, :NONFINITE,

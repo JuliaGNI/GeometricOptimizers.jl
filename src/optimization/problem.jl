@@ -7,13 +7,18 @@ The minimisation of `f(x, p)` over `x`, with the parameters `p` given to the sol
 functions and an automatic-differentiation backend, and no array, parameter or counter.
 
 - `f(x, p)` returns the value, which is converted to the element type of `x`.
-- `gradient(g, x, p)` writes the gradient at `x` into `g`. Its return value is not read. `gradient`
-  can also be a backend of `ADTypes`, which differentiates `f` through `DifferentiationInterface`.
-- `value_and_gradient(g, x, p)` writes the gradient into `g` and returns the value, for an objective
-  whose value and gradient share their work, such as one with a reverse-mode gradient.
+- `gradient(g, x, p)` writes the Euclidean gradient at `x` into `g`. Its return value is not read.
+  On a [`StiefelManifold`](@ref) or [`GrassmannManifold`](@ref), `g` is a plain matrix of the shape
+  of `x.A`; on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree, `g` is a `NetworkParameters` of plain arrays with
+  the same keys. `gradient` can also be a backend of `ADTypes`, which differentiates `f` through
+  `DifferentiationInterface`.
+- `value_and_gradient(g, x, p)` writes the Euclidean gradient into `g` and returns the value, for an
+  objective whose value and gradient share their work, such as one with a reverse-mode gradient.
 
-With neither keyword the gradient comes from `AutoForwardDiff()`. A start on a device has no such
-gradient and needs one of the two keywords.
+With neither keyword the gradient comes from `AutoForwardDiff()`, which supports host arrays and
+host [`StiefelManifold`](@ref)/[`GrassmannManifold`](@ref) starts. A start on a device needs a
+device-compatible gradient, and a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree has
+no automatic gradient and needs one of the two function keywords.
 
 `f`, `gradient` and `value_and_gradient` are functions of their arguments. A solve keeps the value and
 the gradient at its iterate and does not evaluate them again there, so a caller that changes what the
@@ -56,13 +61,39 @@ end
 _gradient_source(gradient, value_and_gradient) = gradient
 _gradient_source(::Nothing, ::Nothing) = AutoForwardDiff()
 
+# Concrete objective wrappers for `ADTypes` backends on `StiefelManifold` and
+# `GrassmannManifold` starts, differentiating with respect to the plain underlying matrix `Y.A`.
+struct _StiefelObjective{F}
+    f::F
+end
+(mf::_StiefelObjective)(A, p) = mf.f(StiefelManifold(A), p)
+
+struct _GrassmannObjective{F}
+    f::F
+end
+(mf::_GrassmannObjective)(A, p) = mf.f(GrassmannManifold(A), p)
+
+_manifold_objective(f, ::StiefelManifold) = _StiefelObjective(f)
+_manifold_objective(f, ::GrassmannManifold) = _GrassmannObjective(f)
+
+_leaf_eltype(x::AbstractArray{T}) where {T} = T
+_leaf_eltype(x::NetworkParameters) = _leaf_eltype(params(x))
+_leaf_eltype(x::NamedTuple) = _leaf_eltype(first(x))
+
 # The value at `x`, in the element type of `x`.
-objective(prob::OptimizationProblem, x, p) = convert(eltype(x), prob.f(x, p))
+objective(prob::OptimizationProblem, x, p) = convert(_leaf_eltype(x), prob.f(x, p))
 
 # Write the gradient at `x` into `g`. `ad` is the preparation of `prepare_gradient`.
 gradient!!(g, prob::OptimizationProblem, x, p, ::Nothing) = (prob.gradient(g, x, p); g)
-function gradient!!(g, prob::OptimizationProblem, x, p, ad)
+gradient!!(g, prob::OptimizationProblem, x, p, ad) = _ad_gradient!!(g, prob, x, p, ad)
+
+function _ad_gradient!!(g, prob::OptimizationProblem, x, p, ad)
     DI.gradient!(prob.f, g, ad, prob.gradient, x, DI.Constant(p))
+end
+function _ad_gradient!!(g, prob::OptimizationProblem{F, G, VG},
+        x::Union{StiefelManifold, GrassmannManifold}, p, ad) where {
+        F, G <: AbstractADType, VG}
+    DI.gradient!(_manifold_objective(prob.f, x), g, ad, prob.gradient, x.A, DI.Constant(p))
 end
 
 """
@@ -72,7 +103,7 @@ Write the gradient of `prob` at `x` into `g` with one call of its `value_and_gra
 value in the element type of `x`.
 """
 function value_and_gradient!!(g, prob::OptimizationProblem, x, p)
-    convert(eltype(x), prob.value_and_gradient(g, x, p))
+    convert(_leaf_eltype(x), prob.value_and_gradient(g, x, p))
 end
 
 # The preparation of an automatic gradient, for iterates like `x` and parameters of the type of `p`.
@@ -81,22 +112,39 @@ prepare_gradient(prob::OptimizationProblem, x, p) = nothing
 function prepare_gradient(prob::OptimizationProblem{<:Any, <:AbstractADType}, x, p)
     DI.prepare_gradient(prob.f, prob.gradient, x, DI.Constant(p))
 end
+function prepare_gradient(prob::OptimizationProblem{<:Any, <:AbstractADType},
+        x::Union{StiefelManifold, GrassmannManifold}, p)
+    DI.prepare_gradient(_manifold_objective(prob.f, x), prob.gradient, x.A, DI.Constant(p))
+end
 
-const UNSUPPORTED_START = "a start is an `AbstractArray` whose element type is a concrete " *
-                          "`AbstractFloat`, such as a `Vector{Float64}` or a `Matrix{Float32}`"
+const UNSUPPORTED_START = "a start is an `AbstractArray`, a `StiefelManifold`, a " *
+                          "`GrassmannManifold`, or a `NetworkParameters` tree of them with a " *
+                          "uniform concrete `AbstractFloat` element type and backend"
 
 """
     check_start(prob, x₀)
 
-Raise an `ArgumentError` for a start that the solve core does not support. A supported start is an array
-with a concrete floating-point element type whose `similar` can be written at every index. This check does
-not see the last condition, which a `Symmetric` matrix fails. A [`Manifold`](@ref) point and the
-structured matrices of this package are refused although they are arrays, and so is a device array for a
-problem whose gradient is `AutoForwardDiff`.
+Raise an `ArgumentError` for a start that the solve core does not support. Supported starts are
+plain `AbstractArray`s, [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) points, and
+[`NeuralNetworkParameters.NetworkParameters`](@extref) trees whose leaves are strided `AbstractArray`s, `StiefelManifold`s or
+`GrassmannManifold`s sharing one concrete `AbstractFloat` element type and one backend.
+[`SymplecticStiefelManifold`](@ref), [`BiorthogonalManifold`](@ref),
+[`GeometricOptimizers.VectorStorageMatrix`](@ref), [`AbstractLieAlgHorMatrix`](@ref), scalar
+leaves, empty parameter trees, non-`AbstractFloat` or abstract element types, mixed element types,
+mixed backends, `AutoForwardDiff()` on device arrays, and `AbstractADType` backends on
+`NetworkParameters` trees are refused.
 """
 function check_start(prob::OptimizationProblem, x₀::AbstractArray{T}) where {T}
     T <: AbstractFloat && isconcretetype(T) ||
         throw(ArgumentError("$UNSUPPORTED_START, not a $(typeof(x₀))"))
+    _check_device(prob, x₀)
+end
+function check_start(prob::OptimizationProblem,
+        x₀::Union{StiefelManifold{T}, GrassmannManifold{T}}) where {T}
+    T <: AbstractFloat && isconcretetype(T) ||
+        throw(ArgumentError("$UNSUPPORTED_START, not a $(typeof(x₀))"))
+    size(x₀, 1) ≥ size(x₀, 2) || throw(ArgumentError(
+        "a `$(nameof(typeof(x₀)))` start requires rows ≥ columns, got size $(size(x₀))"))
     _check_device(prob, x₀)
 end
 function check_start(::OptimizationProblem,
@@ -104,20 +152,73 @@ function check_start(::OptimizationProblem,
     throw(ArgumentError("$UNSUPPORTED_START; a $(nameof(typeof(x₀))) is not supported, and is not " *
                         "treated as a plain matrix"))
 end
+function check_start(prob::OptimizationProblem, x₀::NetworkParameters)
+    if prob.gradient isa AbstractADType
+        throw(ArgumentError(
+            "a parameter tree has no automatic gradient with `$(typeof(prob.gradient))`, so its " *
+            "problem needs the keyword `gradient` or `value_and_gradient`"))
+    end
+    _check_tree_start(params(x₀), nothing)
+    nothing
+end
 function check_start(::OptimizationProblem, x₀)
     throw(ArgumentError("$UNSUPPORTED_START, not a $(nameof(typeof(x₀)))"))
 end
-function check_start(::OptimizationProblem{<:Any, <:AutoForwardDiff}, x₀::NetworkParameters)
-    throw(ArgumentError("a parameter tree has no automatic gradient, so its problem needs the " *
-                        "keyword `gradient`; $UNSUPPORTED_START, not a $(nameof(typeof(x₀)))"))
+
+function _check_tree_leaf(leaf, backend_ref)
+    if leaf isa Union{StiefelManifold, GrassmannManifold}
+        T = eltype(leaf)
+        T <: AbstractFloat && isconcretetype(T) || throw(ArgumentError(
+            "$UNSUPPORTED_START, not a tree leaf $(typeof(leaf))"))
+        size(leaf, 1) ≥ size(leaf, 2) || throw(ArgumentError(
+            "a `$(nameof(typeof(leaf)))` tree leaf requires rows ≥ columns, got size " *
+            "$(size(leaf))"))
+        b = _geo_backend(leaf.A)
+    elseif leaf isa Union{Manifold, VectorStorageMatrix, AbstractLieAlgHorMatrix}
+        throw(ArgumentError(
+            "$UNSUPPORTED_START; tree leaf $(nameof(typeof(leaf))) is not supported"))
+    elseif leaf isa StridedArray
+        T = eltype(leaf)
+        T <: AbstractFloat && isconcretetype(T) || throw(ArgumentError(
+            "$UNSUPPORTED_START, not a tree leaf $(typeof(leaf))"))
+        b = _geo_backend(leaf)
+    else
+        throw(ArgumentError(
+            "$UNSUPPORTED_START, not a tree leaf $(typeof(leaf))"))
+    end
+    if backend_ref !== nothing && b != backend_ref
+        throw(ArgumentError(
+            "mixed backends in `NetworkParameters` start: $(backend_ref) and $(b)"))
+    end
+    b
+end
+
+function _check_tree_start(nt::NamedTuple, backend_ref)
+    isempty(nt) && throw(ArgumentError("a `NetworkParameters` start cannot be empty"))
+    for v in values(nt)
+        if v isa NamedTuple
+            backend_ref = _check_tree_start(v, backend_ref)
+        else
+            backend_ref = _check_tree_leaf(v, backend_ref)
+        end
+    end
+    backend_ref
 end
 
 _check_device(prob, x₀) = nothing
 # The backend is that of an empty array like `x₀`, because a range or an array type of the caller has no
-# method of `get_backend`.
-function _check_device(::OptimizationProblem{<:Any, <:AutoForwardDiff}, x₀)
+# method of `get_backend`. For a `Manifold`, inspect `x₀.A` directly (`similar(::Manifold)` throws).
+function _check_device(::OptimizationProblem{<:Any, <:AutoForwardDiff}, x₀::AbstractArray)
     KernelAbstractions.get_backend(similar(x₀, 0)) isa CPU || throw(ArgumentError(
         "`AutoForwardDiff` runs on the host, and the start is a $(nameof(typeof(x₀))): give " *
         "`OptimizationProblem` the keyword `gradient` or `value_and_gradient`"))
+    nothing
+end
+function _check_device(::OptimizationProblem{<:Any, <:AutoForwardDiff},
+        x₀::Union{StiefelManifold, GrassmannManifold})
+    KernelAbstractions.get_backend(x₀.A) isa CPU || throw(ArgumentError(
+        "`AutoForwardDiff` runs on the host, and the start is on " *
+        "$(KernelAbstractions.get_backend(x₀.A)): give `OptimizationProblem` the keyword " *
+        "`gradient` or `value_and_gradient`"))
     nothing
 end

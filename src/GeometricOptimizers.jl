@@ -212,6 +212,11 @@ export transport, transport!
 include("retractions/direct_cayley.jl")
 include("retractions/vector_transport.jl")
 
+# The geometry interface and representations of the solve core, included after the geometry half
+# and before `optimizer_methods.jl` (where `GradientMethod` types its `representation` field).
+public Representation, Lift, Ambient
+include("optimization/geometry.jl")
+
 export Optimizer,
        OptimizerProblem,
        OptimizerMethod,
@@ -303,7 +308,6 @@ public ParameterLeastSquaresSolver, reset!
 public ReturnCode, SUCCESS, STALLED, MAXITERS, NONFINITE, LINESEARCH_FAILED
 include("optimization/problem.jl")
 include("optimization/options.jl")
-include("optimization/geometry.jl")
 include("optimization/linefunction.jl")
 include("optimization/gradient.jl")
 include("optimization/solver.jl")

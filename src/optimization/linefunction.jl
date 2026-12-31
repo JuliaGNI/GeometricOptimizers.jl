@@ -11,32 +11,37 @@ mutable struct TrialRecord{T, X}
     has_g::Bool
     g::X
 end
-function TrialRecord(g::AbstractArray{T}) where {T}
+function TrialRecord(::Type{T}, g) where {T}
     TrialRecord(T(NaN), T(NaN), T(NaN), false, false, g)
 end
 
 """
-    OptimizationState(x, ad)
+    OptimizationState(geo, pt, ad)
 
-What a solve carries from step to step: the iterate `x` with its value `f` and gradient `g`, which are
-valid where `held` is `true`; the direction `ξ`; the counters; and the reference values of the stop
-tests. `ad` is the preparation of an automatic gradient, or `nothing`.
+What a solve carries from step to step: the user-facing iterate view `x` backed by the internal
+geometry point `pt`, with its value `f` and Euclidean gradient `g`, which are valid where `held` is
+`true`; the tangent direction `ξ`; the geometry buffer object `geo`; the counters; and the reference
+values of the stop tests. `ad` is the preparation of an automatic gradient, or `nothing`.
 
-The two [`TrialRecord`](@ref GeometricOptimizers.trial!!)s and the point `y`, reached with the step
-`yα`, belong to the line function. An accepted trial becomes the new triple by an exchange of its
-gradient with `g`, so `g` is read from the state after each step and never kept.
+The two [`TrialRecord`](@ref GeometricOptimizers.trial!!)s and the trial point `y` (with its
+user-facing view `y_x`), reached with the step `yα`, belong to the line function. An accepted trial
+becomes the new triple by an exchange of its gradient with `g`, so `g` is read from the state after
+each step and never kept.
 """
-mutable struct OptimizationState{T, X, D}
+mutable struct OptimizationState{T, X, PT, G, V, GEO, D}
     const x::X
+    const pt::PT
     f::T
-    g::X
+    g::G
     gnorm::T
     held::Bool
-    ξ::X
-    y::X
+    ξ::V
+    y::PT
+    const y_x::X
     yα::T
-    last::TrialRecord{T, X}
-    best::TrialRecord{T, X}
+    last::TrialRecord{T, G}
+    best::TrialRecord{T, G}
+    const geo::GEO
     const ad::D
     iterations::Int
     f_calls::Int
@@ -49,11 +54,18 @@ mutable struct OptimizationState{T, X, D}
     stalls::Int
 end
 
-function OptimizationState(x::AbstractArray{T}, ad) where {T}
+function OptimizationState(geo, pt, ad)
+    T = _geo_eltype(geo)
     nan = T(NaN)
-    OptimizationState(x, nan, similar(x), nan, false, similar(x), similar(x), nan,
-        TrialRecord(similar(x)), TrialRecord(similar(x)), ad, 0, 0, 0, 0, zero(T), nan, nan, nan,
-        0)
+    x = _point_view(geo, pt)
+    y = _alloc_point_like(geo, pt)
+    y_x = _point_view(geo, y)
+    g = _euclidean_gradient(geo, x)
+    ξ = zero_vector(geo, pt)
+    OptimizationState(x, pt, nan, g, nan, false, ξ, y, y_x, nan,
+        TrialRecord(T, _euclidean_gradient(geo, x)),
+        TrialRecord(T, _euclidean_gradient(geo, x)),
+        geo, ad, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
 end
 
 ## Counted evaluations
@@ -125,13 +137,17 @@ function _is_best(last, best, slopes)
     (isnan(best.α) || !best.has_f || !isfinite(best.f) || last.f ≤ best.f)
 end
 
-# The point at the step of `trial`.
+# The point at the step of `trial`, returned as the user-facing iterate view `state.y_x`.
 function trial_point!!(state, trial)
     if state.yα != trial.α
-        state.y = retract!!(state.y, state.x, state.ξ, trial.α)
+        y_new, _ = retract!!(state.y, state.geo, state.pt, state.ξ, trial.α)
+        if y_new !== state.y
+            state.y = y_new
+            solution!!(state.y_x, state.geo, state.y)
+        end
         state.yα = trial.α
     end
-    state.y
+    state.y_x
 end
 
 _record_value!!(trial, ::Nothing) = trial
@@ -139,7 +155,7 @@ _record_value!!(trial, f) = (trial.f = f; trial.has_f = true; trial)
 
 function _record_slope!!(state, trial)
     trial.has_g = true
-    trial.slope = slope(state.x, state.ξ, trial.α, trial.g)
+    trial.slope = slope(state.geo, state.pt, state.ξ, trial.α, state.y, trial.g)
 end
 
 # Complete `trial` with its gradient and, where it has none, its value.
@@ -212,10 +228,11 @@ function take_step!!(state, prob, p, α, φα = oftype(α, NaN))
     trial = trial!!(state, α, false)
     trial.has_f || isnan(φα) || _record_value!!(trial, φα)
     complete!!(state, trial, prob, p)
-    gnorm = norm(trial.g)
+    trial_point!!(state, trial)
+    gnorm = _riemannian_gradient_norm(state.geo, state.y, trial.g)
     isfinite(trial.f) && isfinite(gnorm) || return NONFINITE
-    state.stepnorm = α * sqrt(inner(state.x, state.ξ, state.ξ))
-    copyto!(state.x, trial_point!!(state, trial))
+    state.stepnorm = α * riemannian_norm(state.geo, state.pt, state.ξ)
+    copy_point!!(state.pt, state.geo, state.y)
     state.g, trial.g = trial.g, state.g
     state.f = trial.f
     state.gnorm = gnorm

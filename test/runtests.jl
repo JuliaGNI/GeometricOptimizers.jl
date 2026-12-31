@@ -63,6 +63,7 @@ const TESTS = [
         "NeuralNetworkParameters      " => "integration/neural_network_parameters_protocol.jl",
         "Container Parameters         " => "integration/network_parameters_optimizer.jl",
         "Flat Buffer Allocations      " => "integration/flat_buffer_allocations.jl",
+        "Core: geometry               " => "optimization/geometry.jl",
         "Core: problem                " => "optimization/problem.jl",
         "Core: line function          " => "optimization/linefunction.jl",
         "Core: gradient method        " => "optimization/gradient.jl",
