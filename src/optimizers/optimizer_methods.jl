@@ -507,11 +507,12 @@ In a solve of an [`OptimizationProblem`](@ref), `ScalarMomentAdam` runs on plain
 [`NeuralNetworkParameters.NetworkParameters`](@extref) trees. `linesearch = nothing` stands for
 `GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
 `Ambient(; transport = RotationTransport())`, which holds no ``N \times N`` [`GlobalSection`](@ref).
-When `α_max !== nothing`, the step length is additionally capped by
-`α_max / (riemannian_norm(geo, pt, ξ) + δ)`. On [`StiefelManifold`](@ref) and
-[`GrassmannManifold`](@ref), the iterates do not depend on the section chosen for `Lift` in exact
-arithmetic, and `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees
-with `Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse a
+`α_max` is a finite positive number, which additionally caps the step length by
+`α_max / (riemannian_norm(geo, pt, ξ) + δ)`, or `nothing`, the default, for no cap. On
+[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), the iterates do not depend on the section
+chosen for `Lift` in exact arithmetic, and
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees with
+`Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse a
 `ScalarMomentAdam` with non-`nothing` `α_max`, `linesearch` or `representation`.
 """
 struct ScalarMomentAdam{
