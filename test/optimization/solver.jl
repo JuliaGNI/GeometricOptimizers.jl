@@ -860,9 +860,11 @@ end
     @test all(isnan, s_noref.state.pt.λ)
     @test st_noref.code === NONFINITE
     @test rng_noref == rng_noref_after_init
-    # `evaluate!!(solver; refresh = false)` allocates 0 bytes on `Lift` (no `Y' * λ`), and
-    # `solve!(solver, x, p)` matches `solve!(solver)` (one `_refresh_point!!`, not two;
-    # at N = 40, n = 20 one extra `Y' * λ` is 1600 B in Float32 / 3200 B in Float64 > 1024 B).
+    # `evaluate!!(solver; refresh = false)` allocates 0 bytes on `Lift` (no `Y' * λ`), bare
+    # `evaluate!!(solver)` defaults to `refresh = true`, `solve` matches `init` (no extra
+    # `_refresh_point!!`), and `solve!(solver, x, p)` matches `solve!(solver)` (one
+    # `_refresh_point!!`, not two; at N = 40, n = 20 one extra `Y' * λ` is 1600 B in Float32 /
+    # 3200 B in Float64 > 1024 B).
     let rng_a = Xoshiro(232)
         Y_40 = rand(rng_a, StiefelManifold{T}, 40, 20)
         C_40 = T.(randn(rng_a, 40, 20))
@@ -875,17 +877,36 @@ end
             acc / 2
         end
         prob_noalloc = OptimizationProblem(f_noalloc; gradient = procrustes_g!)
+        method_lift = GradientMethod(; representation = Lift())
         rng_sx = Xoshiro(233)
-        s_alloc = init(prob_noalloc, Y_40, GradientMethod(; representation = Lift()), C_40;
+        s_alloc = init(prob_noalloc, Y_40, method_lift, C_40;
             rng = rng_sx, max_iterations = 0)
         Y_40_in = StiefelManifold(copy(Y_40.A))
         rng_sx_after_init = copy(rng_sx)
         @test min_allocated(GeometricOptimizers.evaluate!!, s_alloc; refresh = false) == 0
         @test min_allocated(GeometricOptimizers.evaluate!!, s_alloc; refresh = true) > 0
+        @test min_allocated(GeometricOptimizers.evaluate!!, s_alloc) > 0
         b_solve = min_allocated(solve!, s_alloc)
         b_solve_x = min_allocated(solve!, s_alloc, Y_40_in, C_40)
         @test n_independent(b_solve_x, b_solve)
         @test rng_sx == rng_sx_after_init
+        rng_top = Xoshiro(235)
+        b_init = min_allocated(
+            init, prob_noalloc, Y_40, method_lift, C_40;
+            rng = rng_top, max_iterations = 0)
+        b_solve_top = min_allocated(
+            solve, prob_noalloc, Y_40, method_lift, C_40;
+            rng = rng_top, max_iterations = 0)
+        @test n_independent(b_solve_top, b_init)
+        # Bare `evaluate!!(solver)` refreshes an externally mutated `Lift` iterate.
+        s_ev = init(prob_noalloc, StiefelManifold(T[1; 0;;]), method_lift, T[1; 0;;];
+            rng = Xoshiro(236))
+        λ_ev_before = copy(s_ev.state.pt.λ)
+        s_ev.state.x.A .= T[0; 1;;]
+        GeometricOptimizers.evaluate!!(s_ev)
+        @test s_ev.state.pt.λ != λ_ev_before
+        full_ev = hcat(s_ev.state.pt.Y.A, s_ev.state.pt.λ)
+        @test norm(full_ev' * full_ev - I) ≤ 100 * eps(T)
     end
 
     # External mutation of `solver.state.x.A` in `Lift` refreshes the section in `solve!` and `step!!(s, p)`
