@@ -300,6 +300,8 @@ function _copy_method_state!!(dest::AdamMethodState, src::AdamMethodState)
     dest
 end
 
+# On a `TreeGeometry`, `changed` is a `NamedTuple` of leaf flags; only the invalidated leaves are
+# zeroed while the shared step counter `ms.t` stays unchanged.
 function _invalidate_method_frame!!(
         state, ::Union{Adam, AdamWithEuclideanDecay}, changed)
     _any_changed(changed) || return state
@@ -465,6 +467,8 @@ function _copy_method_state!!(
     dest
 end
 
+# On a `TreeGeometry`, `changed` is a `NamedTuple` of leaf flags; only the invalidated leaves of
+# `ms.m₁` are zeroed while the shared scalar `ms.rms₂` and `ms.t` stay unchanged.
 function _invalidate_method_frame!!(state, ::ScalarMomentAdam, changed)
     _any_changed(changed) || return state
     ms = state.method_state
@@ -600,6 +604,11 @@ function _copy_method_state!!(
     copyto!(dest.v_K, src.v_K)
     dest.t = src.t
     dest
+end
+
+function _invalidate_method_frame!!(state, method::FactoredStiefelAdam, changed)
+    _any_changed(changed) || return state
+    reset_method!!(state, method)
 end
 
 function _factored_grad_parts!(A, K, S, Y::StiefelManifold{T}, G, metric) where {T}

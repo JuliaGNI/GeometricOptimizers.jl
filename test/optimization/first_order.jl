@@ -563,6 +563,196 @@ end
     @test s_tree.state.method_state.p.Y2.v == p_y2_before
     @test s_tree.state.method_state.p.v == p_v_before
 
+    # Frame invalidation on `St(2, 2)` empty-complement `I -> -I` under `Lift`.
+    Y22_I = StiefelManifold(Matrix{T}(I, 2, 2))
+    Y22_negI = StiefelManifold(-Matrix{T}(I, 2, 2))
+    C22 = T[0.5 -1.2; 0.8 0.3]
+    for m_22 in (
+        MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Lift()),
+        Adam(; linesearch = ls_st, representation = Lift()),
+        ScalarMomentAdam(; linesearch = ls_st, representation = Lift()))
+        s22 = init(PROB_PROC, Y22_I, m_22, C22; rng = Xoshiro(41))
+        step!!(s22)
+        copyto!(s22.state.x.A, Y22_negI.A)
+        GeometricOptimizers.evaluate!!(s22)
+        ms22 = s22.state.method_state
+        if m_22 isa MomentumMethod
+            @test iszero(ms22.p.v)
+        elseif m_22 isa Adam
+            @test iszero(ms22.m₁.v) && iszero(ms22.rms₂.v) && ms22.t == 0
+        else
+            @test iszero(ms22.m₁.v) && iszero(ms22.rms₂) && ms22.t == 0
+        end
+        step!!(s22, C22)
+        s22_fresh = init(PROB_PROC, Y22_negI, m_22, C22; rng = Xoshiro(41))
+        step!!(s22_fresh)
+        @test norm(s22.state.x.A - s22_fresh.state.x.A) ≤ 64 * eps(T)
+    end
+
+    # Frame invalidation on `St(4, 2)` complement-preserving rotation `Y -> Y * Q` (`pt.λ` stays
+    # orthogonal and unchanged, yet `!(pt.Y.A == ref.Y.A)` invalidates stored moments).
+    Y42_0 = StiefelManifold(T[1 0; 0 1; 0 0; 0 0])
+    Y42_rot = StiefelManifold(T[0 1; -1 0; 0 0; 0 0])
+    C42_vert = T[0 1; -1 0; 0 0; 0 0]
+    for m_42 in (
+        MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Lift()),
+        Adam(; linesearch = ls_st, representation = Lift()),
+        ScalarMomentAdam(; linesearch = ls_st, representation = Lift()))
+        s42 = init(PROB_PROC, Y42_0, m_42, C42_vert; rng = Xoshiro(42))
+        step!!(s42)
+        λ_42_before = copy(s42.state.pt.λ)
+        copyto!(s42.state.x.A, Y42_rot.A)
+        GeometricOptimizers.evaluate!!(s42)
+        @test s42.state.pt.λ == λ_42_before
+        ms42 = s42.state.method_state
+        if m_42 isa MomentumMethod
+            @test iszero(ms42.p.v)
+        else
+            @test iszero(ms42.m₁.v) && ms42.t == 0
+        end
+    end
+
+    # Frame invalidation on `Ambient` `MomentumMethod` and `FactoredStiefelAdam`:
+    # `St(2, 2)` `I -> -I` and `St(4, 2)` `[I; 0] -> [0; I]`.
+    Y42_bot = StiefelManifold(T[0 0; 0 0; 1 0; 0 1])
+    C42_gen = T[0.5 -1.2; 0.8 0.3; -0.4 0.7; 0.9 -0.6]
+    for (Y_a0, Y_a1, C_a) in ((Y22_I, Y22_negI, C22), (Y42_0, Y42_bot, C42_gen))
+        for m_amb in (
+            MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Ambient()),
+            FactoredStiefelAdam(; linesearch = ls_st))
+            sa = init(PROB_PROC, Y_a0, m_amb, C_a)
+            step!!(sa)
+            msa = sa.state.method_state
+            if m_amb isa MomentumMethod
+                @test !iszero(msa.p)
+            else
+                @test msa.t == 1 && (!iszero(msa.A₁) || !iszero(msa.K₁))
+            end
+            copyto!(sa.state.x.A, Y_a1.A)
+            GeometricOptimizers.evaluate!!(sa)
+            if m_amb isa MomentumMethod
+                @test iszero(msa.p)
+            else
+                @test iszero(msa.A₁) && iszero(msa.K₁) && iszero(msa.V_W) &&
+                      iszero(msa.v_K) && msa.t == 0
+            end
+            step!!(sa, C_a)
+            sa_fresh = init(PROB_PROC, Y_a1, m_amb, C_a)
+            step!!(sa_fresh)
+            @test norm(sa.state.x.A - sa_fresh.state.x.A) ≤ 64 * eps(T)
+        end
+    end
+
+    # `TreeGeometry` `(Y1 = St(2, 2), Y2 = St(2, 2), v = Vector)` partial-leaf `I -> -I` edit.
+    ps_22 = NetworkParameters((
+        Y1 = StiefelManifold(copy(Y22_I.A)), Y2 = StiefelManifold(copy(Y22_I.A)),
+        v = T[1, -2]))
+    p_22 = (C1 = C22, C2 = T[-0.3 0.6; 0.8 -0.2])
+    s_tree22 = init(PROB_TWO_ST, ps_22,
+        MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Lift()), p_22;
+        rng = Xoshiro(43))
+    step!!(s_tree22)
+    p22_y2 = copy(s_tree22.state.method_state.p.Y2.v)
+    p22_v = copy(s_tree22.state.method_state.p.v)
+    @test norm(p22_y2) > zero(T) && norm(p22_v) > zero(T)
+    copyto!(s_tree22.state.x.Y1.A, Y22_negI.A)
+    GeometricOptimizers.evaluate!!(s_tree22)
+    @test iszero(s_tree22.state.method_state.p.Y1.v)
+    @test s_tree22.state.method_state.p.Y2.v == p22_y2
+    @test s_tree22.state.method_state.p.v == p22_v
+
+    # `NaN` external edit on `Lift` sets `pt.λ` to `NaN` and invalidates moments.
+    for m_nan_l in (
+        MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Lift()),
+        Adam(; linesearch = ls_st, representation = Lift()))
+        s_nl = init(PROB_PROC, Y42_0, m_nan_l, C42_gen; rng = Xoshiro(44))
+        step!!(s_nl)
+        s_nl.state.x.A[1, 1] = T(NaN)
+        GeometricOptimizers.evaluate!!(s_nl)
+        @test all(isnan, s_nl.state.pt.λ)
+        if m_nan_l isa MomentumMethod
+            @test iszero(s_nl.state.method_state.p.v)
+        else
+            @test iszero(s_nl.state.method_state.m₁.v) &&
+                  iszero(s_nl.state.method_state.rms₂.v) &&
+                  s_nl.state.method_state.t == 0
+        end
+    end
+
+    # Parameter-only preservation after step 1, after a drifting `reorthonormalize_every = 2`
+    # step, and after a `_restore_step!` rollback.
+    C_alt = fx.C .* T(0.7) .+ T(0.1)
+    for m_pres in (
+        MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Lift()),
+        MomentumMethod(; α = T(0.8), linesearch = ls_st, representation = Ambient()),
+        Adam(; linesearch = ls_st, representation = Lift()),
+        FactoredStiefelAdam(; linesearch = ls_st))
+        # (a) After step 1
+        s_p1 = init(PROB_PROC, fx.Y_st, m_pres, fx.C; rng = Xoshiro(45))
+        step!!(s_p1)
+        step!!(s_p1, C_alt)
+        ms_p1 = s_p1.state.method_state
+        if m_pres isa MomentumMethod
+            @test !iszero(m_pres.representation isa Lift ? ms_p1.p.v : ms_p1.p)
+            # Verify `evaluate!!` right after step 1 preserves `p`.
+            s_p1_chk = init(PROB_PROC, fx.Y_st, m_pres, fx.C; rng = Xoshiro(45))
+            step!!(s_p1_chk)
+            p_chk = m_pres.representation isa Lift ? copy(s_p1_chk.state.method_state.p.v) :
+                    copy(s_p1_chk.state.method_state.p)
+            GeometricOptimizers.evaluate!!(s_p1_chk)
+            @test (m_pres.representation isa Lift ? s_p1_chk.state.method_state.p.v :
+                   s_p1_chk.state.method_state.p) == p_chk
+        else
+            @test ms_p1.t == 2
+        end
+
+        # (b) After a drifting `reorthonormalize_every = 2` step
+        s_re = init(PROB_PROC, Y_drifted, m_pres, fx.C;
+            reorthonormalize_every = 2, rng = Xoshiro(46))
+        step!!(s_re)
+        step!!(s_re)
+        p_re_before = m_pres isa MomentumMethod ?
+                      (m_pres.representation isa Lift ? copy(s_re.state.method_state.p.v) :
+                       copy(s_re.state.method_state.p)) : nothing
+        GeometricOptimizers.evaluate!!(s_re)
+        if m_pres isa MomentumMethod
+            @test (m_pres.representation isa Lift ? s_re.state.method_state.p.v :
+                   s_re.state.method_state.p) == p_re_before
+            @test !iszero(p_re_before)
+        else
+            @test s_re.state.method_state.t == 2
+        end
+        step!!(s_re, C_alt)
+        if !(m_pres isa MomentumMethod)
+            @test s_re.state.method_state.t == 3
+        end
+
+        # (c) After a `_restore_step!` rollback
+        cnt_r5 = Ref(0)
+        s_r5 = init(PROB_FAULTY_PROC, Y_drifted, m_pres, (fx.C, cnt_r5, 4, T(NaN));
+            reorthonormalize_every = 2, rng = Xoshiro(47))
+        step!!(s_r5)
+        st_r5 = step!!(s_r5)
+        @test st_r5.code === NONFINITE && st_r5.iterations == 1
+        p_r5_before = m_pres isa MomentumMethod ?
+                      (m_pres.representation isa Lift ? copy(s_r5.state.method_state.p.v) :
+                       copy(s_r5.state.method_state.p)) : nothing
+        cnt_r5[] = 0
+        s_r5.p = (C_alt, cnt_r5, 100, T(NaN))
+        GeometricOptimizers.evaluate!!(s_r5)
+        if m_pres isa MomentumMethod
+            @test (m_pres.representation isa Lift ? s_r5.state.method_state.p.v :
+                   s_r5.state.method_state.p) == p_r5_before
+            @test !iszero(p_r5_before)
+        else
+            @test s_r5.state.method_state.t == 1
+        end
+        step!!(s_r5, (C_alt, cnt_r5, 100, T(NaN)))
+        if !(m_pres isa MomentumMethod)
+            @test s_r5.state.method_state.t == 2
+        end
+    end
+
     # Zero allocations and `@inferred` on `Vector` and `Matrix`, plus `@inferred` on `FactoredStiefelAdam`.
     for m in vec_methods
         for (x0, d) in ((T[1, 2, 3], T[1, 4, 9]), (T[1 2; 3 4], T[1 4; 9 16]))
@@ -885,6 +1075,13 @@ end
     st_sub = step!!(s_sub)
     @test st_sub.code === MAXITERS && all(isfinite, s_sub.state.x)
     @test isapprox(st_sub.stepnorm, η; rtol = 16 * eps(T))
+
+    # Direct `direction!!` at zero gradient with `δ = 0` exercises `_neg_div_elem`'s `0/0` guard.
+    s_zdir = init(PROB_LIN_V, T[1, 2],
+        ScalarMomentAdam(; δ = zero(T), linesearch = ls_core), T[0, 0])
+    GeometricOptimizers.evaluate!!(s_zdir)
+    direction!!(s_zdir.state, s_zdir.method)
+    @test all(iszero, s_zdir.state.ξ) && eltype(s_zdir.state.ξ) === T
 
     # `α_max` cap enforcement on StiefelManifold and Vector.
     α_cap = T(0.02)

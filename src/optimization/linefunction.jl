@@ -79,7 +79,8 @@ function OptimizationState(geo, pt, ad, method_state = nothing)
     x = _point_view(geo, pt)
     y = _alloc_point_like(geo, pt)
     y_x = _point_view(geo, y)
-    prev_pt = method_state === nothing ? nothing : _alloc_point_like(geo, pt)
+    prev_pt = method_state === nothing ? nothing :
+              copy_point!!(_alloc_point_like(geo, pt), geo, pt)
     ST = typeof(_dummy_step(geo))
     g = _euclidean_gradient(geo, x)
     ξ = zero_vector(geo, pt)
@@ -284,6 +285,7 @@ function take_step!!(state, method, prob, p, α, φα = oftype(α, NaN))
     state.gnorm = gnorm
     if state.method_state !== nothing
         update_method!!(state, method, α, state.y_step, state.prev_pt, trial.g)
+        copy_point!!(state.prev_pt, state.geo, state.pt)
     end
     SUCCESS
 end

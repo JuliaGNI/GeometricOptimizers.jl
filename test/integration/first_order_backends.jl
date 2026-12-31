@@ -163,4 +163,17 @@ end
         @test norm(Array(s_tr_d.state.x.Z.A) - s_tr_h.state.x.Z.A) ≤ 64 * eps(T)
         @test norm(Array(s_tr_d.state.x.v) - s_tr_h.state.x.v) ≤ 64 * eps(T)
     end
+
+    # Frame-change comparison `!(pt.Y.A == ref.Y.A)` runs on `JLArray` under `allowscalar(false)`.
+    Y22_d = StiefelManifold(JLArray(T[1 0; 0 1]))
+    Y22_neg_d = JLArray(T[-1 0; 0 -1])
+    C22_d = JLArray(T[0.5 -1.2; 0.8 0.3])
+    s_inv_d = init(prob_st, Y22_d,
+        MomentumMethod(; α = T(0.8), linesearch = ls, representation = rep), C22_d;
+        rng = Xoshiro(74))
+    step!!(s_inv_d)
+    @test !iszero(Array(s_inv_d.state.method_state.p.v))
+    copyto!(s_inv_d.state.x.A, Y22_neg_d)
+    GeometricOptimizers.evaluate!!(s_inv_d)
+    @test iszero(Array(s_inv_d.state.method_state.p.v))
 end

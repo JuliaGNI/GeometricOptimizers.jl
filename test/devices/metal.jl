@@ -24,6 +24,7 @@ using Random
 using Test
 
 if Metal.functional()
+    include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_products.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_manifolds.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_solve.jl"))
@@ -586,6 +587,62 @@ if Metal.functional()
             @test all(isfinite, Array(sol_d))
             @test norm(Array(sol_d) - sol_h) ≤ T(1e-4)
         end
+
+        # Verify `FactoredStiefelAdam` `RotationTransport` `update_method!!` performs no host
+        # `Array` copy on `MtlArray`. Both `(128, 32)` and `(512, 64)` sit in Metal's MPS
+        # matmul regime, so Metal dispatch overhead stays constant across sizes while an `O(M*k)`
+        # host `Array` temporary grows by `4 * (512 * 64 - 128 * 32) = 114,688` bytes (`>> 4096`).
+        @testset "FactoredStiefelAdam RotationTransport no host copy" begin
+            m_rot = FactoredStiefelAdam(; transport = RotationTransport(), linesearch = ls)
+            rng_m = Random.Xoshiro(702)
+            function _prep_rot(M, k)
+                Y_m = StiefelManifold(MtlArray(rand(rng_m, StiefelManifold{T}, M, k).A))
+                C_m = MtlArray(T.(randn(rng_m, M, k)))
+                s_m = init(prob_st, Y_m, m_rot, C_m)
+                GeometricOptimizers.step!!(s_m)
+                s_m
+            end
+            s_small = _prep_rot(128, 32)
+            s_big = _prep_rot(512, 64)
+            prev_g_small = copy(s_small.state.g)
+            prev_g_big = copy(s_big.state.g)
+            step_small = s_small.state.y_step
+            step_big = s_big.state.y_step
+            t_before = s_big.state.method_state.t
+            alloc_small = min_allocated(GeometricOptimizers.update_method!!,
+                s_small.state, s_small.method, T(1e-2), step_small,
+                s_small.state.prev_pt, prev_g_small)
+            alloc_big = min_allocated(GeometricOptimizers.update_method!!,
+                s_big.state, s_big.method, T(1e-2), step_big,
+                s_big.state.prev_pt, prev_g_big)
+            @test s_big.state.method_state.t > t_before
+            @test n_independent(alloc_small, alloc_big; tolerance = 4096)
+            @test min_allocated(Array, s_big.state.method_state.K₁) ≥ 4 * 512 * 64
+        end
+
+        # Verify `!(pt.Y.A == ref.Y.A)` and `!(pt.A == ref.A)` frame invalidation on Metal under
+        # `allowscalar(false)`.
+        Y22_m = StiefelManifold(MtlArray(T[1 0; 0 1]))
+        Y22_neg_m = MtlArray(T[-1 0; 0 -1])
+        C22_m = MtlArray(T[0.5 -1.2; 0.8 0.3])
+        s_l_m = init(prob_st, Y22_m,
+            MomentumMethod(; α = T(0.8), linesearch = ls, representation = Lift()), C22_m;
+            rng = Random.Xoshiro(703))
+        GeometricOptimizers.step!!(s_l_m)
+        @test !iszero(Array(s_l_m.state.method_state.p.v))
+        copyto!(s_l_m.state.x.A, Y22_neg_m)
+        GeometricOptimizers.evaluate!!(s_l_m)
+        @test iszero(Array(s_l_m.state.method_state.p.v))
+
+        s_a_m = init(prob_st, Y22_m,
+            FactoredStiefelAdam(; transport = RotationTransport(), linesearch = ls), C22_m)
+        GeometricOptimizers.step!!(s_a_m)
+        @test s_a_m.state.method_state.t == 1
+        copyto!(s_a_m.state.x.A, Y22_neg_m)
+        GeometricOptimizers.evaluate!!(s_a_m)
+        @test s_a_m.state.method_state.t == 0 &&
+              iszero(Array(s_a_m.state.method_state.A₁)) &&
+              iszero(Array(s_a_m.state.method_state.K₁))
     end
 else
     @test_skip Metal.functional()
