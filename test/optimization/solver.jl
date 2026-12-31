@@ -115,7 +115,7 @@ end
         NetworkParameters((Y = Y_st, v = [1.0, 2.0])))
         @test_throws r"^ArgumentError: .*keyword `gradient`"s init(prob_ad, bad_ad, GradientMethod())
     end
-    # MU1: old-core Optimizer refuses GradientMethod with non-nothing representation
+    # Old-core `Optimizer` refuses `GradientMethod` with non-nothing `representation`
     @test_throws r"^ArgumentError: the representation in a `GradientMethod` belongs to" Optimizer(
         [1.0, 1.0], x -> sum(abs2, x);
         algorithm = GradientMethod(; representation = Lift()))
@@ -628,7 +628,7 @@ end
     Y_gr₀ = rand(rng, GrassmannManifold{T}, N, n)
 
     # Convergence, non-mutation of x₀, rng isolation, Lift vs Ambient 5-step agreement,
-    # section invariance, and CPU AutoForwardDiff() (MU13)
+    # section invariance, and CPU AutoForwardDiff()
     for (label, prob_an, prob_vg, prob_ad, Y₀, p) in (
         ("Stiefel Rayleigh",
         OptimizationProblem(rayleigh_st_f; gradient = rayleigh_st_g!),
@@ -701,7 +701,7 @@ end
                 @test norm(s_lift.state.x.A - s_amb.state.x.A) ≤ 100 * eps(T)
             end
 
-            # Section invariance (§V): two different rng seeds in Lift give matching iterates
+            # Section invariance: two different rng seeds in `Lift` give matching iterates
             s_sec1 = init(prob_an, Y₀, GradientMethod(; representation = Lift()), p;
                 rng = Xoshiro(1))
             s_sec2 = init(prob_an, Y₀, GradientMethod(; representation = Lift()), p;
@@ -712,7 +712,7 @@ end
                 @test norm(s_sec1.state.x.A - s_sec2.state.x.A) ≤ 100 * eps(T)
             end
 
-            # MU13: CPU AutoForwardDiff() matches analytic iterates within 100 * eps(T)
+            # CPU `AutoForwardDiff()` matches analytic iterates within 100 * eps(T)
             s_ad = init(prob_ad, Y₀, GradientMethod(; representation = Lift()), p;
                 rng = Xoshiro(17))
             s_an = init(prob_an, Y₀, GradientMethod(; representation = Lift()), p;
@@ -807,7 +807,7 @@ end
     end
 end
 
-@testset "Drift and periodic re-orthonormalisation (MU14-MU17), $T" for T in REAL_ELTYPES
+@testset "Drift and periodic re-orthonormalisation, $T" for T in REAL_ELTYPES
     rng = Xoshiro(301)
     N, n = 6, 3
     C_mat = T.(randn(rng, N, n))
@@ -842,14 +842,14 @@ end
         (C = C_mat, M = M_mat)))
         @testset "$label, $rep" for rep in (Lift(), Ambient())
             method = GradientMethod(; linesearch = fixed_ls, representation = rep)
-            # MU14: status.drift reflects actual non-zero drift at start and with reorthonormalize_every = 0
+            # `status.drift` reflects actual non-zero drift at start and with `reorthonormalize_every = 0`
             s0 = init(prob, x₀, method, p; reorthonormalize_every = 0, rng = Xoshiro(31))
             st0_1 = step!!(s0)
             st0_2 = step!!(s0)
             @test st0_1.drift > T(1e-4)
             @test st0_2.drift > T(1e-4)
 
-            # MU15, MU16, MU17: reorthonormalize_every = 2 projects on step 2,
+            # `reorthonormalize_every = 2` projects on step 2,
             # re-orthogonalises Lift complement λ, and re-evaluates (f, g, gnorm)
             s2 = init(prob, x₀, method, p; reorthonormalize_every = 2, rng = Xoshiro(31))
             st2_1 = step!!(s2)
@@ -860,7 +860,7 @@ end
             @test st2_2.drift ≤ 100 * eps(T)
             # f_calls and g_calls include the extra re-evaluation after projection
             @test (st2_2.f_calls, st2_2.g_calls) == calls_before .+ (2, 2)
-            # MU16: full section [Y λ] in Lift is orthonormal after projection
+            # Full section `[Y λ]` in `Lift` is orthonormal after projection
             if rep isa Lift
                 if x₀ isa NetworkParameters
                     for k in (:Y, :Z)
@@ -873,7 +873,7 @@ end
                     @test norm(full_sec' * full_sec - I) ≤ 100 * eps(T)
                 end
             end
-            # MU17: status.f and status.gnorm match the projected iterate to 100 * eps(T)
+            # `status.f` and `status.gnorm` match the projected iterate to 100 * eps(T)
             f_expected = prob.f(s2.state.x, p)
             @test isapprox(st2_2.f, f_expected; rtol = 100 * eps(T), atol = 100 * eps(T))
             g_buf = GeometricOptimizers._euclidean_gradient(s2.state.geo, s2.state.x)

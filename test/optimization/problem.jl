@@ -143,7 +143,7 @@ end
         AbstractFloat; g_abstol = 0.0, g_reltol = 0.0)
     @test_throws r"^ArgumentError: the element type of `OptimizationOptions` is a concrete `AbstractFloat`" OptimizationOptions(
         Union{Float32, Float64}; g_abstol = 0.0, g_reltol = 0.0)
-    # MU2: reorthonormalize_every refuses negative integers and Bool
+    # `reorthonormalize_every` refuses negative integers and `Bool`
     for bad in (-1, -10, true, false)
         @test_throws r"^ArgumentError: `reorthonormalize_every` is a non-negative integer" OptimizationOptions(
             T; reorthonormalize_every = bad)
@@ -180,7 +180,7 @@ Base.similar(x::HostVector) = HostVector(similar(x.data))
         @test eltype(x) === T && status.code === SUCCESS
     end
 
-    # MU13: AutoForwardDiff() works on CPU StiefelManifold and GrassmannManifold, refused on GPU manifolds
+    # `AutoForwardDiff()` works on CPU `StiefelManifold` and `GrassmannManifold`, refused on GPU manifolds
     rng = Xoshiro(91)
     M = T.(randn(rng, 5, 5))
     M = (M + M') / 2

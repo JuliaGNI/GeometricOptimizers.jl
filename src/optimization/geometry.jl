@@ -64,6 +64,7 @@ function _geo_zeros(backend::KernelAbstractions.Backend, ::Type{T},
     KernelAbstractions.zeros(backend, T, dims...)
 end
 
+_geo_backend(::Array) = CPU()
 function _geo_backend(x::AbstractArray)
     try
         return KernelAbstractions.get_backend(x)
@@ -75,7 +76,6 @@ _geo_backend(x::Manifold) = _geo_backend(x.A)
 
 function _check_same_backend_geo(ref::AbstractArray, other::AbstractArray)
     b_ref = _geo_backend(ref)
-    b_ref isa CPU && return nothing
     b_other = _geo_backend(other)
     b_ref == b_other || throw(ArgumentError(
         "mixed backends: expected $(b_ref), got $(typeof(other)) on $(b_other)"))
@@ -188,30 +188,64 @@ end
 """
     TreeGeometry{T, L, G}
 
-Geometry object for a [`NetworkParameters`](@ref) tree, holding one child geometry per key in
-`leaves` and a matching scratch tangent tree `grad_tmp`.
+Geometry object for a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree, holding one
+child geometry per key in `leaves` and a matching scratch tangent tree `grad_tmp`.
 """
 struct TreeGeometry{T <: AbstractFloat, L <: NamedTuple, G <: NamedTuple}
     leaves::L
     grad_tmp::G
 end
 
-## Tree key-pairing helpers
+## Tree key-pairing and compile-time traversal helpers
 
 _tree_fields(x::NetworkParameters) = params(x)
 _tree_fields(x::NamedTuple) = x
 
-function _check_tree_container(expected_keys::Tuple{Vararg{Symbol}}, x)
-    x isa Union{NetworkParameters, NamedTuple} || throw(ArgumentError(
-        "expected a `NetworkParameters` or `NamedTuple` with keys $(expected_keys), got " *
-        "$(typeof(x))"))
-    nt = _tree_fields(x)
-    ks = keys(nt)
-    if length(ks) != length(expected_keys) || !all(k -> haskey(nt, k), expected_keys)
-        throw(ArgumentError(
-            "tree keys $(ks) do not match expected keys $(expected_keys)"))
+@inline _align_nt(::Val{K}, nt::NamedTuple{K}) where {K} = nt
+@generated function _align_nt(::Val{K}, nt::NamedTuple{K2}) where {K, K2}
+    if length(K) != length(K2) || !all(k -> k in K2, K)
+        return :(throw(ArgumentError(
+            "tree keys $(K2) do not match expected keys $(K)")))
     end
-    nt
+    vals = [:(getfield(nt, $(QuoteNode(k)))) for k in K]
+    :(NamedTuple{K}(($(vals...),)))
+end
+
+@inline function _check_tree_container(::Val{K}, x) where {K}
+    x isa Union{NetworkParameters, NamedTuple} || throw(ArgumentError(
+        "expected a `NetworkParameters` or `NamedTuple` with keys $(K), got " *
+        "$(typeof(x))"))
+    _align_nt(Val(K), _tree_fields(x))
+end
+
+@generated function _tree_map(
+        f::F, ::Val{K}, nts::Vararg{NamedTuple{K}, N}) where {F, K, N}
+    vals = [:(f($((:(getfield(nts[$j], $(QuoteNode(k)))) for j in 1:N)...))) for k in K]
+    :(NamedTuple{K}(($(vals...),)))
+end
+
+@generated function _tree_foreach(
+        f::F, ::Val{K}, nts::Vararg{NamedTuple{K}, N}) where {F, K, N}
+    stmts = Expr[]
+    for k in K
+        qk = QuoteNode(k)
+        args = [:(getfield(nts[$j], $qk)) for j in 1:N]
+        push!(stmts, :(f($(args...))))
+    end
+    push!(stmts, :(return nothing))
+    Expr(:block, stmts...)
+end
+
+@generated function _tree_fold(
+        op::OP, init, f::F, ::Val{K}, nts::Vararg{NamedTuple{K}, N}) where {OP, F, K, N}
+    stmts = Expr[:(acc = init)]
+    for k in K
+        qk = QuoteNode(k)
+        args = [:(getfield(nts[$j], $qk)) for j in 1:N]
+        push!(stmts, :(acc = op(acc, f($(args...)))))
+    end
+    push!(stmts, :(return acc))
+    Expr(:block, stmts...)
 end
 
 ## Constructors: `geometry`
@@ -275,20 +309,18 @@ function geometry(Y::MT,
         rep.metric, rep.transport, ws, scaled, vel, grad_tmp, S)
 end
 
+_leaf_geometry(v::NamedTuple, rep::Representation) = _tree_geometry(v, rep)
+_leaf_geometry(v, rep::Representation) = geometry(v, rep)
+
 function _tree_geometry(nt::NamedTuple{K}, rep::Representation) where {K}
     isempty(K) && throw(ArgumentError("a `NetworkParameters` tree cannot be empty"))
-    leaves = NamedTuple{K}(map(K) do k
-        v = getfield(nt, k)
-        v isa NamedTuple ? _tree_geometry(v, rep) : geometry(v, rep)
-    end)
+    leaves = _tree_map(v -> _leaf_geometry(v, rep), Val(K), nt)
     T = _geo_eltype(first(leaves))
-    for g in values(leaves)
-        _geo_eltype(g) === T || throw(ArgumentError(
-            "mixed element types in `NetworkParameters` tree: $T and $(_geo_eltype(g))"))
-    end
-    grad_tmp = NamedTuple{K}(map(K) do k
-        _tree_grad_tmp(getfield(leaves, k), getfield(nt, k))
-    end)
+    _tree_foreach(
+        g -> _geo_eltype(g) === T || throw(ArgumentError(
+            "mixed element types in `NetworkParameters` tree: $T and $(_geo_eltype(g))")),
+        Val(K), leaves)
+    grad_tmp = _tree_map(_tree_grad_tmp, Val(K), leaves, nt)
     TreeGeometry{T, typeof(leaves), typeof(grad_tmp)}(leaves, grad_tmp)
 end
 
@@ -305,7 +337,9 @@ _geo_eltype(::TreeGeometry{T}) where {T} = T
 _has_manifold(::EuclideanGeometry) = false
 _has_manifold(::LiftGeometry) = true
 _has_manifold(::AmbientGeometry) = true
-_has_manifold(geo::TreeGeometry) = any(_has_manifold, values(geo.leaves))
+function _has_manifold(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
+    _tree_fold(|, false, _has_manifold, Val(K), geo.leaves)
+end
 
 function geometry(ps::NetworkParameters, rep::Representation = Lift())
     _tree_geometry(params(ps), rep)
@@ -349,10 +383,8 @@ end
 
 function point(geo::TreeGeometry{T, <:NamedTuple{K}}, x,
         rng::AbstractRNG = Random.default_rng()) where {T, K}
-    nt = _check_tree_container(K, x)
-    NamedTuple{K}(map(K) do k
-        point(getfield(geo.leaves, k), getfield(nt, k), rng)
-    end)
+    nt = _check_tree_container(Val(K), x)
+    _tree_map((gᵢ, xᵢ) -> point(gᵢ, xᵢ, rng), Val(K), geo.leaves, nt)
 end
 
 # Allocate an independent scratch point buffer of the exact same concrete type as `pt`, without
@@ -370,22 +402,17 @@ function _alloc_point_like(::AmbientGeometry, pt::Union{StiefelManifold, Grassma
 end
 function _alloc_point_like(geo::TreeGeometry{T, <:NamedTuple{K}}, pt::NamedTuple) where {
         T, K}
-    NamedTuple{K}(map(K) do k
-        _alloc_point_like(getfield(geo.leaves, k), getfield(pt, k))
-    end)
+    _tree_map(_alloc_point_like, Val(K), geo.leaves, _align_nt(Val(K), pt))
 end
 
 # User-facing iterate view sharing storage with an internal point `pt`.
 _point_view(::EuclideanGeometry, pt) = pt
 _point_view(::LiftGeometry, pt::GlobalSection) = pt.Y
 _point_view(::AmbientGeometry, pt) = pt
+_leaf_point_view(sub_geo::TreeGeometry, sub_pt) = _point_view_nt(sub_geo, sub_pt)
+_leaf_point_view(sub_geo, sub_pt) = _point_view(sub_geo, sub_pt)
 function _point_view_nt(geo::TreeGeometry{T, <:NamedTuple{K}}, pt::NamedTuple) where {T, K}
-    NamedTuple{K}(map(K) do k
-        sub_geo = getfield(geo.leaves, k)
-        sub_pt = getfield(pt, k)
-        sub_geo isa TreeGeometry ? _point_view_nt(sub_geo, sub_pt) :
-        _point_view(sub_geo, sub_pt)
-    end)
+    _tree_map(_leaf_point_view, Val(K), geo.leaves, _align_nt(Val(K), pt))
 end
 function _point_view(geo::TreeGeometry, pt::NamedTuple)
     NetworkParameters(_point_view_nt(geo, pt))
@@ -397,14 +424,12 @@ function _euclidean_gradient(::Union{LiftGeometry, AmbientGeometry},
         x::Union{StiefelManifold, GrassmannManifold})
     similar(x.A)
 end
+function _leaf_euclidean_gradient(sub_geo::TreeGeometry, sub_x)
+    _euclidean_gradient_nt(sub_geo, sub_x)
+end
+_leaf_euclidean_gradient(sub_geo, sub_x) = _euclidean_gradient(sub_geo, sub_x)
 function _euclidean_gradient_nt(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
-    nt = _tree_fields(x)
-    NamedTuple{K}(map(K) do k
-        sub_geo = getfield(geo.leaves, k)
-        sub_x = getfield(nt, k)
-        sub_geo isa TreeGeometry ? _euclidean_gradient_nt(sub_geo, sub_x) :
-        _euclidean_gradient(sub_geo, sub_x)
-    end)
+    _tree_map(_leaf_euclidean_gradient, Val(K), geo.leaves, _check_tree_container(Val(K), x))
 end
 function _euclidean_gradient(geo::TreeGeometry, x::NetworkParameters)
     NetworkParameters(_euclidean_gradient_nt(geo, x))
@@ -431,10 +456,10 @@ function _reset_point!!(pt::MT, ::AmbientGeometry, x::MT,
 end
 function _reset_point!!(pt::NamedTuple, geo::TreeGeometry{T, <:NamedTuple{K}}, x,
         rng::AbstractRNG) where {T, K}
-    nt = _check_tree_container(K, x)
-    for k in K
-        _reset_point!!(getfield(pt, k), getfield(geo.leaves, k), getfield(nt, k), rng)
-    end
+    pt_nt = _align_nt(Val(K), pt)
+    nt = _check_tree_container(Val(K), x)
+    _tree_foreach((pᵢ, gᵢ, xᵢ) -> _reset_point!!(pᵢ, gᵢ, xᵢ, rng), Val(K), pt_nt,
+        geo.leaves, nt)
     pt
 end
 
@@ -458,11 +483,9 @@ function solution!!(out::MT, ::AmbientGeometry,
     out
 end
 function solution!!(out, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
-    out_nt = _check_tree_container(K, out)
-    pt_nt = _check_tree_container(K, pt)
-    for k in K
-        solution!!(getfield(out_nt, k), getfield(geo.leaves, k), getfield(pt_nt, k))
-    end
+    out_nt = _check_tree_container(Val(K), out)
+    pt_nt = _check_tree_container(Val(K), pt)
+    _tree_foreach(solution!!, Val(K), out_nt, geo.leaves, pt_nt)
     out
 end
 
@@ -486,11 +509,9 @@ function copy_point!!(dest::MT, ::AmbientGeometry,
     dest
 end
 function copy_point!!(dest, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, src) where {K}
-    dest_nt = _check_tree_container(K, dest)
-    src_nt = _check_tree_container(K, src)
-    for k in K
-        copy_point!!(getfield(dest_nt, k), getfield(geo.leaves, k), getfield(src_nt, k))
-    end
+    dest_nt = _check_tree_container(Val(K), dest)
+    src_nt = _check_tree_container(Val(K), src)
+    _tree_foreach(copy_point!!, Val(K), dest_nt, geo.leaves, src_nt)
     dest
 end
 
@@ -512,10 +533,8 @@ function zero_vector(geo::AmbientGeometry{MT, T}, x) where {MT, T}
     _geo_zeros(_geo_backend(geo.S), T, N, n)
 end
 function zero_vector(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
-    nt = _check_tree_container(K, x)
-    NamedTuple{K}(map(K) do k
-        zero_vector(getfield(geo.leaves, k), getfield(nt, k))
-    end)
+    nt = _check_tree_container(Val(K), x)
+    _tree_map(zero_vector, Val(K), geo.leaves, nt)
 end
 
 """
@@ -551,11 +570,9 @@ function check_gradient(geo::AmbientGeometry, x, G)
     nothing
 end
 function check_gradient(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x, G) where {K}
-    x_nt = _check_tree_container(K, x)
-    G_nt = _check_tree_container(K, G)
-    for k in K
-        check_gradient(getfield(geo.leaves, k), getfield(x_nt, k), getfield(G_nt, k))
-    end
+    x_nt = _check_tree_container(Val(K), x)
+    G_nt = _check_tree_container(Val(K), G)
+    _tree_foreach(check_gradient, Val(K), geo.leaves, x_nt, G_nt)
     nothing
 end
 
@@ -613,13 +630,10 @@ function gradient_rep!!(ξ::AbstractMatrix, geo::AmbientGeometry{MT, T},
 end
 
 function gradient_rep!!(ξ, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x, G) where {K}
-    ξ_nt = _check_tree_container(K, ξ)
-    x_nt = _check_tree_container(K, x)
-    G_nt = _check_tree_container(K, G)
-    for k in K
-        gradient_rep!!(getfield(ξ_nt, k), getfield(geo.leaves, k), getfield(x_nt, k),
-            getfield(G_nt, k))
-    end
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    x_nt = _check_tree_container(Val(K), x)
+    G_nt = _check_tree_container(Val(K), G)
+    _tree_foreach(gradient_rep!!, Val(K), ξ_nt, geo.leaves, x_nt, G_nt)
     ξ
 end
 
@@ -646,15 +660,10 @@ function inner(::AmbientGeometry{MT, T}, x::GrassmannManifold, ξ::AbstractMatri
     T(dot(ξ, η))
 end
 function inner(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ, η) where {T, K}
-    x_nt = _check_tree_container(K, x)
-    ξ_nt = _check_tree_container(K, ξ)
-    η_nt = _check_tree_container(K, η)
-    acc = zero(T)
-    for k in K
-        acc += inner(
-            getfield(geo.leaves, k), getfield(x_nt, k), getfield(ξ_nt, k), getfield(η_nt, k))
-    end
-    acc
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    η_nt = _check_tree_container(Val(K), η)
+    _tree_fold(+, zero(T), inner, Val(K), geo.leaves, x_nt, ξ_nt, η_nt)
 end
 
 """
@@ -681,14 +690,10 @@ function riemannian_norm(::AmbientGeometry{MT, T}, x::GrassmannManifold,
     T(norm(ξ))
 end
 function riemannian_norm(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ) where {T, K}
-    x_nt = _check_tree_container(K, x)
-    ξ_nt = _check_tree_container(K, ξ)
-    acc = zero(T)
-    for k in K
-        r = riemannian_norm(getfield(geo.leaves, k), getfield(x_nt, k), getfield(ξ_nt, k))
-        acc = T(hypot(acc, r))
-    end
-    acc
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    _tree_fold((acc, r) -> T(hypot(acc, r)), zero(T), riemannian_norm, Val(K),
+        geo.leaves, x_nt, ξ_nt)
 end
 
 # Riemannian gradient norm from a Euclidean gradient `G` at internal point `pt`, without
@@ -732,14 +737,11 @@ function retract!!(y::MT, geo::AmbientGeometry{MT2, T}, x::MT, ξ::AbstractMatri
 end
 
 function retract!!(y, geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ, α) where {T, K}
-    y_nt = _check_tree_container(K, y)
-    x_nt = _check_tree_container(K, x)
-    ξ_nt = _check_tree_container(K, ξ)
-    step = NamedTuple{K}(map(K) do k
-        _, s = retract!!(getfield(y_nt, k), getfield(geo.leaves, k), getfield(x_nt, k),
-            getfield(ξ_nt, k), α)
-        s
-    end)
+    y_nt = _check_tree_container(Val(K), y)
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    step = _tree_map((yᵢ, gᵢ, xᵢ, ξᵢ) -> last(retract!!(yᵢ, gᵢ, xᵢ, ξᵢ, α)), Val(K),
+        y_nt, geo.leaves, x_nt, ξ_nt)
     (y, step)
 end
 
@@ -760,14 +762,11 @@ function transport!!(η::AbstractMatrix, geo::AmbientGeometry, x, step::AmbientS
     η
 end
 function transport!!(η, geo::TreeGeometry{T, <:NamedTuple{K}}, x, step, y) where {T, K}
-    η_nt = _check_tree_container(K, η)
-    x_nt = _check_tree_container(K, x)
-    step_nt = _check_tree_container(K, step)
-    y_nt = _check_tree_container(K, y)
-    for k in K
-        transport!!(getfield(η_nt, k), getfield(geo.leaves, k), getfield(x_nt, k),
-            getfield(step_nt, k), getfield(y_nt, k))
-    end
+    η_nt = _check_tree_container(Val(K), η)
+    x_nt = _check_tree_container(Val(K), x)
+    step_nt = _check_tree_container(Val(K), step)
+    y_nt = _check_tree_container(Val(K), y)
+    _tree_foreach(transport!!, Val(K), η_nt, geo.leaves, x_nt, step_nt, y_nt)
     η
 end
 
@@ -780,7 +779,9 @@ Return `true` when [`GeometricOptimizers.transport!!`](@ref) under `geo` preserv
 keeps_inner(::EuclideanGeometry) = true
 keeps_inner(::LiftGeometry) = true
 keeps_inner(geo::AmbientGeometry) = geo.transport isa RotationTransport
-keeps_inner(geo::TreeGeometry) = all(keeps_inner, values(geo.leaves))
+function keeps_inner(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
+    _tree_fold(&, true, keeps_inner, Val(K), geo.leaves)
+end
 
 """
     slope(geo, x, ξ, α, y, G)
@@ -811,16 +812,12 @@ function slope(geo::AmbientGeometry{MT, T}, x, ξ::AbstractMatrix, α, y, G) whe
 end
 
 function slope(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ, α, y, G) where {T, K}
-    x_nt = _check_tree_container(K, x)
-    ξ_nt = _check_tree_container(K, ξ)
-    y_nt = _check_tree_container(K, y)
-    G_nt = _check_tree_container(K, G)
-    acc = zero(T)
-    for k in K
-        acc += slope(getfield(geo.leaves, k), getfield(x_nt, k), getfield(ξ_nt, k), α,
-            getfield(y_nt, k), getfield(G_nt, k))
-    end
-    acc
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    y_nt = _check_tree_container(Val(K), y)
+    G_nt = _check_tree_container(Val(K), G)
+    _tree_fold(+, zero(T), (gᵢ, xᵢ, ξᵢ, yᵢ, Gᵢ) -> slope(gᵢ, xᵢ, ξᵢ, α, yᵢ, Gᵢ),
+        Val(K), geo.leaves, x_nt, ξ_nt, y_nt, G_nt)
 end
 
 """
@@ -843,13 +840,9 @@ function αmax(geo::AmbientGeometry{MT, T}, x, ξ) where {MT, T}
 end
 
 function αmax(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ) where {T, K}
-    x_nt = _check_tree_container(K, x)
-    ξ_nt = _check_tree_container(K, ξ)
-    bound = T(Inf)
-    for k in K
-        bound = min(bound, αmax(getfield(geo.leaves, k), getfield(x_nt, k), getfield(ξ_nt, k)))
-    end
-    bound
+    x_nt = _check_tree_container(Val(K), x)
+    ξ_nt = _check_tree_container(Val(K), ξ)
+    _tree_fold(min, T(Inf), αmax, Val(K), geo.leaves, x_nt, ξ_nt)
 end
 
 ## Drift and periodic re-orthonormalisation
@@ -875,12 +868,8 @@ function drift(geo::AmbientGeometry, x::Union{StiefelManifold, GrassmannManifold
 end
 
 function drift(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
-    x_nt = _check_tree_container(K, x)
-    d = zero(T)
-    for k in K
-        d = max(d, drift(getfield(geo.leaves, k), getfield(x_nt, k)))
-    end
-    d
+    x_nt = _check_tree_container(Val(K), x)
+    _tree_fold(max, zero(T), drift, Val(K), geo.leaves, x_nt)
 end
 
 """
@@ -917,11 +906,9 @@ function _reorthonormalize_plan(::AmbientGeometry,
 end
 
 function _reorthonormalize_plan(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
-    pt_nt = _check_tree_container(K, pt)
-    plans = NamedTuple{K}(map(K) do k
-        _reorthonormalize_plan(getfield(geo.leaves, k), getfield(pt_nt, k))
-    end)
-    any(p -> p === :failed, values(plans)) ? :failed : plans
+    pt_nt = _check_tree_container(Val(K), pt)
+    plans = _tree_map(_reorthonormalize_plan, Val(K), geo.leaves, pt_nt)
+    _tree_fold(|, false, p -> p === :failed, Val(K), plans) ? :failed : plans
 end
 
 _apply_reorthonormalize!!(pt, ::EuclideanGeometry, plan) = pt
@@ -937,10 +924,8 @@ function _apply_reorthonormalize!!(pt::Union{StiefelManifold, GrassmannManifold}
     pt
 end
 function _apply_reorthonormalize!!(pt, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, plan) where {K}
-    pt_nt = _tree_fields(pt)
-    for k in K
-        _apply_reorthonormalize!!(getfield(pt_nt, k), getfield(geo.leaves, k), getfield(plan, k))
-    end
+    pt_nt = _align_nt(Val(K), _tree_fields(pt))
+    _tree_foreach(_apply_reorthonormalize!!, Val(K), pt_nt, geo.leaves, plan)
     pt
 end
 
@@ -979,11 +964,9 @@ function axpby!!(y::AbstractMatrix, ::AmbientGeometry, a, x::AbstractMatrix, b)
     _axpby_array!(y, a, x, b)
 end
 function axpby!!(y, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, a, x, b) where {K}
-    y_nt = _check_tree_container(K, y)
-    x_nt = _check_tree_container(K, x)
-    for k in K
-        axpby!!(getfield(y_nt, k), getfield(geo.leaves, k), a, getfield(x_nt, k), b)
-    end
+    y_nt = _check_tree_container(Val(K), y)
+    x_nt = _check_tree_container(Val(K), x)
+    _tree_foreach((yᵢ, gᵢ, xᵢ) -> axpby!!(yᵢ, gᵢ, a, xᵢ, b), Val(K), y_nt, geo.leaves, x_nt)
     y
 end
 
@@ -996,10 +979,8 @@ scale!!(y::AbstractArray, ::EuclideanGeometry, a) = (y .*= a; y)
 scale!!(y::LiftVector, ::LiftGeometry, a) = (y.v .*= a; y)
 scale!!(y::AbstractMatrix, ::AmbientGeometry, a) = (y .*= a; y)
 function scale!!(y, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, a) where {K}
-    y_nt = _check_tree_container(K, y)
-    for k in K
-        scale!!(getfield(y_nt, k), getfield(geo.leaves, k), a)
-    end
+    y_nt = _check_tree_container(Val(K), y)
+    _tree_foreach((yᵢ, gᵢ) -> scale!!(yᵢ, gᵢ, a), Val(K), y_nt, geo.leaves)
     y
 end
 
@@ -1016,10 +997,8 @@ function copy!!(dest::AbstractMatrix, ::AmbientGeometry, src::AbstractMatrix)
     (copyto!(dest, src); dest)
 end
 function copy!!(dest, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, src) where {K}
-    dest_nt = _check_tree_container(K, dest)
-    src_nt = _check_tree_container(K, src)
-    for k in K
-        copy!!(getfield(dest_nt, k), getfield(geo.leaves, k), getfield(src_nt, k))
-    end
+    dest_nt = _check_tree_container(Val(K), dest)
+    src_nt = _check_tree_container(Val(K), src)
+    _tree_foreach(copy!!, Val(K), dest_nt, geo.leaves, src_nt)
     dest
 end

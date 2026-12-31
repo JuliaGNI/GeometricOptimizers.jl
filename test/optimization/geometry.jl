@@ -149,7 +149,7 @@ end
         @testset "$rep" for rep in reps_for(MT)
             geo = geometry(Y, rep)
 
-            # MU5: point threads rng and does not perturb Random.default_rng()
+            # `point` threads `rng` and does not perturb `Random.default_rng()`
             Random.seed!(777)
             ref_draws = (rand(), rand())
             Random.seed!(777)
@@ -200,11 +200,11 @@ end
             @test riemannian_norm(geo, pt1, ξ) ≈ sqrt(max(zero(T), expected_inner_self)) rtol = 32 *
                                                                                                 eps(T)
 
-            # MU7: keeps_inner contract
+            # `keeps_inner` contract
             expected_keeps = rep isa Lift || rep.transport isa RotationTransport
             @test keeps_inner(geo) === expected_keeps
 
-            # retract!!, transport!!, and MU6 slope vs central finite differences
+            # `retract!!`, `transport!!`, and `slope` vs central finite differences
             ξ_dir = copy!!(zero_vector(geo, pt1), geo, ξ)
             ξ_norm = riemannian_norm(geo, pt1, ξ_dir)
             if ξ_norm > zero(T)
@@ -323,14 +323,14 @@ end
     end
 end
 
-@testset "Host allocations: drift and _dense_skew! on LiftVector (MU8), $T" for T in REAL_ELTYPES
+@testset "Host allocations: drift and _dense_skew! on LiftVector, $T" for T in REAL_ELTYPES
     Y = rand(Xoshiro(41), StiefelManifold{T}, 6, 3)
     for rep in (Lift(; retraction = Cayley()), Ambient())
         geo = geometry(Y, rep)
         pt = point(geo, Y, Xoshiro(41))
         @test min_allocated(drift, geo, pt) == 0
     end
-    # MU8: _dense_skew! on LiftVector's SubArray SkewSymMatrix allocates 0 bytes on CPU
+    # `_dense_skew!` on `LiftVector`'s `SubArray` `SkewSymMatrix` allocates 0 bytes on CPU
     geo_l = geometry(Y, Lift(; retraction = Cayley()))
     pt_l = point(geo_l, Y, Xoshiro(41))
     ξ_l = gradient_rep!!(zero_vector(geo_l, pt_l), geo_l, pt_l, T.(randn(Xoshiro(42), 6, 3)))
@@ -342,7 +342,7 @@ end
     @test min_allocated(collect, T[1, 2]) > 0
 end
 
-@testset "TreeGeometry: nested NetworkParameters, key-order pairing (MU9, MU10), $T" for T in REAL_ELTYPES
+@testset "TreeGeometry: nested NetworkParameters, key-order pairing, $T" for T in REAL_ELTYPES
     rng = Xoshiro(51)
     Y = rand(rng, StiefelManifold{T}, 6, 3)
     Z = rand(rng, GrassmannManifold{T}, 5, 2)
@@ -368,7 +368,7 @@ end
         GW = T.(randn(rng, 4, 3))
         Gv = T.(randn(rng, 3))
         G_canon = NetworkParameters((layer1 = (Y = GY, Z = GZ), layer2 = (W = GW, v = Gv)))
-        # Swapped key order at both top level and nested level (MU9)
+        # Swapped key order at both top level and nested level
         G_swapped = NetworkParameters((
             layer2 = (v = Gv, W = GW), layer1 = (Z = GZ, Y = GY)))
 
@@ -402,7 +402,7 @@ end
             αmax(geo_W, pt.layer2.W, ξW), αmax(geo_v, pt.layer2.v, ξv))
         @test αmax(geo, pt, ξ1) ≈ expected_αmax rtol = 8 * eps(T)
 
-        # MU10: drift is maximum (not sum, not zero) over leaves
+        # `drift` is the maximum (not sum, not zero) over leaves
         Y_d = StiefelManifold(Y.A .+ T(1e-3) .* T.(randn(rng, 6, 3)))
         Z_d = GrassmannManifold(Z.A .+ T(3e-3) .* T.(randn(rng, 5, 2)))
         ps_d = NetworkParameters((layer1 = (Y = Y_d, Z = Z_d), layer2 = (W = W, v = v)))
@@ -461,7 +461,7 @@ end
     end
 end
 
-@testset "Underflow/overflow-free riemannian_norm (MU11, MU12), $T" for T in REAL_ELTYPES
+@testset "Underflow/overflow-free riemannian_norm, $T" for T in REAL_ELTYPES
     rng = Xoshiro(61)
     Y = rand(rng, StiefelManifold{T}, 6, 3)
     Z = rand(rng, GrassmannManifold{T}, 6, 3)
@@ -520,7 +520,7 @@ end
     end
 end
 
-@testset "JLArray geometry under allowscalar(false) (MU18), $T" for T in REAL_ELTYPES
+@testset "JLArray geometry under allowscalar(false), $T" for T in REAL_ELTYPES
     rng = Xoshiro(71)
     Y_h = rand(rng, StiefelManifold{T}, 6, 3)
     Z_h = rand(rng, GrassmannManifold{T}, 5, 2)

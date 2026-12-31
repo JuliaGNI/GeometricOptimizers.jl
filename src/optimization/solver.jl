@@ -27,7 +27,7 @@ gradient; the preparation of an automatic gradient by another backend than `Auto
 the objective.
 
 `x₀` is a plain `AbstractArray`, a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a
-[`NetworkParameters`](@ref) tree of them with a uniform concrete floating-point element type and
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them with a uniform concrete floating-point element type and
 backend; any other start raises an `ArgumentError`. On a manifold in
 [`GeometricOptimizers.Lift`](@ref), `rng` is threaded into [`GlobalSection`](@ref) without
 perturbing `Random.default_rng()`. The stop tests are `options`, an

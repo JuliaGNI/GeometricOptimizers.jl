@@ -7,7 +7,7 @@ CurrentModule = GeometricOptimizers
 An [`OptimizationProblem`](@ref) is the minimisation of a function `f(x, p)` over an iterate `x`,
 with parameters `p`. It holds the functions alone: the start, the method and the parameters are
 arguments of the solve. Supported starts are plain `AbstractArray`s, [`StiefelManifold`](@ref) and
-[`GrassmannManifold`](@ref) points, and [`NetworkParameters`](@ref) trees of them with a uniform
+[`GrassmannManifold`](@ref) points, and [`NeuralNetworkParameters.NetworkParameters`](@extref) trees of them with a uniform
 concrete floating-point element type and backend.
 
 ```@example problem
@@ -36,11 +36,11 @@ The gradient can have one of four forms:
 `AutoForwardDiff()` runs on the host and supports plain host arrays as well as host
 [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) starts (differentiating with respect to
 the underlying matrix `Y.A` into a plain Euclidean gradient buffer `g`). A start on a device or a
-[`NetworkParameters`](@ref) tree needs `gradient` or `value_and_gradient`.
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree needs `gradient` or `value_and_gradient`.
 
 ## Manifolds, parameter trees and representations
 
-On a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a [`NetworkParameters`](@ref)
+On a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a [`NeuralNetworkParameters.NetworkParameters`](@extref)
 tree containing them, `gradient(g, x, p)` writes the **Euclidean** gradient into `g` (a plain matrix
 of the shape of `x.A` for a manifold, or a `NetworkParameters` of plain arrays with the same keys
 for a tree). The solve core converts it into the Riemannian gradient internally through the geometry
@@ -67,7 +67,7 @@ In exact arithmetic, `Lift(; retraction = Cayley())` and
 
 `status.drift` reports the distance of the iterate from its manifold constraint: `0` on vector
 spaces, ``\|Y^T Y - I\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the
-maximum across leaves on a [`NetworkParameters`](@ref) tree.
+maximum across leaves on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree.
 
 By default (`reorthonormalize_every = 0`), the solver never silently projects an iterate back onto
 its manifold. Setting `reorthonormalize_every = m` (`m > 0`) in

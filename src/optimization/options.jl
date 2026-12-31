@@ -131,7 +131,7 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
 - `stepnorm`: the length of the last step, 0 before the first one.
 - `drift`: the distance of the iterate from its manifold constraint (`0` on vector spaces,
   ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the
-  maximum across leaves on a [`NetworkParameters`](@ref) tree).
+  maximum across leaves on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree).
 """
 struct OptimizationStatus{T <: AbstractFloat}
     code::ReturnCode

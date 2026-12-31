@@ -9,7 +9,7 @@ functions and an automatic-differentiation backend, and no array, parameter or c
 - `f(x, p)` returns the value, which is converted to the element type of `x`.
 - `gradient(g, x, p)` writes the Euclidean gradient at `x` into `g`. Its return value is not read.
   On a [`StiefelManifold`](@ref) or [`GrassmannManifold`](@ref), `g` is a plain matrix of the shape
-  of `x.A`; on a [`NetworkParameters`](@ref) tree, `g` is a `NetworkParameters` of plain arrays with
+  of `x.A`; on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree, `g` is a `NetworkParameters` of plain arrays with
   the same keys. `gradient` can also be a backend of `ADTypes`, which differentiates `f` through
   `DifferentiationInterface`.
 - `value_and_gradient(g, x, p)` writes the Euclidean gradient into `g` and returns the value, for an
@@ -17,7 +17,7 @@ functions and an automatic-differentiation backend, and no array, parameter or c
 
 With neither keyword the gradient comes from `AutoForwardDiff()`, which supports host arrays and
 host [`StiefelManifold`](@ref)/[`GrassmannManifold`](@ref) starts. A start on a device or a
-[`NetworkParameters`](@ref) tree has no `AutoForwardDiff()` gradient and needs one of the two
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree has no `AutoForwardDiff()` gradient and needs one of the two
 keywords.
 
 `f`, `gradient` and `value_and_gradient` are functions of their arguments. A solve keeps the value and
@@ -126,7 +126,7 @@ const UNSUPPORTED_START = "a start is an `AbstractArray`, a `StiefelManifold`, a
 
 Raise an `ArgumentError` for a start that the solve core does not support. Supported starts are
 plain `AbstractArray`s, [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) points, and
-[`NetworkParameters`](@ref) trees whose leaves are strided `AbstractArray`s, `StiefelManifold`s or
+[`NeuralNetworkParameters.NetworkParameters`](@extref) trees whose leaves are strided `AbstractArray`s, `StiefelManifold`s or
 `GrassmannManifold`s sharing one concrete `AbstractFloat` element type and one backend.
 [`SymplecticStiefelManifold`](@ref), [`BiorthogonalManifold`](@ref),
 [`GeometricOptimizers.VectorStorageMatrix`](@ref), [`AbstractLieAlgHorMatrix`](@ref), scalar
