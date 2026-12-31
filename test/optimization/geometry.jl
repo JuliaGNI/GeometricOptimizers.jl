@@ -871,6 +871,66 @@ end
             end
         end
     end
+
+    # Numerically singular finite Cayley matrices on Lift(; retraction = Cayley()) (skew-only A
+    # swamping the identity block) return NaN instead of throwing SingularException, and normal
+    # host retract!! / slope allocate 0 bytes.
+    s_sing = T === Float32 ? T(1e10) : T(1e75)
+    for (N, n) in ((6, 3), (4, 3), (3, 3))
+        Y_id = StiefelManifold(Matrix{T}(I, N, n))
+        geo_l = geometry(Y_id, Lift(; retraction = Cayley()))
+        pt_l = point(geo_l, Y_id, Xoshiro(113))
+        ξ_skew = zero_vector(geo_l, pt_l)
+        ξ_skew.D.A.S .= one(T)
+        ξ_scaled = copy!!(zero_vector(geo_l, pt_l), geo_l, ξ_skew)
+        scale!!(ξ_scaled, geo_l, s_sing)
+        G_id = copy(Y_id.A)
+
+        y_l = point(geo_l, Y_id, Xoshiro(113))
+        retract!!(y_l, geo_l, pt_l, ξ_skew, s_sing)
+        @test all(isnan, y_l.Y.A)
+        @test isempty(y_l.λ) || all(isnan, y_l.λ)
+
+        y_l2 = point(geo_l, Y_id, Xoshiro(113))
+        retract!!(y_l2, geo_l, pt_l, ξ_scaled, one(T))
+        @test all(isnan, y_l2.Y.A)
+        @test isempty(y_l2.λ) || all(isnan, y_l2.λ)
+
+        sl_s1 = slope(geo_l, pt_l, ξ_skew, s_sing, pt_l, G_id)
+        sl_s2 = slope(geo_l, pt_l, ξ_scaled, one(T), pt_l, G_id)
+        @test sl_s1 isa T && isnan(sl_s1)
+        @test sl_s2 isa T && isnan(sl_s2)
+
+        G_n = T.(randn(Xoshiro(114 + N), N, n))
+        ξ_n = gradient_rep!!(zero_vector(geo_l, pt_l), geo_l, pt_l, G_n)
+        y_n = point(geo_l, Y_id, Xoshiro(113))
+        @test min_allocated(retract!!, y_n, geo_l, pt_l, ξ_n, T(0.25)) == 0
+        @test min_allocated(slope, geo_l, pt_l, ξ_n, T(0.25), y_n, G_n) == 0
+    end
+
+    # Singular finite Cayley Lift on BigFloat exercises the generic `lu!(; check = false)` fallback
+    if T === Float64
+        Y_bf_id = StiefelManifold(Matrix{BigFloat}(I, 4, 3))
+        geo_bf_l = geometry(Y_bf_id, Lift(; retraction = Cayley()))
+        pt_bf_l = point(geo_bf_l, Y_bf_id, Xoshiro(115))
+        ξ_bf_s = zero_vector(geo_bf_l, pt_bf_l)
+        ξ_bf_s.D.A.S .= one(BigFloat)
+        s_bf = BigFloat(10)^100
+        y_bf_l = point(geo_bf_l, Y_bf_id, Xoshiro(115))
+        retract!!(y_bf_l, geo_bf_l, pt_bf_l, ξ_bf_s, s_bf)
+        @test all(isnan, y_bf_l.Y.A)
+        @test all(isnan, y_bf_l.λ)
+        # Grassmann BigFloat singular slope also exercises generic `_checked_cayley_differential!`
+        Y_bf_g = GrassmannManifold(Matrix{BigFloat}(I, 4, 2))
+        geo_bf_g = geometry(Y_bf_g, Lift(; retraction = Cayley()))
+        pt_bf_g = point(geo_bf_g, Y_bf_g, Xoshiro(116))
+        ξ_bf_g = zero_vector(geo_bf_g, pt_bf_g)
+        ξ_bf_g.D.B .= one(BigFloat)
+        y_bf_g = point(geo_bf_g, Y_bf_g, Xoshiro(116))
+        retract!!(y_bf_g, geo_bf_g, pt_bf_g, ξ_bf_g, BigFloat(0.1))
+        sl_bf_g = slope(geo_bf_g, pt_bf_g, ξ_bf_g, BigFloat(0.1), y_bf_g, copy(Y_bf_g.A))
+        @test sl_bf_g isa BigFloat && isfinite(sl_bf_g)
+    end
 end
 
 @testset "BigFloat LiftGeometry on StiefelManifold" begin
@@ -921,18 +981,31 @@ end
     @test isinf(inner_huge_self) && inner_huge_self > zero(T)
     @test inner(geo, pt, ξ_huge, η_tiny) ≈ ref_inner rtol = 32 * eps(T)
 
-    # Representable mixed-scale and near-floatmax pairings are preserved by the direct fast path
-    Y_e1 = StiefelManifold(reshape(T[1, 0, 0], 3, 1))
-    geo_e1 = geometry(Y_e1, Ambient(; metric = CanonicalMetric()))
-    big_mix = T === Float32 ? T(1e20) : T(1e200)
-    small_mix = one(T) / big_mix
-    @test inner(geo_e1, Y_e1, reshape(T[0, big_mix, small_mix], 3, 1),
-        reshape(T[0, small_mix, big_mix], 3, 1)) ≈ T(2) rtol = 8 * eps(T)
-    near_max = T === Float32 ? T(2.5e38) : T(1.5e308)
-    near_min = one(T) / (T === Float32 ? T(1e38) : T(1e308))
-    @test inner(geo_e1, Y_e1, reshape(T[0, near_max, near_max], 3, 1),
-        reshape(T[0, near_min, near_min], 3, 1)) ≈ T(2) * (near_max * near_min) rtol = 8 *
-                                                                                       eps(T)
+    # Representable mixed-scale and near-floatmax pairings are preserved by the direct fast path,
+    # including zero-step slope, near-floatmax self-inner (+Inf), and NaN iterate with zero tangent.
+    x_e1 = StiefelManifold(reshape(T[1, 0, 0], 3, 1))
+    geo_e1 = geometry(x_e1, Ambient(; metric = CanonicalMetric()))
+    big = T === Float32 ? T(1e25) : T(1e200)
+    ξ_mix = reshape(T[0, big, inv(big)], 3, 1)
+    η_mix = reshape(T[0, inv(big), big], 3, 1)
+    @test inner(geo_e1, x_e1, ξ_mix, η_mix) ≈ T(2) rtol = 8 * eps(T)
+    @test slope(geo_e1, x_e1, ξ_mix, zero(T), x_e1, η_mix) ≈ T(2) rtol = 8 * eps(T)
+
+    hmax = T === Float32 ? T(2.5e38) : T(1.5e308)
+    tiny = one(T) / (T === Float32 ? T(1e38) : T(1e308))
+    ξ_hmax = reshape(T[0, hmax, hmax], 3, 1)
+    η_tiny = reshape(T[0, tiny, tiny], 3, 1)
+    expected_hmax_pair = T(2) * (hmax * tiny)
+    @test inner(geo_e1, x_e1, ξ_hmax, η_tiny) ≈ expected_hmax_pair rtol = 8 * eps(T)
+    @test slope(geo_e1, x_e1, ξ_hmax, zero(T), x_e1, η_tiny) ≈ expected_hmax_pair rtol = 8 *
+                                                                                         eps(T)
+    inner_hmax_self = inner(geo_e1, x_e1, ξ_hmax, ξ_hmax)
+    @test isinf(inner_hmax_self) && inner_hmax_self > zero(T)
+
+    Y_nan3 = StiefelManifold(fill(T(NaN), 3, 1))
+    z3 = zeros(T, 3, 1)
+    @test isnan(inner(geo_e1, Y_nan3, z3, z3))
+    @test isnan(inner(geo_e1, Y_nan3, z3, η_mix))
 
     # Zero and non-finite inputs to canonical inner
     z = zero_vector(geo, pt)
@@ -945,6 +1018,16 @@ end
         @test isnan(inner(geo, pt, ξ, ξ_bad))
         @test isnan(inner(geo, pt, z, ξ_bad))
     end
+
+    # Off-manifold 2x-scaled StiefelManifold: canonical inner stays bilinear (negative on range(Y))
+    # while riemannian_norm clamps negative radicands to zero without throwing DomainError.
+    Y_2x = StiefelManifold(T(2) .* Y.A)
+    A_skew = T[0 1 -2; -1 0 3; 2 -3 0]
+    ξ_col = Y.A * A_skew
+    in_2x = inner(geo, Y_2x, ξ_col, ξ_col)
+    @test isfinite(in_2x) && in_2x < zero(T)
+    @test in_2x ≈ -T(dot(ξ_col, ξ_col)) rtol = 32 * eps(T)
+    @test riemannian_norm(geo, Y_2x, ξ_col) === zero(T)
 
     # Scaled _orthonormality_drift at near-overflow finite scale and above sqrt(floatmax)
     mid = T === Float32 ? T(1.2e19) : T(6e153)
@@ -975,6 +1058,16 @@ end
                                                                                         eps(T)
     d_jl_huge = inner(geo_jl, Y_jl, huge .* ξ_jl, huge .* ξ_jl)
     @test isinf(d_jl_huge) && d_jl_huge > zero(T)
+    x_e1_jl = StiefelManifold(JLArray(copy(x_e1.A)))
+    geo_e1_jl = geometry(x_e1_jl, Ambient(; metric = CanonicalMetric()))
+    @test inner(geo_e1_jl, x_e1_jl, JLArray(copy(ξ_mix)), JLArray(copy(η_mix))) ≈ T(2) rtol = 32 *
+                                                                                              eps(T)
+    @test inner(geo_e1_jl, x_e1_jl, JLArray(copy(ξ_hmax)), JLArray(copy(η_tiny))) ≈
+          expected_hmax_pair rtol = 32 * eps(T)
+    d_jl_hmax = inner(geo_e1_jl, x_e1_jl, JLArray(copy(ξ_hmax)), JLArray(copy(ξ_hmax)))
+    @test isinf(d_jl_hmax) && d_jl_hmax > zero(T)
+    @test isnan(inner(geo_e1_jl, StiefelManifold(JLArray(copy(Y_nan3.A))),
+        JLArray(copy(z3)), JLArray(copy(z3))))
     @test drift(geo_jl, Y_jl) ≤ 100 * eps(T)
     @test drift(geo_jl, StiefelManifold(mid .* Y_jl.A)) ≈ sqrt(T(3)) * (mid * mid) rtol = 32 *
                                                                                           eps(T)
