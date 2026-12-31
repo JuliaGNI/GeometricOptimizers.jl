@@ -56,14 +56,6 @@ struct Ambient{M <: StiefelMetric, TR <: AbstractVectorTransport} <: Representat
     end
 end
 
-# Backend allocation helper: uses plain `zeros` on `CPU` (supporting `BigFloat` and avoiding
-# kernel-launch overhead) and `KernelAbstractions.zeros` on device backends.
-_geo_zeros(::CPU, ::Type{T}, dims::Integer...) where {T} = zeros(T, dims...)
-function _geo_zeros(backend::KernelAbstractions.Backend, ::Type{T},
-        dims::Integer...) where {T}
-    KernelAbstractions.zeros(backend, T, dims...)
-end
-
 _geo_backend(::Array) = CPU()
 _geo_backend(x::AbstractArray) = KernelAbstractions.get_backend(x)
 _geo_backend(x::Manifold) = _geo_backend(x.A)
@@ -113,14 +105,14 @@ end
 function _lift_vector(
         backend, ::Type{<:StiefelManifold}, ::Type{T}, N::Int, n::Int) where {T}
     len = n * (n - 1) ÷ 2 + (N - n) * n
-    v = _geo_zeros(backend, T, len)
+    v = _backend_zeros(backend, T, len)
     LiftVector(v, StiefelLieAlgHorMatrix(v, N, n))
 end
 
 function _lift_vector(
         backend, ::Type{<:GrassmannManifold}, ::Type{T}, N::Int, n::Int) where {T}
     len = (N - n) * n
-    v = _geo_zeros(backend, T, len)
+    v = _backend_zeros(backend, T, len)
     LiftVector(v, GrassmannLieAlgHorMatrix(reshape(v, N - n, n), N, n))
 end
 
@@ -286,8 +278,8 @@ function geometry(Y::MT,
     backend = _geo_backend(Y)
     ws = RetractionWorkspace(backend, T, N, n, rep.retraction)
     AT = typeof(ws.unit)
-    Δ = _geo_zeros(backend, T, N, n)
-    S = _geo_zeros(backend, T, n, n)
+    Δ = _backend_zeros(backend, T, N, n)
+    S = _backend_zeros(backend, T, n, n)
     scaled = _lift_vector(backend, MT, T, N, n)
     diff = _lift_vector(backend, MT, T, N, n)
     grad_tmp = _lift_vector(backend, MT, T, N, n)
@@ -312,11 +304,11 @@ function geometry(Y::MT,
     ws = DirectCayleyWorkspace(Y)
     slope_ws = DirectCayleyWorkspace(Y)
     AT = typeof(ws.Y_out)
-    scaled = _geo_zeros(backend, T, N, n)
-    slope_scaled = _geo_zeros(backend, T, N, n)
-    vel = _geo_zeros(backend, T, N, n)
-    grad_tmp = _geo_zeros(backend, T, N, n)
-    S = _geo_zeros(backend, T, n, n)
+    scaled = _backend_zeros(backend, T, N, n)
+    slope_scaled = _backend_zeros(backend, T, N, n)
+    vel = _backend_zeros(backend, T, N, n)
+    grad_tmp = _backend_zeros(backend, T, N, n)
+    S = _backend_zeros(backend, T, n, n)
     AmbientGeometry{MT, T, typeof(rep.metric), typeof(rep.transport), AT}(
         rep.metric, rep.transport, ws, slope_ws, scaled, slope_scaled, vel, grad_tmp, S)
 end
@@ -411,11 +403,8 @@ function _lift_point(geo::LiftGeometry{MT, T}, Y, rng::AbstractRNG) where {MT, T
     if all(isfinite, Y_owned.A) && isfinite(_orthonormality_drift(geo.S, Y_owned.A))
         return GlobalSection(rng, Y_owned)
     end
-    Y_zero = _wrap_manifold(Y, fill!(similar(Y_owned.A), zero(T)))
-    Λ = GlobalSection(Random.Xoshiro(0), Y_zero)
-    copyto!(Λ.Y.A, Y_owned.A)
-    fill!(Λ.λ, T(NaN))
-    Λ
+    λ = fill!(similar(Y_owned.A, geo.ws.N, geo.ws.N - geo.ws.n), T(NaN))
+    _global_section_unchecked(Y_owned, λ)
 end
 
 function point(geo::LiftGeometry{<:StiefelManifold, T}, Y::StiefelManifold{T},
@@ -451,12 +440,12 @@ end
 # Allocate an independent scratch point buffer of the exact same concrete type as `pt`, without
 # drawing from the caller's `rng` or `Random.default_rng()`.
 _alloc_point_like(::EuclideanGeometry, pt::AbstractArray) = similar(pt)
-function _alloc_point_like(::LiftGeometry{MT, T}, pt::GlobalSection) where {MT, T}
-    Y_zero = _wrap_manifold(pt.Y, fill!(similar(pt.Y.A), zero(T)))
-    Λ = GlobalSection(Random.Xoshiro(0), Y_zero)
-    copyto!(Λ.Y.A, pt.Y.A)
-    copyto!(Λ.λ, pt.λ)
-    Λ
+function _alloc_point_like(::LiftGeometry, pt::GlobalSection)
+    Y_buf = _wrap_manifold(pt.Y, similar(pt.Y.A))
+    copyto!(Y_buf.A, pt.Y.A)
+    λ_buf = similar(pt.λ)
+    copyto!(λ_buf, pt.λ)
+    _global_section_unchecked(Y_buf, λ_buf)
 end
 function _alloc_point_like(::AmbientGeometry, pt::Union{StiefelManifold, GrassmannManifold})
     _wrap_manifold(pt, similar(pt.A))
@@ -646,7 +635,7 @@ function zero_vector(geo::LiftGeometry{MT, T}, x) where {MT, T}
 end
 function zero_vector(geo::AmbientGeometry{MT, T}, x) where {MT, T}
     N, n = size(geo.ws.Y_out)
-    _geo_zeros(_geo_backend(geo.S), T, N, n)
+    _backend_zeros(_geo_backend(geo.S), T, N, n)
 end
 function zero_vector(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
     nt = _check_tree_container(Val(K), x)
@@ -725,9 +714,9 @@ function gradient_rep!!(ξ::AbstractMatrix, geo::AmbientGeometry{MT, T},
         rgrad!(ξ, geo.S, x, G)
     else
         mul!(geo.S, x.A', G)
-        geo.slope_ws.A .= (geo.S .+ geo.S') ./ 2
+        geo.ws.A .= (geo.S .+ geo.S') ./ 2
         copyto!(ξ, G)
-        mul!(ξ, x.A, geo.slope_ws.A, -one(T), one(T))
+        mul!(ξ, x.A, geo.ws.A, -one(T), one(T))
     end
     ξ
 end
@@ -750,7 +739,9 @@ end
 """
     inner(geo, x, ξ, η)
 
-The Riemannian inner product at `x` of the tangent vectors `ξ` and `η` under `geo`.
+The Riemannian inner product at `x` of the tangent vectors `ξ` and `η` under `geo`. Evaluates the
+metric bilinear form directly; off the Stiefel manifold (for example, at a scaled iterate with
+`Y'Y ≄ I`), the canonical form can be negative.
 """
 inner(::EuclideanGeometry{T}, x::AbstractArray, ξ, η) where {T} = T(dot(ξ, η))
 function inner(::LiftGeometry{MT, T}, x, ξ::LiftVector, η::LiftVector) where {MT, T}
@@ -760,8 +751,32 @@ function inner(geo::AmbientGeometry{MT, T}, x::StiefelManifold, ξ::AbstractMatr
         η::AbstractMatrix) where {MT, T}
     if geo.metric isa CanonicalMetric
         mul!(geo.S, x.A', ξ)
-        mul!(geo.slope_ws.A, x.A', η)
-        return T(dot(ξ, η) - dot(geo.S, geo.slope_ws.A) / 2)
+        if ξ === η
+            val = T(dot(ξ, ξ) - dot(geo.S, geo.S) / 2)
+        else
+            mul!(geo.ws.A, x.A', η)
+            val = T(dot(ξ, η) - dot(geo.S, geo.ws.A) / 2)
+        end
+        isfinite(val) && return val
+        (all(isfinite, x.A) && all(isfinite, ξ) && (ξ === η || all(isfinite, η))) ||
+            return T(NaN)
+        mξ = T(maximum(abs, ξ))
+        mη = ξ === η ? mξ : T(maximum(abs, η))
+        (iszero(mξ) || iszero(mη)) && return zero(T)
+        u = geo.ws.Y_out
+        u .= ξ ./ mξ
+        mul!(geo.S, x.A', u)
+        if ξ === η
+            c = T(dot(u, u)) - T(dot(geo.S, geo.S)) / 2
+        else
+            v = @view geo.ws.U_Ξ[:, 1:size(ξ, 2)]
+            v .= η ./ mη
+            mul!(geo.ws.A, x.A', v)
+            c = T(dot(u, v)) - T(dot(geo.S, geo.ws.A)) / 2
+        end
+        iszero(c) && return zero(T)
+        p = mξ * mη
+        return isfinite(p) && !iszero(p) ? T(p * c) : T((mξ * c) * mη)
     end
     T(dot(ξ, η))
 end
@@ -780,8 +795,9 @@ end
     riemannian_norm(geo, x, ξ)
 
 The Riemannian norm ``\\sqrt{\\langle\\xi, \\xi\\rangle_x}`` under `geo`, computed without
-intermediate squaring underflow or overflow. Returns `zero(T)` on a zero vector and `NaN`/`Inf`
-on a non-finite input.
+intermediate squaring underflow or overflow. Returns `zero(T)` on a zero vector, clamps negative
+off-manifold canonical-metric radicands to `zero(T)`, and returns `NaN`/`Inf` on a non-finite
+input.
 """
 riemannian_norm(::EuclideanGeometry{T}, x::AbstractArray, ξ) where {T} = T(norm(ξ))
 riemannian_norm(::LiftGeometry{MT, T}, x, ξ::LiftVector) where {MT, T} = T(norm(ξ.v))
@@ -840,9 +856,40 @@ function retract!!(y::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ξ, 
     (y, nothing)
 end
 
+function _checked_cayley_system!(ws::DirectCayleyWorkspace{T},
+        Y::Union{StiefelManifold{T}, GrassmannManifold{T}},
+        Δ::AbstractMatrix{T}) where {T}
+    _cayley_factors!(ws.U, ws.Vᵗ, ws.YᵀX, ws.A, Y, Δ)
+    mul!(ws.M₂ₖ, ws.Vᵗ', ws.U, -one(T) / 2, zero(T))
+    view(ws.M₂ₖ, LinearAlgebra.diagind(ws.M₂ₖ)) .+= one(T)
+    if !(all(isfinite, Δ) && all(isfinite, Y.A) && all(isfinite, ws.M₂ₖ))
+        return nothing
+    end
+    F = LinearAlgebra.lu!(ws.M₂ₖ; check = false)
+    issuccess(F) ? F : nothing
+end
+
 function retract!!(y::GlobalSection, geo::LiftGeometry{MT, T}, x::GlobalSection,
         ξ::LiftVector, α) where {MT, T}
     geo.scaled.v .= T(α) .* ξ.v
+    if geo.retraction isa Cayley
+        if !(isfinite(α) && all(isfinite, geo.scaled.v) && all(isfinite, x.Y.A) &&
+             all(isfinite, x.λ)) ||
+           !_checked_cayley_retract_matrix!(geo.ws, geo.scaled.D)
+            fill!(y.Y.A, T(NaN))
+            fill!(y.λ, T(NaN))
+            return (y, nothing)
+        end
+        ws = geo.ws
+        N, n = geo.scaled.D.N, geo.scaled.D.n
+        @views begin
+            mul!(ws.product, x.Y.A, ws.retracted[1:n, :])
+            mul!(ws.product, x.λ, ws.retracted[(n + 1):N, :], one(T), one(T))
+            y.Y.A .= ws.product[:, 1:n]
+            y.λ .= ws.product[:, (n + 1):N]
+        end
+        return (y, nothing)
+    end
     _update_section!(geo.ws, y, x, geo.scaled.D, geo.retraction)
     (y, nothing)
 end
@@ -850,7 +897,15 @@ end
 function _ambient_retract!!(y, geo::AmbientGeometry{<:Any, T}, x, ξ::AbstractMatrix,
         α) where {T}
     geo.scaled .= T(α) .* ξ
-    F = _cayley_system!(geo.ws, x, geo.scaled)
+    F = isfinite(α) ? _checked_cayley_system!(geo.ws, x, geo.scaled) : nothing
+    if F === nothing
+        fill!(y.A, T(NaN))
+        fill!(geo.ws.U, T(NaN))
+        fill!(geo.ws.M₂ₖ, zero(T))
+        view(geo.ws.M₂ₖ, LinearAlgebra.diagind(geo.ws.M₂ₖ)) .+= one(T)
+        F_safe = LinearAlgebra.lu!(geo.ws.M₂ₖ; check = false)
+        return (y, AmbientStep(geo.scaled, F_safe))
+    end
     mul!(geo.ws.VY, geo.ws.Vᵗ', x.A)
     LinearAlgebra.ldiv!(F, geo.ws.VY)
     copyto!(geo.ws.Y_out, x.A)
@@ -888,6 +943,8 @@ transport!!(η::LiftVector, ::LiftGeometry, x, step, y) = η
 function transport!!(η::AbstractMatrix, geo::AmbientGeometry, x, step::AmbientStep, y)
     if geo.transport isa RotationTransport
         _rotation_transport!(η, geo.ws, step.F, η)
+    elseif geo.transport isa DifferentiatedCayleyTransport
+        _differentiated_cayley_transport!(η, x, η, geo.ws, step.F)
     else
         _transport!(η, y, x, step.Δ, η, geo.transport, geo.ws)
     end
@@ -926,23 +983,32 @@ slope(::EuclideanGeometry{T}, x::AbstractArray, ξ, α, y, G) where {T} = T(dot(
 function slope(geo::LiftGeometry{MT, T}, x::GlobalSection, ξ::LiftVector, α,
         y::GlobalSection, G) where {MT, T}
     gradient_rep!!(geo.grad_tmp, geo, y, G)
-    all(isfinite, G) || return T(NaN)
+    (all(isfinite, G) && all(isfinite, y.Y.A) && all(isfinite, y.λ) &&
+     all(isfinite, ξ.v) && isfinite(α)) || return T(NaN)
     if geo.retraction isa Geodesic || iszero(α)
         return T(dot(geo.grad_tmp.v, ξ.v))
     end
-    retraction_differential!(geo.diff.D, geo.ws, geo.retraction, ξ.D, T(α))
+    if geo.retraction isa Cayley
+        _checked_cayley_differential!(geo.diff.D, geo.ws, ξ.D, T(α)) || return T(NaN)
+    else
+        retraction_differential!(geo.diff.D, geo.ws, geo.retraction, ξ.D, T(α))
+    end
+    all(isfinite, geo.diff.v) || return T(NaN)
     T(dot(geo.grad_tmp.v, geo.diff.v))
 end
 
 function slope(geo::AmbientGeometry{MT, T}, x, ξ::AbstractMatrix, α, y, G) where {MT, T}
     gradient_rep!!(geo.grad_tmp, geo, y, G)
-    all(isfinite, G) || return T(NaN)
+    (all(isfinite, G) && all(isfinite, y.A) && all(isfinite, x.A) &&
+     all(isfinite, ξ) && isfinite(α)) || return T(NaN)
     if iszero(α)
         return inner(geo, y, geo.grad_tmp, ξ)
     end
     geo.slope_scaled .= T(α) .* ξ
-    _transport!(geo.vel, y, x, geo.slope_scaled, ξ, DifferentiatedCayleyTransport(),
-        geo.slope_ws)
+    F = _checked_cayley_system!(geo.slope_ws, x, geo.slope_scaled)
+    F === nothing && return T(NaN)
+    _differentiated_cayley_transport!(geo.vel, x, ξ, geo.slope_ws, F)
+    all(isfinite, geo.vel) || return T(NaN)
     inner(geo, y, geo.grad_tmp, geo.vel)
 end
 
@@ -987,6 +1053,16 @@ maximum across leaves on a parameter tree.
 drift(::EuclideanGeometry{T}, x::AbstractArray) where {T} = zero(T)
 
 function _orthonormality_drift(S::AbstractMatrix{T}, A::AbstractMatrix{T}) where {T}
+    isempty(A) && return zero(T)
+    m = maximum(abs, A)
+    isfinite(m) || return T(m)
+    if m > sqrt(floatmax(T) / T(size(A, 1))) / T(2)
+        B = A ./ m
+        mul!(S, B', B)
+        inv_m = inv(m)
+        view(S, LinearAlgebra.diagind(S)) .-= inv_m * inv_m
+        return T(m * (m * T(norm(S))))
+    end
     mul!(S, A', A)
     view(S, LinearAlgebra.diagind(S)) .-= one(T)
     T(norm(S))

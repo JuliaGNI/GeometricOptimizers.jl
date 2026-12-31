@@ -1,3 +1,11 @@
+# Backend allocation helper: uses plain `zeros` on `CPU` (supporting `BigFloat` and avoiding
+# kernel-launch overhead) and `KernelAbstractions.zeros` on device backends.
+_backend_zeros(::CPU, ::Type{T}, dims::Integer...) where {T} = zeros(T, dims...)
+function _backend_zeros(backend::KernelAbstractions.Backend, ::Type{T},
+        dims::Integer...) where {T}
+    KernelAbstractions.zeros(backend, T, dims...)
+end
+
 @doc raw"""
     RetractionWorkspace(x::Manifold, retraction = nothing)
     RetractionWorkspace(backend, T, N, n, retraction = nothing)
@@ -85,13 +93,13 @@ struct RetractionWorkspace{T, AT <: AbstractMatrix{T}}
             backend::KernelAbstractions.Backend, ::Type{T}, N::Integer, n::Integer,
             retraction = nothing) where {T}
         unit = unit_matrix(backend, T, n)
-        B̂ = KernelAbstractions.zeros(backend, T, N, 2n)
-        B̄ᵗ = KernelAbstractions.zeros(backend, T, 2n, N)
+        B̂ = _backend_zeros(backend, T, N, 2n)
+        B̄ᵗ = _backend_zeros(backend, T, 2n, N)
         𝕀_small2 = unit_matrix(backend, T, 2n)
 
         uses = _scratch_uses(retraction, typeof(unit))
         function sized(use, rows, cols)
-            KernelAbstractions.zeros(backend, T, use ? rows : 0, use ? cols : 0)
+            _backend_zeros(backend, T, use ? rows : 0, use ? cols : 0)
         end
         temporary(i) = sized(i ≤ uses.temporaries, 2n, 2n)
         augmented = sized(uses.augmented, 4n, 4n)
@@ -105,13 +113,13 @@ struct RetractionWorkspace{T, AT <: AbstractMatrix{T}}
         end
         uses.augmented && @views augmented[1:(2n), (2n + 1):(4n)] .= 𝕀_small2
 
-        small() = KernelAbstractions.zeros(backend, T, 2n, 2n)
+        small() = _backend_zeros(backend, T, 2n, 2n)
         new{T, typeof(unit)}(N, n, unit,
-            KernelAbstractions.zeros(backend, T, n, n), B̂, B̄ᵗ,
+            _backend_zeros(backend, T, n, n), B̂, B̄ᵗ,
             𝕀_small2, small(),
-            KernelAbstractions.zeros(backend, T, N, 2n), unit_matrix(backend, T, N),
-            KernelAbstractions.zeros(backend, T, N, N),
-            KernelAbstractions.zeros(backend, T, N, N),
+            _backend_zeros(backend, T, N, 2n), unit_matrix(backend, T, N),
+            _backend_zeros(backend, T, N, N),
+            _backend_zeros(backend, T, N, N),
             sized(uses.X, 2n, 2n), sized(uses.𝔄X, 2n, 2n), sized(uses.colsum, 1, 2n),
             temporary(1), temporary(2), temporary(3), temporary(4), temporary(5), temporary(6),
             temporary(7), temporary(8), augmented,
@@ -406,4 +414,114 @@ function _lu_solve!(M::Matrix{T}, ipiv::Vector{LinearAlgebra.BlasInt},
     _, _, info = LinearAlgebra.LAPACK.getrf!(M, ipiv)
     info > 0 && throw(LinearAlgebra.SingularException(info))
     LinearAlgebra.LAPACK.getrs!('N', M, ipiv, rhs)
+end
+
+function _checked_lu_solve!(M::Matrix{T}, ipiv::Vector{LinearAlgebra.BlasInt},
+        rhs::Matrix{T}) where {T <: LinearAlgebra.BlasFloat}
+    all(isfinite, M) || return false
+    _, _, info = LinearAlgebra.LAPACK.getrf!(M, ipiv)
+    info == 0 || return false
+    LinearAlgebra.LAPACK.getrs!('N', M, ipiv, rhs)
+    true
+end
+
+function _checked_cayley_retract_matrix!(ws::RetractionWorkspace{T, Matrix{T}},
+        B::AbstractLieAlgHorMatrix{T}) where {T <: LinearAlgebra.BlasFloat}
+    lift_factors!(ws, B)
+    copyto!(ws.M, ws.𝕀_small2)
+    mul!(ws.M, ws.B̄ᵗ, ws.B̂, -T(0.5), one(T))
+    all(isfinite, ws.M) || return false
+    _, _, info = LinearAlgebra.LAPACK.getrf!(ws.M, ws.ipiv)
+    info == 0 || return false
+    copyto!(ws.B̂C, ws.B̂)
+    LinearAlgebra.rdiv!(ws.B̂C, LinearAlgebra.LU(ws.M, ws.ipiv, info))
+    copyto!(ws.retracted, ws.𝕀_big)
+    mul!(ws.retracted, ws.B̂C, ws.B̄ᵗ, one(T), one(T))
+    all(isfinite, ws.retracted)
+end
+
+function _checked_cayley_retract_matrix!(ws::RetractionWorkspace{T},
+        B::AbstractLieAlgHorMatrix{T}) where {T}
+    lift_factors!(ws, B)
+    copyto!(ws.M, ws.𝕀_small2)
+    mul!(ws.M, ws.B̄ᵗ, ws.B̂, -T(0.5), one(T))
+    all(isfinite, ws.M) || return false
+    F = LinearAlgebra.lu!(ws.M; check = false)
+    issuccess(F) || return false
+    M_inv = LinearAlgebra.ldiv!(F, copy(ws.𝕀_small2))
+    mul!(ws.B̂C, ws.B̂, M_inv)
+    copyto!(ws.retracted, ws.𝕀_big)
+    mul!(ws.retracted, ws.B̂C, ws.B̄ᵗ, one(T), one(T))
+    all(isfinite, ws.retracted)
+end
+
+function _checked_cayley_differential!(
+        D::AbstractLieAlgHorMatrix{T}, ws::RetractionWorkspace{T, Matrix{T}},
+        B::AbstractLieAlgHorMatrix{T}, α) where {T <: LinearAlgebra.BlasFloat}
+    if iszero(α)
+        _copyto!(D, B)
+        return true
+    end
+
+    n = B.n
+    a = T(α) / 2
+    G, M, rhs = ws.X, ws.s₁, ws.rhs
+    lift_factors!(ws, B)
+    mul!(G, ws.B̄ᵗ, ws.B̂)
+
+    @views rhs .= a .* ws.B̄ᵗ[:, 1:n]
+    M .= ws.𝕀_small2 .- a .* G
+    _checked_lu_solve!(M, ws.ipiv, rhs) || return false
+    mul!(ws.w₁, ws.B̂, rhs)
+    @views ws.w₁[1:n, :] .+= ws.unit
+
+    mul!(rhs, ws.B̄ᵗ, ws.w₁)
+    mul!(ws.w₂, ws.B̂, rhs)
+
+    mul!(rhs, ws.B̄ᵗ, ws.w₂)
+    rhs .= a .* rhs
+    M .= ws.𝕀_small2 .+ a .* G
+    _checked_lu_solve!(M, ws.ipiv, rhs) || return false
+    mul!(ws.w₁, ws.B̂, rhs)
+    ws.w₂ .-= ws.w₁
+
+    lift_from_columns!(D, ws.w₂)
+    true
+end
+
+function _checked_cayley_differential!(D::AbstractLieAlgHorMatrix{T},
+        ws::RetractionWorkspace{T}, B::AbstractLieAlgHorMatrix{T}, α) where {T}
+    if iszero(α)
+        _copyto!(D, B)
+        return true
+    end
+
+    a = T(α) / 2
+    lift_factors!(ws, B)
+    mul!(ws.M, ws.B̄ᵗ, ws.B̂)
+    G = copy(ws.M)
+
+    ws.M .= ws.𝕀_small2 .- a .* G
+    all(isfinite, ws.M) || return false
+    F₁ = LinearAlgebra.lu!(ws.M; check = false)
+    issuccess(F₁) || return false
+    E = StiefelProjection(B)
+    rhs₁ = a * (ws.B̄ᵗ * E)
+    all(isfinite, rhs₁) || return false
+    LinearAlgebra.ldiv!(F₁, rhs₁)
+    w₁ = E + ws.B̂ * rhs₁
+    w₂ = ws.B̂ * (ws.B̄ᵗ * w₁)
+
+    ws.M .= ws.𝕀_small2 .+ a .* G
+    all(isfinite, ws.M) || return false
+    F₂ = LinearAlgebra.lu!(ws.M; check = false)
+    issuccess(F₂) || return false
+    rhs₂ = a * (ws.B̄ᵗ * w₂)
+    all(isfinite, rhs₂) || return false
+    LinearAlgebra.ldiv!(F₂, rhs₂)
+    V = w₂ - ws.B̂ * rhs₂
+    all(isfinite, V) || return false
+
+    _copyto!(D, lift_from_columns(B, V))
+    true
 end

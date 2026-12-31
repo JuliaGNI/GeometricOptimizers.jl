@@ -146,10 +146,9 @@ function _transport!(Ξ_out, Y_new::Union{StiefelManifold{T}, GrassmannManifold{
     _rotation_transport!(Ξ_out, ws, F, Ξ)
 end
 
-function _transport!(Ξ_out, Y_new::Union{StiefelManifold{T}, GrassmannManifold{T}},
-        Y::Union{StiefelManifold{T}, GrassmannManifold{T}}, Δ, Ξ,
-        ::DifferentiatedCayleyTransport, ws::DirectCayleyWorkspace{T}) where {T}
-    F = _cayley_system!(ws, Y, Δ)
+function _differentiated_cayley_transport!(Ξ_out::AbstractMatrix,
+        Y::Union{StiefelManifold{T}, GrassmannManifold{T}}, Ξ::AbstractMatrix,
+        ws::DirectCayleyWorkspace{T}, F) where {T}
     _cayley_factors!(ws.U_Ξ, ws.Vᵗ_Ξ, ws.YᵀX, ws.A, Y, Ξ)
     # `M₂ₖ⁻¹(VU_Ξ)`
     mul!(ws.VU_Ξ, ws.Vᵗ', ws.U_Ξ)
@@ -170,6 +169,13 @@ function _transport!(Ξ_out, Y_new::Union{StiefelManifold{T}, GrassmannManifold{
         mul!(Ξ_out, ws.Y_out, ws.YᵀX, -one(T), one(T))
     end
     Ξ_out
+end
+
+function _transport!(Ξ_out, Y_new::Union{StiefelManifold{T}, GrassmannManifold{T}},
+        Y::Union{StiefelManifold{T}, GrassmannManifold{T}}, Δ, Ξ,
+        ::DifferentiatedCayleyTransport, ws::DirectCayleyWorkspace{T}) where {T}
+    F = _cayley_system!(ws, Y, Δ)
+    _differentiated_cayley_transport!(Ξ_out, Y, Ξ, ws, F)
 end
 
 @doc raw"""
