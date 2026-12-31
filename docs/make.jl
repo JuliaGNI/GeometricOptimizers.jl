@@ -1,5 +1,4 @@
 using GeometricOptimizers
-using GeometricOptimizers: linesearch_problem
 using Documenter
 using DocumenterCitations
 using DocumenterInterLinks
