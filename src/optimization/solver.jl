@@ -42,12 +42,14 @@ function init(
     check_start(prob, x₀)
     T = _leaf_eltype(x₀)
     core = core_method(T, method)
+    _check_method_start(core, x₀)
     opts = _solve_options(T, options; kwargs...)
     geo = geometry(x₀, _method_representation(core))
     pt = point(geo, x₀, rng)
     x = _point_view(geo, pt)
+    ms = init_method_state(core, geo, pt)
     OptimizationSolver(
-        prob, core, opts, OptimizationState(geo, pt, prepare_gradient(prob, x, p)), p, rng)
+        prob, core, opts, OptimizationState(geo, pt, prepare_gradient(prob, x, p), ms), p, rng)
 end
 
 """
@@ -80,9 +82,10 @@ A second solve from a solution measures its gradient test against the small grad
 with `STALLED`; `g_abstol` avoids that.
 """
 function CommonSolve.solve!(solver::OptimizationSolver)
-    (; state, options) = solver
+    (; state, method, options) = solver
     state.iterations = state.f_calls = state.g_calls = state.linesearch_failures = 0
     state.stepnorm = zero(state.stepnorm)
+    reset_method!!(state, method)
     evaluate!!(solver)
     status = current_status(solver, SUCCESS)
     for _ in 1:(options.max_iterations)
@@ -205,9 +208,10 @@ function _check_parameters(
     nothing
 end
 
-function _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+function _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm, prev_ms)
     copy_point!!(state.pt, state.geo, prev_pt)
     _copy_euclidean!!(state.g, state.geo, prev_g)
+    _copy_method_state!!(state.method_state, prev_ms)
     state.f = prev_f
     state.gnorm = prev_gnorm
     state.stepnorm = prev_stepnorm
@@ -219,6 +223,8 @@ function _accept_and_reorthonormalize!!(solver::OptimizationSolver)
     (; state, method, prob) = solver
     prev_pt = copy_point!!(_alloc_point_like(state.geo, state.pt), state.geo, state.pt)
     prev_g = _copy_euclidean!!(_euclidean_gradient(state.geo, state.x), state.geo, state.g)
+    prev_ms = _alloc_method_state_like(state.method_state)
+    _copy_method_state!!(prev_ms, state.method_state)
     prev_f = state.f
     prev_gnorm = state.gnorm
     prev_stepnorm = state.stepnorm
@@ -227,21 +233,23 @@ function _accept_and_reorthonormalize!!(solver::OptimizationSolver)
     state.held = false
     try
         if reorthonormalize!!(state.pt, state.geo) === nothing
-            _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+            _restore_step!(
+                state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm, prev_ms)
             return NONFINITE
         end
         f_proj = both_at!!(state.g, state, prob, state.x, solver.p)
         gnorm_proj = _riemannian_gradient_norm(state.geo, state.pt, state.g)
         if !(isfinite(f_proj) && isfinite(gnorm_proj) &&
              isfinite(drift(state.geo, state.pt)))
-            _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+            _restore_step!(
+                state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm, prev_ms)
             return NONFINITE
         end
         state.f = f_proj
         state.gnorm = gnorm_proj
         state.held = true
     catch
-        _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm)
+        _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnorm, prev_ms)
         rethrow()
     end
     SUCCESS

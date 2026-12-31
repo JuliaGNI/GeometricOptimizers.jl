@@ -15,20 +15,34 @@ function TrialRecord(::Type{T}, g) where {T}
     TrialRecord(T(NaN), T(NaN), T(NaN), false, false, g)
 end
 
+# Compute a concrete dummy step value for `geo` so `OptimizationState` binds the concrete
+# `y_step` type parameter `ST` across CPU, `Metal`, and parameter trees without abstract fields.
+_dummy_step(::EuclideanGeometry) = nothing
+_dummy_step(::LiftGeometry) = nothing
+function _dummy_step(geo::AmbientGeometry{<:Any, T}) where {T}
+    fill!(geo.ws.M₂ₖ, zero(T))
+    view(geo.ws.M₂ₖ, LinearAlgebra.diagind(geo.ws.M₂ₖ)) .= one(T)
+    AmbientStep(geo.scaled, LinearAlgebra.lu!(geo.ws.M₂ₖ))
+end
+function _dummy_step(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
+    _tree_map(_dummy_step, Val(K), geo.leaves)
+end
+
 """
-    OptimizationState(geo, pt, ad)
+    OptimizationState(geo, pt, ad, method_state = nothing)
 
 What a solve carries from step to step: the user-facing iterate view `x` backed by the internal
 geometry point `pt`, with its value `f` and Euclidean gradient `g`, which are valid where `held` is
-`true`; the tangent direction `ξ`; the geometry buffer object `geo`; the counters; and the reference
-values of the stop tests. `ad` is the preparation of an automatic gradient, or `nothing`.
+`true`; the tangent direction `ξ`; the geometry buffer object `geo`; the method-specific state
+`method_state`; the counters; and the reference values of the stop tests. `ad` is the preparation of
+an automatic gradient, or `nothing`.
 
-The two [`TrialRecord`](@ref GeometricOptimizers.trial!!)s and the trial point `y` (with its
-user-facing view `y_x`), reached with the step `yα`, belong to the line function. An accepted trial
-becomes the new triple by an exchange of its gradient with `g`, so `g` is read from the state after
-each step and never kept.
+The two [`TrialRecord`](@ref GeometricOptimizers.trial!!)s, the trial point `y` (with its
+user-facing view `y_x`), reached with the step `yα` and retraction factors `y_step`, belong to the
+line function. An accepted trial becomes the new triple by an exchange of its gradient with `g`, so
+`g` is read from the state after each step and never kept.
 """
-mutable struct OptimizationState{T, X, PT, G, V, GEO, D}
+mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS}
     const x::X
     const pt::PT
     f::T
@@ -39,10 +53,13 @@ mutable struct OptimizationState{T, X, PT, G, V, GEO, D}
     y::PT
     const y_x::X
     yα::T
+    y_step::Union{Nothing, ST}
+    const prev_pt::PPT
     last::TrialRecord{T, G}
     best::TrialRecord{T, G}
     const geo::GEO
     const ad::D
+    method_state::MS
     iterations::Int
     f_calls::Int
     g_calls::Int
@@ -54,18 +71,23 @@ mutable struct OptimizationState{T, X, PT, G, V, GEO, D}
     stalls::Int
 end
 
-function OptimizationState(geo, pt, ad)
+function OptimizationState(geo, pt, ad, method_state = nothing)
     T = _geo_eltype(geo)
     nan = T(NaN)
     x = _point_view(geo, pt)
     y = _alloc_point_like(geo, pt)
     y_x = _point_view(geo, y)
+    prev_pt = method_state === nothing ? nothing : _alloc_point_like(geo, pt)
+    ST = typeof(_dummy_step(geo))
     g = _euclidean_gradient(geo, x)
     ξ = zero_vector(geo, pt)
-    OptimizationState(x, pt, nan, g, nan, false, ξ, y, y_x, nan,
+    OptimizationState{
+        T, typeof(x), typeof(pt), typeof(g), typeof(ξ), typeof(geo), typeof(ad), ST,
+        typeof(prev_pt), typeof(method_state)}(
+        x, pt, nan, g, nan, false, ξ, y, y_x, nan, nothing, prev_pt,
         TrialRecord(T, _euclidean_gradient(geo, x)),
         TrialRecord(T, _euclidean_gradient(geo, x)),
-        geo, ad, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
+        geo, ad, method_state, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
 end
 
 ## Counted evaluations
@@ -101,6 +123,7 @@ end
 # Forget the trials of the last direction.
 function clear_trials!!(state)
     state.last.α = state.best.α = state.yα = oftype(state.yα, NaN)
+    state.y_step = nothing
     state
 end
 
@@ -140,12 +163,13 @@ end
 # The point at the step of `trial`, returned as the user-facing iterate view `state.y_x`.
 function trial_point!!(state, trial)
     if state.yα != trial.α
-        y_new, _ = retract!!(state.y, state.geo, state.pt, state.ξ, trial.α)
+        y_new, step = retract!!(state.y, state.geo, state.pt, state.ξ, trial.α)
         if y_new !== state.y
             state.y = y_new
             solution!!(state.y_x, state.geo, state.y)
         end
         state.yα = trial.α
+        state.y_step = step
     end
     state.y_x
 end
@@ -217,14 +241,17 @@ end
 
 """
     take_step!!(state, prob, p, α, φα = NaN)
+    take_step!!(state, method, prob, p, α, φα = NaN)
 
-Move `state` to the point at the step `α` along its direction, and return the `ReturnCode`: `SUCCESS`,
-or `NONFINITE` where the value or the gradient there is not finite, which leaves the iterate as it is.
+Move `state` to the point at the step `α` along its direction, update `state.method_state` via
+[`GeometricOptimizers.update_method!!`](@ref) when `method` carries state, and return the
+`ReturnCode`: `SUCCESS`, or `NONFINITE` where the value or the gradient there is not finite, which
+leaves both the iterate and `state.method_state` as they were.
 
 The value and the gradient of the trial at `α` become those of the new iterate, and what no trial has is
 evaluated. `φα` is the value at `α` where a search returned it, and `NaN` otherwise.
 """
-function take_step!!(state, prob, p, α, φα = oftype(α, NaN))
+function take_step!!(state, method, prob, p, α, φα = oftype(α, NaN))
     trial = trial!!(state, α, false)
     trial.has_f || isnan(φα) || _record_value!!(trial, φα)
     complete!!(state, trial, prob, p)
@@ -232,9 +259,19 @@ function take_step!!(state, prob, p, α, φα = oftype(α, NaN))
     gnorm = _riemannian_gradient_norm(state.geo, state.y, trial.g)
     isfinite(trial.f) && isfinite(gnorm) || return NONFINITE
     state.stepnorm = α * riemannian_norm(state.geo, state.pt, state.ξ)
+    if state.method_state !== nothing
+        copy_point!!(state.prev_pt, state.geo, state.pt)
+    end
     copy_point!!(state.pt, state.geo, state.y)
     state.g, trial.g = trial.g, state.g
     state.f = trial.f
     state.gnorm = gnorm
+    if state.method_state !== nothing
+        update_method!!(state, method, α, state.y_step, state.prev_pt, trial.g)
+    end
     SUCCESS
+end
+
+function take_step!!(state, prob::OptimizationProblem, p, α, φα = oftype(α, NaN))
+    take_step!!(state, nothing, prob, p, α, φα)
 end
