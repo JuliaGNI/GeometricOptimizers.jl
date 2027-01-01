@@ -50,14 +50,15 @@ standard_fixed_step(T) = Static(T(1e-3))
 """
     STANDARD_COLUMNS
 
-The seventeen columns of the standard test set, all with the default retraction. The three columns of
-`Newton` and that of `RiemannianTrustRegion` run on the problems on a `Vector` only. The seven `core`
+The twenty columns of the standard test set, all with the default retraction. The three columns of
+`Newton` and that of `RiemannianTrustRegion` run on the problems on a `Vector` only. The ten `core`
 columns solve an `OptimizationProblem`: `GradientMethod core`, `GradientMethod core Backtracking`,
-`MomentumMethod core Static`, and `Adam core Static` across all eleven problems (in the default
-`Lift()` representation on manifolds and parameter trees), and `Newton core`, `Newton core spectral`,
-with a `SpectralModification`, and `RiemannianTrustRegion core`, with the products of the Hessian by
-differences of gradients, on those on a `Vector`.
-`GradientMethod core` and the two of `Newton` have the default line search of their method.
+`MomentumMethod core Static`, `Adam core Static`, `BFGS core`, `DFP core`, and `LBFGS core` across all
+eleven problems (in the default `Lift()` representation on manifolds and parameter trees), and
+`Newton core`, `Newton core spectral`, with a `SpectralModification`, and `RiemannianTrustRegion core`,
+with the products of the Hessian by differences of gradients, on those on a `Vector`.
+`GradientMethod core`, `BFGS core`, `DFP core`, `LBFGS core`, and the two of `Newton` have the default
+line search of their method.
 `LevenbergMarquardt` runs on problems with a residual (`residual_only = true`) through
 `ParameterLeastSquaresProblem`.
 """
@@ -84,6 +85,12 @@ const STANDARD_COLUMNS = (
     StandardColumn("Adam core Static",
         Adam(; linesearch = GeometricSolvers.Static(1e-3)),
         T -> nothing, 1000, false),
+    StandardColumn("BFGS core",
+        GeometricOptimizers.core_method(Float64, BFGS()), T -> nothing, 200, false),
+    StandardColumn("DFP core",
+        GeometricOptimizers.core_method(Float64, DFP()), T -> nothing, 200, false),
+    StandardColumn("LBFGS core",
+        GeometricOptimizers.core_method(Float64, LBFGS()), T -> nothing, 200, false),
     StandardColumn("Newton core",
         GeometricOptimizers.core_method(Float64, Newton()), T -> nothing, 200, true),
     StandardColumn("Newton core spectral",

@@ -106,7 +106,8 @@ end
     for T in REAL_ELTYPES
         x = iterates(given, T)
         @test x isa Vector{Vector{T}} && x == iterates(reference, T)
-        for method in (GradientMethod(), MomentumMethod(), Adam(), ScalarMomentAdam(), Newton())
+        for method in (GradientMethod(), MomentumMethod(), Adam(), ScalarMomentAdam(), BFGS(),
+            DFP(), LBFGS(), Newton())
             x, status = solve(given, T[-1.2, 1], method; max_iterations = 20)
             y, expected = solve(reference, T[-1.2, 1], method; max_iterations = 20)
             @test x isa Vector{T} && x == y && x != T[-1.2, 1]
