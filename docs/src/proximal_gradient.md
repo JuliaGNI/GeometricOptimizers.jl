@@ -421,9 +421,8 @@ gives the same iterates up to rounding, because ``tH``, ``th`` and ``M`` do not 
 - **The step control.** Algorithm 1 of [chen2020proximal](@cite) keeps ``t`` and shortens the step to
   ``x + \alpha V`` with ``\alpha \leq 1``, and their Algorithm 2 also changes ``t`` between two steps. Here
   ``\alpha`` is 1 and ``t`` is halved. With the same retraction, and where no trial is rejected, the iterates are those
-  of their Algorithm 1. For
-  ``\alpha < 1`` a row of ``x + \alpha V = (1 - \alpha)x + \alpha P`` is in general zero only where the rows of both ``x`` and
-  ``P`` are, so a shortened step makes in general no new exact zero.
+  of their Algorithm 1. For ``\alpha < 1`` a row of ``x + \alpha V = (1 - \alpha)x + \alpha P`` is in general zero
+  only where the rows of both ``x`` and ``P`` are, so a shortened step makes in general no new exact zero.
 - **The Grassmann manifold.** The paper treats the Stiefel manifold. The equations for the Grassmann manifold are
   those of this page.
 - **The inner line search.** The Newton method for the multiplier decides its step length by the residual and the
