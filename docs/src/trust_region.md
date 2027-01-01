@@ -89,10 +89,10 @@ true
 | `max_radius` | `Inf` | the upper bound of ``\Delta``, at least `radius` |
 | `inner_iterations` | `nothing` | the largest number of products of one inner iteration, at least 1; with `nothing`, the number of entries of `x`, which bounds any other value too |
 
-The radius is a length in the space of `x`. A solve adapts it, but a default of 1 suits unknowns of the scale
-1. Where the unknowns have the scale ``10^6``, the radius doubles about twenty times before the steps have
-that length, and where they have the scale ``10^{-6}`` the first trials can be refused. Set `radius` to the
-distance that the first step may go. A problem whose unknowns have different scales needs a change of
+The radius is a length in the space of `x`. A solve adapts it, but a default of 1 suits unknowns of the
+scale 1. Where the unknowns have the scale ``10^6``, the radius doubles about twenty times before the steps
+have that length, and where they have the scale ``10^{-6}`` the first trials can be refused. Set `radius` to
+the distance that the first step may go. A problem whose unknowns have different scales needs a change of
 variables, because the ball has the same radius in every direction. With `g_abstol = 0`, the default, a
 positive factor on the objective changes neither the steps nor the tests, up to rounding, unless values
 overflow or underflow.
@@ -101,10 +101,10 @@ overflow or underflow.
 
 A solve of ``k`` steps without a refused trial evaluates ``k + 1`` values and ``k + 1`` gradients. Each
 refused trial adds one value, and one gradient where [the slopes](@ref "The ratio at the round-off floor")
-decide or where `value_and_gradient` gives the value. To these come the products, which [`GeometricOptimizers.OptimizationStatus`](@ref) counts in
-`hvp_calls`: one inner iteration takes at most `length(x)` of them, and a trial after a refused one takes its
-own. A product by a difference also counts in `g_calls`, and in `f_calls` where `value_and_gradient` is the
-only gradient.
+decide or where `value_and_gradient` gives the value. To these come the products, which
+[`GeometricOptimizers.OptimizationStatus`](@ref) counts in `hvp_calls`: one inner iteration takes at most
+`length(x)` of them, and a trial after a refused one takes its own. A product by a difference also counts in
+`g_calls`, and in `f_calls` where `value_and_gradient` is the only gradient.
 
 All products of one step have the same `x`. An `hvp` can therefore keep what depends on `x` alone, such as a
 factorisation. The last gradient that the solve evaluated can be one at a refused trial, so a cache that the
@@ -313,9 +313,10 @@ rounding of a large ``x``, and an ``h`` without the 1 would be 0 at ``x = 0``.
 
 ### Global convergence
 
-The following holds in exact arithmetic, for exact products, and with ``\rho`` from the values alone. Let ``f`` be twice continuously differentiable
-with ``f \geq f_{\min}`` and ``\|\nabla^2 f\| \leq \beta``. The remainder of the model is at most
-``\beta \|\eta\|^2``. For a trial with ``\rho < 1/4`` the bound on the predicted decrease gives
+The following holds in exact arithmetic, for exact products, and with ``\rho`` from the values alone. Let
+``f`` be twice continuously differentiable with ``f \geq f_{\min}`` and ``\|\nabla^2 f\| \leq \beta``. The
+remainder of the model is at most ``\beta \|\eta\|^2``. For a trial with ``\rho < 1/4`` the bound on the
+predicted decrease gives
 
 ```math
 \frac{3}{8} \|g\| \min\left(\|\eta\|, \frac{\|g\|}{\beta}\right) \leq \frac{3}{4} \left(-m(\eta)\right)

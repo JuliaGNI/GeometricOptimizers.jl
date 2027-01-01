@@ -32,7 +32,7 @@ difference costs one gradient, and one value more where `value_and_gradient` is 
 keyword `hessian` is ignored, and no Hessian is assembled.
 
 The method assumes that the product is symmetric, ``u^T\nabla^2f(x)v = v^T\nabla^2f(x)u``, and does not test
-it. `check_hvp` is the check for a product of the caller.
+it.
 
 All products of one step have the same `x`, so an `hvp` can reuse work that depends on `x` alone. The last
 gradient that the solve evaluated can be one at a refused trial, so a cache of the caller compares the values

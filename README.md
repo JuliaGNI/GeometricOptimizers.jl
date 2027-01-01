@@ -44,7 +44,8 @@ builds on this package; an optional extension integrates with
 - **Problem interfaces and minibatch training:** `OptimizationProblem` with `init`, `solve`,
   `solve!`, and `GeometricOptimizers.step!!`, `ADTypes`/`DifferentiationInterface` gradients,
   `GeometricOptimizers.Lift` and `GeometricOptimizers.Ambient` tangent representations, and
-  optional periodic re-orthonormalization; `ParameterLeastSquaresProblem` with `HeldOutStopping`,
+  optional periodic re-orthonormalization; the trust-region method `RiemannianTrustRegion` for an
+  `OptimizationProblem` on a plain array; `ParameterLeastSquaresProblem` with `HeldOutStopping`,
   weight decay, and variable projection; and `TrainingOptimizer` with `optimization_step!` for
   minibatch updates.
 - **Diagnostics and observability:** `EventLog`, `PhaseTimer`, `NoStepObserver`, and
