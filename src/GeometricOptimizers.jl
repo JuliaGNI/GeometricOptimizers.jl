@@ -216,6 +216,7 @@ include("retractions/vector_transport.jl")
 # and before `optimizer_methods.jl` (where `GradientMethod` types its `representation` field).
 public Representation, Lift, Ambient
 include("optimization/geometry.jl")
+include("optimization/section_geometry.jl")
 
 export Optimizer,
        OptimizerProblem,

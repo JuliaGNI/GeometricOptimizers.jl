@@ -496,8 +496,6 @@ GeometricOptimizers.leafmethod(m::VectorMethod, ::AbstractVector) = m.method
     # the leaves, each with its key
     lift = rand(Xoshiro(1), StiefelLieAlgHorMatrix{T}, 4, 2)
     for (leaf, phrase) in (
-        (rand(SymplecticStiefelManifold{T}, 4, 2), "SymplecticStiefelManifold"),
-        (rand(BiorthogonalManifold{T}, 4, 2), "BiorthogonalManifold"),
         (lift, "StiefelLieAlgHorMatrix"), (one(T), "not a tree leaf $T"),
         ([1, 2], "not a tree leaf Vector{Int64}"), ([true], "not a tree leaf Vector{Bool}"),
         (SymmetricMatrix([1], 1), "not a tree leaf Vector{Int64}"),
@@ -549,8 +547,7 @@ GeometricOptimizers.leafmethod(m::VectorMethod, ::AbstractVector) = m.method
     end
 
     # starts that are no tree
-    for x in (SymmetricMatrix(v[1:1], 1), lift, rand(SymplecticStiefelManifold{T}, 4, 2),
-        one(T), [1, 2], [true])
+    for x in (SymmetricMatrix(v[1:1], 1), lift, one(T), [1, 2], [true])
         @test startswith(refused(x), "a start is an `AbstractArray`")
     end
     for x in (v, Y)

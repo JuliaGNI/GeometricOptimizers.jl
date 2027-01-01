@@ -193,8 +193,10 @@ function _training_geometry(::Type{T}, methods, nt::NamedTuple{K}, path) where {
         x isa NamedTuple && return _training_geometry(T, method, x, (path..., k))
         _at_leaf((path..., k)) do
             _check_method_start(method, x)
-            x isa VectorStorageMatrix ? _packed_geometry(x) :
-            _leaf_geometry(x, _method_representation(method))
+            x isa VectorStorageMatrix && return _packed_geometry(x)
+            geo = _leaf_geometry(x, _method_representation(method))
+            _check_point(geo, x)
+            geo
         end
     end)
     grad_tmp = _tree_grad_tmp_nt(Val(K), leaves, nt)

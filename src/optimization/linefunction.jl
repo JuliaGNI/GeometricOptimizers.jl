@@ -18,7 +18,7 @@ end
 # Compute a concrete dummy step value for `geo` so `OptimizationState` binds the concrete
 # `y_step` type parameter `ST` across CPU, `Metal`, and parameter trees without abstract fields.
 _dummy_step(::EuclideanGeometry) = nothing
-_dummy_step(::LiftGeometry) = nothing
+_dummy_step(::AbstractLiftGeometry) = nothing
 function _dummy_step(geo::AmbientGeometry{<:Any, T}) where {T}
     fill!(geo.ws.M₂ₖ, zero(T))
     view(geo.ws.M₂ₖ, LinearAlgebra.diagind(geo.ws.M₂ₖ)) .= one(T)
@@ -248,7 +248,7 @@ function _finite_point(
         ::AmbientGeometry, pt::Union{StiefelManifold, GrassmannManifold})
     all(isfinite, pt.A)
 end
-function _finite_point(::LiftGeometry, pt::GlobalSection)
+function _finite_point(::AbstractLiftGeometry, pt::GlobalSection)
     all(isfinite, pt.Y.A) && all(isfinite, pt.λ)
 end
 function _finite_point(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}

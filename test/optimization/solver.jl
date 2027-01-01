@@ -58,19 +58,15 @@ const ROSENBROCK = OptimizationProblem(rosenbrock; gradient = rosenbrock_gradien
 end
 
 @testset "The refused starts" begin
-    supported = r"^ArgumentError: .*a start is an `AbstractArray`, a `StiefelManifold`, a `GrassmannManifold`"s
+    supported = r"^ArgumentError: .*a start is an `AbstractArray`, a `StiefelManifold`, a `GrassmannManifold`, a `SymplecticStiefelManifold`, a `BiorthogonalManifold`"s
     square(x, p) = sum(abs2, x)
     square!(g, x, p) = (g .= 2 .* x; nothing)
     prob = OptimizationProblem(square; gradient = square!)
-    Y_sym = rand(Xoshiro(1), SymplecticStiefelManifold{Float64}, 6, 4)
-    Y_bio = rand(Xoshiro(2), BiorthogonalManifold{Float64}, 6, 4)
     Y_st = rand(Xoshiro(3), StiefelManifold{Float64}, 4, 2)
     starts = (
         [1, 2], [true, false], Any[1.0, 2.0], Real[1.0, 2.0], AbstractFloat[1.0, 2.0],
-        [1.0 + 2im], 1.0, (1.0, 2.0), Y_sym, Y_bio,
+        [1.0 + 2im], 1.0, (1.0, 2.0),
         rand(SkewSymMatrix{Float64}, 3), rand(StiefelLieAlgHorMatrix{Float64}, 4, 2),
-        NetworkParameters((a = Y_sym,)),
-        NetworkParameters((a = Y_bio,)),
         NetworkParameters((a = rand(SkewSymMatrix{Float64}, 3),)),
         NetworkParameters((a = rand(StiefelLieAlgHorMatrix{Float64}, 4, 2),)),
         NetworkParameters((a = 1.0,)),

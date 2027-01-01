@@ -550,14 +550,22 @@ function gradient_rep!(D::SymplecticLieAlgHorMatrix{T},
     G = _ambient(Δ)
     U = λY.Y.A
     @assert (D.N, D.n) == size(U) == size(G)
-    k = D.n ÷ 2
-    backend = KernelAbstractions.get_backend(G)
 
     # `P = (UᵀU)⁻¹` applied through its Cholesky factor
     C = cholesky(Symmetric(U' * U))
     GP = G / C
     # `UᵀK`, with `Uᵀ𝕁ᵀU = -𝕁ₙ`; the `Uˢ` block has no second term, because `(Uˢ)ᵀ𝕁ᵀU = 𝕆`
     X = U' * GP - _poisson_tmul(C \ (U' * _poisson_mul(GP))) ./ 2
+    _hamiltonian_derivative!(D, X)
+    mul!(fill!(D.B, zero(T)), λY.λ', GP)
+    D
+end
+
+# The derivative of `𝒜 ↦ ⟨X, 𝒜⟩` with respect to the stored entries of the Hamiltonian block `𝒜` of a
+# symplectic lift, written into the blocks `A₁`, `B₁` and `C₁` of `D`.
+function _hamiltonian_derivative!(D::SymplecticLieAlgHorMatrix, X::AbstractMatrix)
+    k = D.n ÷ 2
+    backend = KernelAbstractions.get_backend(X)
     @views begin
         D.A₁ .= X[1:k, 1:k] .- transpose(X[(k + 1):(2k), (k + 1):(2k)])
         symmetric_storage_gradient_kernel!(backend)(D.B₁.S, X[1:k, (k + 1):(2k)]; ndrange = (
@@ -565,7 +573,6 @@ function gradient_rep!(D::SymplecticLieAlgHorMatrix{T},
         symmetric_storage_gradient_kernel!(backend)(D.C₁.S, X[(k + 1):(2k), 1:k]; ndrange = (
             k, k))
     end
-    mul!(fill!(D.B, zero(T)), λY.λ', GP)
     D
 end
 

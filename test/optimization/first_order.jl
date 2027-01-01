@@ -1096,7 +1096,12 @@ end
 @testset "ScalarMomentAdam on the solve core (K53 and K54), $T" for T in REAL_ELTYPES
     cm = core_method(T, ScalarMomentAdam())
     @test cm.linesearch === GeometricSolvers.Static(T(1e-3))
-    @test cm.representation === Ambient(; transport = RotationTransport())
+    # the representation of each leaf follows from its manifold
+    @test cm.representation === nothing
+    Y = rand(Xoshiro(400), StiefelManifold{T}, 4, 2)
+    geo = init(OptimizationProblem((x, p) -> sum(x)), Y, ScalarMomentAdam()).state.geo
+    @test geo isa GeometricOptimizers.AmbientGeometry
+    @test geo.transport === RotationTransport()
 
     fx = _make_manifold_fixtures(T, 8, 3, 401)
     p_st = (fx.M, fx.W)

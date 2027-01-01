@@ -70,12 +70,10 @@ Base.getindex(x::_NoBackendVector, i::Int) = x.data[i]
         Yg = rand(Xoshiro(11), GrassmannManifold{T}, 6, 3)
         @test_throws r"^ArgumentError: `Ambient` on `GrassmannManifold` supports `CanonicalMetric\(\)` only" geometry(
             Yg, Ambient(; metric = EuclideanMetric()))
-        # Refused manifolds/structured matrices
-        Ysym = rand(Xoshiro(12), SymplecticStiefelManifold{T}, 6, 4)
-        Ybio = rand(Xoshiro(13), BiorthogonalManifold{T}, 6, 4)
+        # Refused structured matrices
         S = rand(Xoshiro(14), SkewSymMatrix{T}, 4)
         L = rand(Xoshiro(15), StiefelLieAlgHorMatrix{T}, 6, 3)
-        for bad in (Ysym, Ybio, S, L)
+        for bad in (S, L)
             @test_throws r"^ArgumentError: `geometry` does not support" geometry(bad, Lift())
         end
         # N < n manifolds refused in both Lift and Ambient
