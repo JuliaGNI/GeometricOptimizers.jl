@@ -354,11 +354,14 @@ preconditioner ``P``. After that:
   it, and keeps the memory of all three methods.
 - **First trial.** Before each search, except with `Static`, the three methods evaluate ``f`` at the first
   trial step ``\alpha = 1``, or at the ceiling of the search or of the manifold where that is smaller. While
-  the value there is `NaN`, `Inf` or `-Inf`, they multiply ``\alpha`` by ``1/10``, at most ten times. So a step
-  out of the domain of ``f``, such as ``x \leq 0`` for ``\log x``, shortens the step and does not end the
-  solve. The search starts from the last ``\alpha``. Where that is a shortened one, the search has the ceiling
+  the value there is `NaN`, `Inf` or `-Inf`, they multiply ``\alpha`` by ``1/10``, at most ten times. So an
+  objective that returns such a value out of its domain, as `x[1] > 0 ? x[1] - log(x[1]) : Inf` does, shortens
+  the step and does not end the solve. An error of the objective, such as the `DomainError` of `log(-1.0)`, ends
+  it. The search starts from the last ``\alpha``. Where that is a shortened one, the search has the ceiling
   ``5\alpha``, which is half of the last step without a finite value. The search does not repeat the
-  evaluations. With a step that is not shortened, this costs nothing for `StrongWolfe` and `Backtracking`.
+  evaluations. With a step that is not shortened, this costs nothing for `StrongWolfe` and `Backtracking`,
+  unless the search raises its first trial to the smallest step whose decrease the rounding error of ``f``
+  does not hide. It then costs one value.
   `Bisection` reads slopes, so without a `value_and_gradient` it costs one value per step, unless the search
   returns the first trial. A `Static` step does not change, and ends the solve with `NONFINITE` where the value
   is not finite.
@@ -454,7 +457,7 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step |
+| `NONFINITE` | the value, the gradient or its norm is not finite at the start, or one of them or the iterate is not finite at the next step |
 | `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``

@@ -275,7 +275,7 @@ end
     f(x) = x[1]
     g(x) = T[1, -3]
     climb(x) = x[1] + 2 * x[2]^2
-    solver = start(x -> climb(x), g, T[0, 0],
+    solver = start(climb, g, T[0, 0],
         LBFGS(; linesearch = GeometricSolvers.Backtracking(; maxiter = 2));
         preconditioner = Diagonal(T[100, 1e-3]), g_reltol = 0)
     step!!(solver)
@@ -543,7 +543,7 @@ end
     # `f` is finite near the start only
     f(Y) = norm(Y.A - Y₀.A) < 0.3 ? -Y.A[1] * 20 : T(Inf)
     for representation in (GeometricOptimizers.Lift(), Ambient())
-        solver = start(Y -> f(Y), Y -> T[-20, 0, 0], Y₀, LBFGS(; representation))
+        solver = start(f, Y -> T[-20, 0, 0], Y₀, LBFGS(; representation))
         status = step!!(solver)
         @test status.iterations == 1
         @test status.f < f(Y₀) && solver.state.x isa StiefelManifold{T}
