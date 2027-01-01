@@ -333,6 +333,53 @@ end
         Float32, ScalarMomentAdam(; α_max = 1e-50))
 end
 
+@testset "The printed form of a method evaluates to an equal method, $T" for T in REAL_ELTYPES
+    # Evaluate in a fresh module with only public exports visible (plus the `GeometricSolvers`
+    # module binding) so missing module qualification on unexported types (`Lift`, `Ambient`,
+    # exponential algorithms) is caught.
+    mod = Module()
+    Core.eval(mod, :(using GeometricOptimizers))
+    Core.eval(mod, :(using GeometricOptimizers: GeometricSolvers))
+    roundtrip(x) = Core.eval(mod, Meta.parse(repr(x; context = :module => mod)))
+
+    retractions = (
+        Cayley(), Geodesic(), Geodesic(GeometricOptimizers.ScaledSquaring(T(0.25))),
+        Geodesic(GeometricOptimizers.NativePade(T(0.25))),
+        Geodesic(GeometricOptimizers.TaylorSeries()))
+    transports = (
+        RotationTransport(), ProjectionTransport(), DifferentiatedCayleyTransport())
+    metrics = (CanonicalMetric(), EuclideanMetric())
+    representations = (nothing, map(r -> Lift(; retraction = r), retractions)...,
+        (Ambient(; metric, transport) for metric in metrics, transport in transports)...)
+    searches = (
+        GeometricSolvers.Static(0.1), GeometricSolvers.Backtracking(; expand = true),
+        GeometricSolvers.Bisection(), GeometricSolvers.StrongWolfe(; approximate = true))
+    linesearches = (nothing,
+        map(ls -> GeometricOptimizers._adapt_linesearch(T, ls, nothing), searches)...)
+
+    # Each option prints on its own, so every representation goes with one line search and every line
+    # search with one representation.
+    for (linesearch, representation) in (
+        map(rep -> (last(linesearches), rep), representations)...,
+        map(ls -> (ls, Lift()), linesearches)...)
+        @test roundtrip(representation) === representation
+        for m in (GradientMethod(; linesearch, representation),
+            MomentumMethod{T}(0.3, linesearch, representation),
+            Adam{T}(0.8, 0.95, 1e-6, linesearch, representation),
+            ScalarMomentAdam{T}(
+            0.8, 0.95, 1e-6, false, nothing, linesearch, representation),
+            ScalarMomentAdam{T}(0.8, 0.95, 1e-6, true, 0.3, linesearch, representation),
+            AdamWithEuclideanDecay{T}(0.8, 0.95, 1e-6, 0.03, linesearch, representation))
+            @test roundtrip(m) === m
+        end
+    end
+    for metric in metrics, transport in transports, α_max in (0.3, Inf)
+        m = FactoredStiefelAdam{T}(
+            0.8, 0.95, 1e-6, α_max, metric, transport, last(linesearches))
+        @test roundtrip(m) === m
+    end
+end
+
 @testset "Method-state lifecycle, AmbientStep retention, rollback, and frame invalidation, $T" for T in REAL_ELTYPES
     fx = _make_manifold_fixtures(T, 6, 3, 101)
     p_st = (fx.M, fx.W)
@@ -1247,6 +1294,25 @@ end
     st_cap = step!!(s_cap)
     @test st_cap.stepnorm ≤ α_cap * (one(T) + 2 * eps(T))
     @test norm(s_cap.state.y_step.Δ) ≤ α_cap + 8 * eps(T)
+
+    # `α_max = Inf` switches the cap off even when `δ = Inf` (no `Inf / Inf = NaN` in `_method_αmax`).
+    s_uncap_inf = init(PROB_RAY_ST, fx.Y_st,
+        FactoredStiefelAdam(; δ = Inf, α_max = Inf,
+            linesearch = GeometricSolvers.Static(T(0.1))),
+        p_st)
+    GeometricOptimizers.evaluate!!(s_uncap_inf)
+    direction!!(s_uncap_inf.state, s_uncap_inf.method)
+    @test GeometricOptimizers._method_αmax(s_uncap_inf.state, s_uncap_inf.method) ===
+          typemax(T)
+    Y_inf, st_inf = solve(PROB_RAY_ST, fx.Y_st,
+        FactoredStiefelAdam(; δ = Inf, α_max = Inf,
+            linesearch = GeometricSolvers.Static(T(0.1))),
+        p_st; max_iterations = 2)
+    @test st_inf.code === MAXITERS
+    @test st_inf.iterations == 2
+    @test st_inf.linesearch_failures == 0
+    @test iszero(st_inf.stepnorm)
+    @test norm(Y_inf.A - fx.Y_st.A) ≤ 8 * eps(T) * norm(fx.Y_st.A)
 
     # Non-StiefelManifold starts throw ArgumentError.
     refusal = r"^ArgumentError: `FactoredStiefelAdam` runs on `StiefelManifold` only"

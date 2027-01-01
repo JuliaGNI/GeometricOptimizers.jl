@@ -282,9 +282,10 @@ end
 
 # The portable two keep the property the shipped algorithms rest on: matrix products and reductions
 # only, which a `JLArray` with scalar indexing forbidden is what tests without a GPU. The two LU
-# kernels are documented CPU-only, and this is what says so — `getrf!` reads every entry by scalar
-# indexing (`chkfinite`) before it calls LAPACK, and `SimpleSolvers`' `ldiv!` indexes the device
-# right-hand side entry by entry.
+# kernels are documented CPU-only, and this is what says so. `SimpleSolvers`' `ldiv!` indexes the
+# device right-hand side entry by entry. `getrf!` checks the entries (`chkfinite`) before it calls
+# LAPACK: up to Julia 1.14 in a scalar loop, which a `JLArray` refuses, and from 1.15 with a
+# `mapreduce`, which it supports, so there it refuses the pointer that the call to LAPACK takes.
 @testset "the portable kernels need no scalar indexing, $T" for T in REAL_ELTYPES
     JLArrays.allowscalar(false)
     X = reduced(T, 10.0, 700)
@@ -301,9 +302,12 @@ end
         @test relerr(Array(W), reference) < 512 * eps(T)
     end
 
-    for kernel in (PadeLAPACKLU(), PadeSimpleLU())
+    for (kernel, refusal) in (
+        (PadeLAPACKLU(),
+        r"^(Scalar indexing is disallowed|Illegal conversion of a JLArray to a Ptr)"),
+        (PadeSimpleLU(), r"^Scalar indexing is disallowed"))
         device = JLArray(X)
-        @test_throws r"^Scalar indexing is disallowed" _scaled_𝔄!(
+        @test_throws refusal _scaled_𝔄!(
             _kernel_scratch(device, kernel), device, kernel, 0.5)
     end
 end

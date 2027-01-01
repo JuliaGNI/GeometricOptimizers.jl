@@ -1,0 +1,1 @@
+- **`DirectMomentum` and `DirectScalarMomentAdam` refuse a `Bool` as a coefficient.** `DirectMomentum(; α = false)` held `α = 0.0` and `DirectScalarMomentAdam(; α_max = true)` held `α_max = 1.0`. Both now raise the `ArgumentError` of the other first-order methods.

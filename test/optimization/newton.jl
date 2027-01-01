@@ -470,9 +470,12 @@ end
         end
     end
     @test sprint(show, Newton()) == "Newton"
-    for method in methods[2:end]
-        # the printed form builds the method
-        @test Core.eval(@__MODULE__, Meta.parse(sprint(show, method))) === method
+    both_options = unit_step(; modification = SpectralModification())
+    for method in (methods[2:end]..., both_options)
+        # the printed form builds the method and holds only the options that are set
+        printed = sprint(show, method)
+        @test Core.eval(@__MODULE__, Meta.parse(printed)) === method
+        @test !occursin("nothing", printed)
     end
     @test change_precision(Float32, Newton()) === Newton()
 
