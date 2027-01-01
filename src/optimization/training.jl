@@ -33,7 +33,8 @@ its iterate is `opt.solver.state.x`.
 - `method` is a [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref),
   [`ScalarMomentAdam`](@ref), [`AdamWithEuclideanDecay`](@ref) or [`FactoredStiefelAdam`](@ref), or, on
   a tree, a [`CompositeMethod`](@ref). Its `representation` holds the retraction. A `method` with a
-  `linesearch` raises an `ArgumentError`.
+  `linesearch` raises an `ArgumentError`. The first four run on a [`SymplecticStiefelManifold`](@ref) and
+  a [`BiorthogonalManifold`](@ref) too.
 - `step_size` is a finite positive number or a schedule: an `isbits` callable from the schedule index
   to the step size, such as [`LinearDecay`](@ref) or [`DecayingStatic`](@ref). All leaves take the same
   step size. The cap `α_max` of a method shortens the step of its own leaf; that of a single method on

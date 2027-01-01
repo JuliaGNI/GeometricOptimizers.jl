@@ -153,8 +153,8 @@ approach is shown in [kong2023momentum](@cite).
     `SymplecticStiefelManifold` below full width, `global_section` is deterministic, but the path
     of `Adam` still depends on the completion it chooses and on the transported section
     ([#230](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/230)).
-    [`GradientMethod`](@ref), [`MomentumMethod`](@ref) and, on the Stiefel manifold,
-    [`ScalarMomentAdam`](@ref) do not depend on the section.
+    [`GradientMethod`](@ref), [`MomentumMethod`](@ref) and [`ScalarMomentAdam`](@ref) do not depend
+    on the section, in exact arithmetic.
 
     On ``St(3, 8)`` with ``f(Y) = -\frac{1}{2}\mathrm{tr}(Y^TSYD)``, one start and 32 Haar changes
     of the complement (`scripts/stiefel_adam_section.jl`), the gap ``f(Y_t) - f^\star``, from

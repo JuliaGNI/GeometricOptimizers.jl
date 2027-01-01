@@ -220,8 +220,8 @@ The gradient it holds is [`global_rep`](@ref) of the Riemannian gradient [`rgrad
 tangent vector ``\lambda(Y)BE`` is the same whatever section ``\lambda(Y)`` is used.
 
 [`MomentumMethod`](@ref) holds the same gradient, as does [`Adam`](@ref) everywhere but on a
-[`BiorthogonalManifold`](@ref) and a [`SymplecticStiefelManifold`](@ref), and [`BFGS`](@ref) and [`DFP`](@ref) start from its direction. On a
-[`SymplecticStiefelManifold`](@ref) it is the descent of
+[`BiorthogonalManifold`](@ref) and a [`SymplecticStiefelManifold`](@ref), and [`BFGS`](@ref) and
+[`DFP`](@ref) start from its direction. On a [`SymplecticStiefelManifold`](@ref) it is the descent of
 the metric [`metric(::SymplecticStiefelManifold, ::AbstractMatrix, ::AbstractMatrix)`](@ref), and the
 path of `GradientMethod` does not depend on the section; see
 [`GeometricOptimizers.gradient_rep!`](@ref). On a [`BiorthogonalManifold`](@ref) it is the descent of
@@ -237,9 +237,9 @@ them.
 `representation` is the [`GeometricOptimizers.Representation`](@ref) of a manifold solve of an
 [`OptimizationProblem`](@ref): [`GeometricOptimizers.Lift`](@ref) or
 [`GeometricOptimizers.Ambient`](@ref). `nothing` stands for `Lift()` (horizontal lifts with
-[`Cayley`](@ref) retraction). In exact arithmetic, the iterates of `GradientMethod` on
-[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) do not depend on the section chosen for
-`Lift`.
+[`Cayley`](@ref) retraction). `Ambient` is refused on a [`SymplecticStiefelManifold`](@ref) and a
+[`BiorthogonalManifold`](@ref). In exact arithmetic, the iterates of `GradientMethod` do not depend on
+the section chosen for `Lift`, on any of the four manifolds.
 
 [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` take a line search of their own and do not accept
 a `representation`, so they refuse a `GradientMethod` that holds either.
@@ -277,10 +277,13 @@ step taken there restarts the momentum from `p = 0`, and a failed retry keeps `p
 
 `representation` is the [`GeometricOptimizers.Representation`](@ref) of a manifold solve of an
 [`OptimizationProblem`](@ref): [`GeometricOptimizers.Lift`](@ref) or
-[`GeometricOptimizers.Ambient`](@ref). `nothing` stands for `Lift()`. On [`StiefelManifold`](@ref)
-and [`GrassmannManifold`](@ref), the iterates of `MomentumMethod` do not depend on the section
-chosen for `Lift` in exact arithmetic, and `Lift(; retraction = Cayley())` agrees with
-`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`.
+[`GeometricOptimizers.Ambient`](@ref). `nothing` stands for `Lift()`. The iterates of `MomentumMethod`
+do not depend on the section chosen for `Lift` in exact arithmetic, on any of the four manifolds. On
+[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), `Lift(; retraction = Cayley())` agrees with
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`. On a
+[`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), `Ambient` is refused, and the
+norm of `p` in the metric can change while the section moves, which nothing corrects. The direction
+``-p`` can ascend; a fixed step has no guard against it.
 
 [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` take a line search of their own and do not accept
 a `representation`, so they refuse a `MomentumMethod` that holds either.
@@ -514,10 +517,12 @@ In a solve of an [`OptimizationProblem`](@ref), `ScalarMomentAdam` runs on plain
 [`NeuralNetworkParameters.NetworkParameters`](@extref) trees. `linesearch = nothing` stands for
 `GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
 `Ambient(; transport = RotationTransport())`, which holds no ``N \times N`` [`GlobalSection`](@ref).
-`α_max` is a finite positive number, which additionally caps the step length by
-`α_max / (riemannian_norm(geo, pt, ξ) + δ)`, or `nothing`, the default, for no cap. On
-[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), the iterates do not depend on the section
-chosen for `Lift` in exact arithmetic, and
+It also runs on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), where
+`nothing` stands for `Lift()` and `Ambient` is refused. On a tree, `nothing` is resolved for each leaf,
+and a given representation holds for all leaves. `α_max` is a finite positive number, which additionally caps the step length by
+`α_max / (riemannian_norm(geo, pt, ξ) + δ)`, or `nothing`, the default, for no cap. The iterates do
+not depend on the section chosen for `Lift` in exact arithmetic, on any of the four manifolds. On
+[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees with
 `Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse a
 `ScalarMomentAdam` with non-`nothing` `α_max`, `linesearch` or `representation`.
@@ -640,7 +645,8 @@ In a solve of an [`OptimizationProblem`](@ref), `linesearch = nothing` stands fo
 `GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
 [`GeometricOptimizers.Lift`](@ref)`()`. [`GeometricOptimizers.Ambient`](@ref) is refused on
 manifolds with an `ArgumentError`, and the iterates on manifolds depend on the section as in
-[`Adam`](@ref). [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse an
+[`Adam`](@ref). A [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) in the start is
+refused too: neither is compact, so ``\|x\|^2`` is not constant there. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse an
 `AdamWithEuclideanDecay` with non-`nothing` `linesearch` or `representation`.
 """
 struct AdamWithEuclideanDecay{

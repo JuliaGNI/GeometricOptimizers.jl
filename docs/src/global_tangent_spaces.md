@@ -361,6 +361,53 @@ so the space is invariant under the stabilizer, as in the other three cases. Thi
 
 which at a Stiefel point and a tangent vector ``(\Delta, \Delta)`` is the canonical lift of the Stiefel manifold. [`GeometricOptimizers.gradient_rep!`](@ref), the derivative of the loss with respect to the stored blocks, has the frame and the dual frame exchanged: ``A = \Phi^T\Delta_\Phi - \Delta_\Psi^T\Psi``, ``B = K^T\Delta_\Phi`` and ``C = -\Delta_\Psi^T\tilde{K}``.
 
+## Derivative and Step Bound of a Lift
+
+On the symplectic Stiefel and the biorthogonal manifold, a solve of an [`OptimizationProblem`](@ref) works with two lifts that represent the gradient. This section derives the second one, the slope of a line search and the step bound. ``G`` is the Euclidean gradient of the loss, ``\langle\cdot,\cdot\rangle`` on matrices is the trace form ``\mathrm{tr}(X^TY)``, and on lifts it is the dot product of the stored entries.
+
+**Gradient and derivative.** The lift ``g`` is [`global_rep`](@ref) of the Riemannian gradient. It represents a tangent vector, so that vector does not depend on the section. The lift ``d`` holds the derivative of the loss with respect to the stored entries:
+
+```math
+\langle{}d, B\rangle = \langle{}G, \lambda(Y)BE\rangle \quad \forall{}B\in\mathfrak{g}^\mathrm{hor}.
+```
+
+With the Gram matrix ``M`` of the metric in the stored entries, ``d = Mg``. Here ``M`` is not the identity, so ``\langle{}g, B\rangle`` is not the derivative of the loss along ``B``. The derivative is ``\langle{}d, B\rangle``, which equals the inner product of the tangent vectors of ``g`` and ``B`` in the metric.
+
+**The derivative on the symplectic Stiefel manifold.** The tangent vector of a lift is ``\lambda(U)BE = U\mathcal{A} + U^s\mathcal{B}`` with ``\mathcal{A} = \begin{pmatrix} A_1 & B_1 \\ C_1 & -A_1^T \end{pmatrix}`` and symmetric ``B_1`` and ``C_1``. For ``X = U^TG`` in blocks of the same size,
+
+```math
+\langle{}G, \lambda(U)BE\rangle = \langle{}X, \mathcal{A}\rangle + \langle{}(U^s)^TG, \mathcal{B}\rangle
+= \langle{}X_{11} - X_{22}^T, A_1\rangle + \langle{}X_{12}, B_1\rangle + \langle{}X_{21}, C_1\rangle + \langle{}(U^s)^TG, \mathcal{B}\rangle.
+```
+
+So the blocks of ``d`` are ``X_{11} - X_{22}^T`` for ``A_1`` and ``(U^s)^TG`` for ``\mathcal{B}``. The symmetric ``B_1`` stores an off-diagonal entry once and holds it twice, so its derivative has the entries ``(X_{12})_{ii}`` and ``(X_{12})_{ij} + (X_{12})_{ji}`` for ``i > j``, and that of ``C_1`` the same of ``X_{21}``.
+
+**The derivative on the biorthogonal manifold.** With ``G = [G_\Phi\ \ G_\Psi]`` and the tangent vector ``(\Phi{}A + KB,\ -(\Psi{}A^T + \tilde{K}C^T))``,
+
+```math
+\langle{}G, \lambda(Y)BE\rangle = \langle\Phi^TG_\Phi - G_\Psi^T\Psi, A\rangle + \langle{}K^TG_\Phi, B\rangle - \langle{}G_\Psi^T\tilde{K}, C\rangle,
+```
+
+and the three factors are the blocks of ``d``. Neither form solves a system with the metric. The derivative therefore keeps its accuracy at a point where ``U^TU`` is ill-conditioned, and the Riemannian gradient does not.
+
+**The slope of a step.** Along a lift ``\xi``, the trial point of the step ``\alpha`` is ``y(\alpha) = \lambda(Y)R(\alpha\xi)E`` with the section ``\lambda(Y)R(\alpha\xi)``. Its velocity is the tangent vector of ``R(\alpha\xi)^{-1}\frac{\mathrm{d}}{\mathrm{d}\alpha}R(\alpha\xi)`` at that section, of which only the horizontal part ``W(\alpha)`` acts on ``E``. For ``R = \exp``, ``W(\alpha) = \xi``. For the Cayley transform ``R(X) = (\mathbb{I} - \frac{1}{2}X)^{-1}(\mathbb{I} + \frac{1}{2}X)``,
+
+```math
+W(\alpha) = \Big[\tfrac{1}{2}\xi\big((\mathbb{I} - \tfrac{\alpha}{2}\xi)^{-1} + (\mathbb{I} + \tfrac{\alpha}{2}\xi)^{-1}\big)\Big]^\mathrm{hor} = \big[\xi(\mathbb{I} - \tfrac{\alpha^2}{4}\xi^2)^{-1}\big]^\mathrm{hor}.
+```
+
+The slope of the line search is ``\langle{}d, W(\alpha)\rangle`` with the derivative ``d`` at ``y(\alpha)``.
+
+**The step bound.** The Cayley transform of ``\alpha\xi`` and its inverse have poles where ``\mathbb{I}\mp\frac{\alpha}{2}\xi`` is singular: at ``\alpha = 2/|\mu|`` for a real eigenvalue ``\mu\neq0`` of ``\xi``. An element of ``\mathfrak{so}(N)`` has imaginary eigenvalues and so no such pole, but the lifts here can have real ones. With the spectral radius ``\rho(\xi)``, the step is bounded by
+
+```math
+\alpha \leq \frac{1}{\rho(\xi)}.
+```
+
+Every eigenvalue of ``\frac{\alpha}{2}\xi`` then has a modulus of at most ``\frac{1}{2}``, so the eigenvalues of ``\mathbb{I}\mp\frac{\alpha}{2}\xi`` stay at least ``\frac{1}{2}`` away from zero, and the bound is at most half the distance to the first pole. The exponential has no pole, and under the same bound no eigenvalue of ``\exp(\alpha\xi)`` exceeds ``e`` in modulus. A change of the section maps ``\xi`` to ``h^{-1}\xi{}h``, which has the same eigenvalues, so the bound does not depend on the section. With the factors ``\xi = \hat{B}\bar{B}^T`` of [`GeometricOptimizers.lift_factors`](@ref), the nonzero eigenvalues of ``\xi`` are those of the small matrix ``\bar{B}^T\hat{B}``, and no ``N\times{}N`` matrix is decomposed. A nilpotent ``\xi`` has ``\rho(\xi) = 0`` and no bound.
+
+On the Stiefel and the Grassmann manifold the bound is ``2\pi/\|\xi\|``. It does not carry over, because the norm of ``\xi`` in the metric says nothing about the poles: at ``U = \mathbb{I}_2\in{}Sp(2, 2)`` the lift ``\xi = \mathrm{diag}(1, -1)`` has its first pole at ``\alpha = 2``, and ``2\pi/\|\xi\| = 2\pi`` in the metric.
+
 ## Library functions
 
 [`AbstractLieAlgHorMatrix`](@ref), [`StiefelLieAlgHorMatrix`](@ref),

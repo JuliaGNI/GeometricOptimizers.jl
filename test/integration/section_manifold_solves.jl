@@ -8,7 +8,7 @@ using GeometricOptimizers: Ambient, AmbientGeometry, EuclideanGeometry, Lift, MA
                            epoch_number, evaluate!!, export_state, import_state!!, step!!,
                            αmax
 using GeometricOptimizers.GeometricSolvers: Static
-using LinearAlgebra: Diagonal, I, norm, qr
+using LinearAlgebra: Diagonal, norm, qr
 using NeuralNetworkParameters: NetworkParameters, params
 using Test
 
@@ -164,6 +164,12 @@ end
         step!!(a, C)
         @test a.state.pt.λ != λ
         method isa Adam && @test a.state.method_state.t == 1
+        # so does an edit of the section alone
+        a.state.pt.λ .*= 2
+        doubled = copy(a.state.pt.λ)
+        evaluate!!(a)
+        @test a.state.pt.λ != doubled
+        method isa Adam && @test a.state.method_state.t == 0
     end
 end
 
@@ -175,7 +181,7 @@ end
         s = init(DISTANCE, Y, GradientMethod(; linesearch = Static(1e-2)), C;
             rng = draws, max_iterations = 3)
         solve!(s)
-        λ, after = copy(s.state.pt.λ), copy(draws)
+        after = copy(draws)
         # the iterate itself keeps its section
         x = typeof(Y)(copy(s.state.x.A))
         t = init(DISTANCE, Y, GradientMethod(; linesearch = Static(1e-2)), C;
@@ -309,6 +315,26 @@ const LEAF = OptimizationProblem(leaf_loss; gradient = (g, x, c) -> g .= array(x
         @test array(leaves(s.state.x)[k]) == array(alone[k].state.x)
         @test array(leaves(s.state.x)[k]) != array(leaves(x)[k])
     end
+end
+
+@testset "The leaves of a tree keep their sections, $T" for T in REAL_ELTYPES
+    x, p = section_tree(T)
+    method = GradientMethod(; linesearch = Static(1e-2))
+    s, t = (init(TREE, x, method, p; rng = Xoshiro(69), max_iterations = 0) for _ in 1:2)
+    sections(solver) = (copy(solver.state.pt.l.Sp.λ), copy(solver.state.pt.l.Bi.λ))
+    for _ in 1:3
+        step!!(s, p)
+        step!!(t)
+    end
+    @test sections(s) == sections(t)
+    # an equal start of `solve!` keeps them too
+    solve!(s, deepcopy(s.state.x), p)
+    @test sections(s) == sections(t)
+    # `solve!` checks each leaf before it changes the solver
+    bad = deepcopy(x)
+    bad.l.Sp.A .= 0
+    @test occursin("drift", refusal(() -> solve!(s, bad, p)))
+    @test s.state.x.l.Sp.A == t.state.x.l.Sp.A && s.state.x.St.A == t.state.x.St.A
 end
 
 @testset "The default representation of `ScalarMomentAdam` per leaf, $T" for T in REAL_ELTYPES

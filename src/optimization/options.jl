@@ -41,6 +41,8 @@ const MAXITERS = GeometricSolvers.MAXITERS
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value or gradient is not finite at the
 start, or whose next step has no finite iterate, value and gradient. The iterate is the last finite one.
+On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), a step to a point whose
+[`GeometricOptimizers.drift`](@ref) is 1 or more gives this code too, and is not taken.
 """
 const NONFINITE = GeometricSolvers.NONFINITE
 
@@ -68,7 +70,8 @@ The stop tests and periodic manifold maintenance of a solve in the element type 
   onto their manifold; when `m > 0`, every `m`-th accepted step projects manifold leaves with
   [`GeometricOptimizers._cholesky_qr2`](@ref) (and re-orthogonalises the [`GlobalSection`](@ref)
   complement in [`GeometricOptimizers.Lift`](@ref)) and re-evaluates `(f, g, gnorm)` at the
-  projected point.
+  projected point. `m > 0` raises an `ArgumentError` in a solve on a
+  [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref), which have no projection.
 
 A negative or `NaN` tolerance, a negative `max_iterations`, a `max_stalls` below 1, and a negative
 or `Bool` `reorthonormalize_every` raise an `ArgumentError`.
@@ -130,8 +133,10 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
   gradient at the iterate.
 - `stepnorm`: the length of the last step, 0 before the first one.
 - `drift`: the distance of the iterate from its manifold constraint (`0` on vector spaces,
-  ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the
-  maximum across leaves on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree).
+  ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
+  ``\\|U^T \\mathbb{J} U - \\mathbb{J}\\|_F`` on [`SymplecticStiefelManifold`](@ref),
+  ``\\|\\Psi^T \\Phi - I\\|_F`` on [`BiorthogonalManifold`](@ref), and the maximum across leaves on a
+  [`NeuralNetworkParameters.NetworkParameters`](@extref) tree).
 """
 struct OptimizationStatus{T <: AbstractFloat}
     code::ReturnCode

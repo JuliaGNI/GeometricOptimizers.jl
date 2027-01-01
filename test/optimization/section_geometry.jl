@@ -7,9 +7,9 @@ using GeometricOptimizers: Ambient, EuclideanGeometry, Lift, ProjectedSkew, Sect
                            drift, geometry, gradient_rep!!, inner, keeps_inner, point,
                            retract!!, riemannian_norm, slope, transport!!, zero_vector,
                            αmax,
-                           _derivative_rep!!, _section_tangent
+                           _derivative_rep!!, _finite_point, _section_tangent
 using JLArrays: JLArray
-using LinearAlgebra: Diagonal, I, dot, norm
+using LinearAlgebra: I, dot, norm
 using NeuralNetworkParameters: NetworkParameters
 using Test
 
@@ -39,6 +39,12 @@ random_lift(rng, geo, pt) = (ξ = zero_vector(geo, pt); ξ.v .= randn(rng, lengt
             @test abs(sσ.state.gnorm / σ - T(gnorm)) ≤ 64 * eps(T) * gnorm
             α, ασ = αmax(geo, pt, ξ), αmax(geo, pt, sσ.state.ξ)
             @test α isa T && abs(ασ * σ - α) ≤ 64 * eps(T) * α
+        end
+        # the squares of these tangents overflow and underflow
+        for σ in (sqrt(floatmax(T)) * 16, sqrt(floatmin(T)) / 16)
+            η = zero_vector(geo, pt)
+            η.v .= σ .* ξ.v
+            @test abs(riemannian_norm(geo, pt, η) / σ - T(gnorm)) ≤ 64 * eps(T) * gnorm
         end
     end
 end
@@ -154,6 +160,17 @@ end
     end
 end
 
+# The generic solve with a singular factor, which `Float16` takes, throws where that of LAPACK does not.
+@testset "A pole of the Cayley transform in `Float16`" begin
+    Y = BiorthogonalManifold(Float16[1 1])
+    geo = geometry(Y, Lift())
+    pt = point(geo, Y)
+    ξ = zero_vector(geo, pt)
+    ξ.v .= 1
+    @test isnan(slope(geo, pt, ξ, Float16(2), pt, ones(Float16, 1, 2)))
+    @test slope(geo, pt, ξ, Float16(0.5), pt, ones(Float16, 1, 2)) === Float16(0)
+end
+
 @testset "The derivative in the stored blocks is exact in integers, $T" for T in REAL_ELTYPES
     U = SymplecticStiefelManifold(T[1 1000; 0 1])
     geo = geometry(U, Lift())
@@ -227,7 +244,10 @@ end
     G = NetworkParameters((; W = T.(randn(rng, 2, 3)), S = T.(randn(rng, 6, 2))))
     d = _derivative_rep!!(geo, pt, G)
     @test d.W == G.W
-    @test d.S.v == _derivative_rep!!(geo.leaves.S, pt.S, G.S).v
+    # the copy, because both calls write the scratch tangent of the leaf
+    of_tree = copy(d.S.v)
+    @test of_tree == _derivative_rep!!(geo.leaves.S, pt.S, G.S).v
+    @test !near(of_tree, gradient_rep!!(zero_vector(geo.leaves.S, pt.S), geo.leaves.S, pt.S, G.S).v)
 end
 
 @testset "The inner product is not kept, $T" for T in REAL_ELTYPES
@@ -241,7 +261,7 @@ end
 end
 
 @testset "Points, $T" for T in REAL_ELTYPES
-    (U, G), (Y, H) = fixtures(T)
+    (U, G), (Y, _) = fixtures(T)
     for (Z, _) in fixtures(T)
         geo = geometry(Z, Lift())
         # a point takes a copy, and its drift is that of the manifold
@@ -270,6 +290,32 @@ end
         @test all(isnan, ξ.v)
         @test isnan(riemannian_norm(geo, pt, ξ))
         @test isnan(drift(geo, pt))
+    end
+    # the same with a section that has columns, and a step from a section that is not finite
+    rng = Xoshiro(45)
+    for Z in (symplectic_draw(rng, T, 6, 2), biorthogonal_draw(rng, T, 6, 4))
+        geo = geometry(Z, Lift())
+        pt = point(geo, Z)
+        ξ = random_lift(rng, geo, pt)
+        @test riemannian_norm(geo, pt, zero_vector(geo, pt)) === zero(T)
+        for entry in (NaN, Inf)
+            η = random_lift(rng, geo, pt)
+            η.v[1] = T(entry)
+            @test isnan(riemannian_norm(geo, pt, η))
+        end
+        @test _finite_point(geo, pt)
+        pt.λ[1] = T(NaN)
+        @test !_finite_point(geo, pt)
+        y, _ = retract!!(point(geo, Z), geo, pt, ξ, T(0.1))
+        @test all(isnan, y.Y.A) && all(isnan, y.λ)
+        for bad in (NaN, Inf)
+            A = copy(Z.A)
+            A[1] = T(bad)
+            pt = point(geo, typeof(Z)(A))
+            @test all(isnan, pt.λ)
+            pt.λ .= 0
+            @test !_finite_point(geo, pt)
+        end
     end
     @test_throws r"^DimensionMismatch: gradient has size" gradient_rep!!(
         zero_vector(geometry(Y, Lift()), Y), geometry(Y, Lift()),

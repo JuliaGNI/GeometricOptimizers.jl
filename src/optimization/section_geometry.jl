@@ -133,10 +133,10 @@ function drift(geo::SectionGeometry{MT, T}, Y::BiorthogonalManifold) where {MT, 
 end
 drift(geo::SectionGeometry, x::GlobalSection) = drift(geo, x.Y)
 
-# A trial that left the manifold is refused like one that is not finite. Its section no longer
-# completes it, and a fixed step can otherwise go on along a diverging drift.
+# A trial that left the manifold is refused like one that is not finite, whose drift is not finite. Its
+# section no longer completes it, and a fixed step can otherwise go on along a diverging drift.
 function _finite_point(geo::SectionGeometry, pt::GlobalSection)
-    all(isfinite, pt.Y.A) && all(isfinite, pt.λ) && drift(geo, pt) < 1
+    all(isfinite, pt.λ) && drift(geo, pt) < 1
 end
 
 ## Gradient, derivative and inner product
@@ -175,10 +175,8 @@ end
 # The metric divides by the largest entry first, so that no square overflows or underflows.
 function riemannian_norm(
         ::SectionGeometry{MT, T}, x::GlobalSection, ξ::LiftVector) where {MT, T}
-    isempty(ξ.v) && return zero(T)
     Δ = _section_tangent(x, ξ.D)
     m = T(maximum(abs, Δ))
-    isfinite(m) || return T(NaN)
     iszero(m) && return m
     Δ ./= m
     m * sqrt(T(_metric_inner(x.Y, Δ, Δ)))
@@ -247,7 +245,6 @@ function _checked_differential!(D::BiorthogonalLieAlgHorMatrix, ws::RetractionWo
     aG = (T(α) / 2) .* (ws.B̄ᵗ * ws.B̂)
     copyto!(ws.M, ws.𝕀_small2)
     mul!(ws.M, aG, aG, -one(T), one(T))
-    all(isfinite, ws.M) || return false
     F = LinearAlgebra.lu!(ws.M; check = false)
     issuccess(F) || return false
     mul!(ws.product, ws.B̂, LinearAlgebra.ldiv!(F, copy(ws.B̄ᵗ)))
@@ -260,13 +257,14 @@ function _checked_differential!(D::BiorthogonalLieAlgHorMatrix, ws::RetractionWo
 end
 
 # `1/ρ(ξ)` for the spectral radius `ρ` of the lift. The Cayley transform has its first pole at twice this
-# step or later. The nonzero eigenvalues of `B̂B̄ᵗ` are those of the small matrix `B̄ᵗB̂`.
+# step or later. The nonzero eigenvalues of `B̂B̄ᵗ` are those of the small matrix `B̄ᵗB̂`. The bound is
+# `Inf` for a nilpotent lift, where `ρ` is zero.
 function αmax(geo::SectionGeometry{MT, T}, x, ξ::LiftVector) where {MT, T}
     (; ws, scaled) = geo
-    m = isempty(ξ.v) ? zero(T) : T(maximum(abs, ξ.v))
+    m = T(maximum(abs, ξ.v))
     (isfinite(m) && m > 0) || return T(Inf)
     scaled.v .= ξ.v ./ m
     lift_factors!(ws, scaled.D)
     ρ = T(maximum(abs, LinearAlgebra.eigvals(Array(ws.B̄ᵗ * ws.B̂))))
-    ρ > 0 ? inv(ρ) / m : T(Inf)
+    inv(ρ) / m
 end
