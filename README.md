@@ -104,6 +104,26 @@ solve!(Y, OptimizerState(BFGS(), Y), Optimizer(Y, G))
 G(Y) ≈ -9
 ```
 
+Minimizing the Brockett objective $-\operatorname{tr}(Y^\top A Y D)$ over $\mathrm{St}(3, 2)$
+rotates the orthonormal frame $(y_1, y_2)$ across the unit sphere $S^2$ toward the leading
+eigenvectors of $A$. Riemannian `BFGS` reaches machine precision in 10 iterations while
+`GradientMethod` decays linearly; both maintain orthonormality $\|Y_k^\top Y_k - I_2\|_F \sim 10^{-15}$
+at every step through exact manifold retractions:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://juliagni.github.io/GeometricFigures.jl/animations/optimizers/stiefel_optimization_dark.webp">
+  <source media="(prefers-color-scheme: light)" srcset="https://juliagni.github.io/GeometricFigures.jl/animations/optimizers/stiefel_optimization_light.webp">
+  <img alt="Riemannian BFGS versus GradientMethod on the Stiefel manifold St(3, 2): the orthonormal frame rotates along the unit sphere toward the target eigenvectors while both methods preserve Y'Y = I to machine precision and BFGS converges superlinearly in 10 iterations." src="https://juliagni.github.io/GeometricFigures.jl/animations/optimizers/stiefel_optimization_light.webp" width="100%">
+</picture>
+
+Reproduce this animation from the repository root (requiring `img2webp` on `PATH`, or pass
+`--keyframes-only` for static PNGs):
+
+```sh
+julia --startup-file=no --project=docs -e 'using Pkg; Pkg.instantiate()'
+julia --startup-file=no --project=docs scripts/readme_animations.jl --results-dir results
+```
+
 ### Minibatch training (`TrainingOptimizer` and `optimization_step!`)
 
 Advance a `NetworkParameters` tree containing a `StiefelManifold` leaf from a minibatch Euclidean
