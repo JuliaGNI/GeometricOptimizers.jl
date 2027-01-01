@@ -497,6 +497,31 @@ end
     @test h.maps == h.products * (1 + 31) + 1 && h.products > 1
 end
 
+# The term 0.6 max(0, ‖P‖ - 1/2) on the ball ‖P‖ ≤ 1.2, with the norms of the arguments of its proximal map.
+struct BallTerm <: ProximalTerm
+    norms::Vector{Float64}
+end
+GeometricOptimizers.term_value(::BallTerm, x) = oftype(x[1], 0.6) * max(0, norm(x) - 1 // 2)
+function GeometricOptimizers.prox!(P, h::BallTerm, Z, t)
+    ρ = norm(Z)
+    push!(h.norms, ρ)
+    P .= (ρ ≤ 0.5 ? one(ρ) : clamp(ρ - 0.6 * t, 0.5, 1.2) / ρ) .* Z
+end
+# The derivative along `Z`, the only direction that a subproblem with one column and no gradient needs.
+function GeometricOptimizers.prox_jacobian!(W, ::BallTerm, Z, t, D)
+    W .= (norm(Z) ≤ 0.5 || 0.5 < norm(Z) - 0.6 * t < 1.2) .* D
+end
+
+@testset "A Newton step that halves the residual is taken, $T" for T in REAL_ELTYPES
+    # At the multiplier 0 the map is constant, and the step of length 0.5/μ, with μ = 1e-3, leads to the
+    # norm 501. The residual falls from 0.5 to 0.2 there, and the dual function grows. The next step is
+    # 0.2/μ from there, and not a half of the first one.
+    h = BallTerm(Float64[])
+    prob = counted_problem(x -> zero(T), (g, x) -> fill!(g, 0))
+    evaluate!!(init(prob, circle(T), ProximalGradient(h; t = 1)); refresh = false)
+    @test h.norms[1:3] ≈ [1, 501, 301] rtol=64eps(T)
+end
+
 @testset "A subproblem that needs damped steps, $(nameof(term)), $N × $n, $T" for T in REAL_ELTYPES,
     (M, term, N, n, t) in ((StiefelManifold, AbsoluteSum, 4, 2, 10),
         (StiefelManifold, AbsoluteSum, 6, 3, 100), (GrassmannManifold, RowNormSum, 6, 2, 1))
