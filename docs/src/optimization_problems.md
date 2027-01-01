@@ -129,10 +129,11 @@ geodesic step are:
   `GeometricOptimizers`. Any other exponential algorithm raises an `ArgumentError`.
 - **Metric.** The curve is the geodesic of [`CanonicalMetric`](@ref). With [`EuclideanMetric`](@ref)
   it is a retraction, and in general not the geodesic of that metric.
-- **Step length.** The round-off stays at a few machine epsilons for a step ``\alpha\xi`` of norm up
-  to ``2\pi``. It grows with the norm beyond that, to about ``10^3`` machine epsilons at the norm
-  ``10^3``. The step is not projected onto the manifold: `status.drift` shows the distance, and
-  `reorthonormalize_every` projects.
+- **Step length.** The round-off stays of the order of ten machine epsilons for a step ``\alpha\xi``
+  of norm up to ``2\pi``, and no step of `solve` is longer. For a longer step the error can grow much
+  faster than the norm, depending on the shape and the direction, and the new point can lie far from
+  the manifold. The step is not projected onto the manifold: `status.drift` shows the distance.
+  `reorthonormalize_every` projects, but it does not recover the point of the geodesic.
 
 [The Geodesic Step without a Section](@ref) derives the point, the transport and the slope.
 
