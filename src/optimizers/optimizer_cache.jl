@@ -141,9 +141,10 @@ end
 
 # The derivative of the objective along `direction(cache)` at the start of a step, from the gradient
 # that `cache` holds there. The held gradient has the form of `method`, and the pairing `_dot` needs
-# the form `gradient_rep!(D, λY, Δ)`, so for the methods that hold `global_rep` of the gradient
-# `_metric_apply!` writes that form into `lift`. On a vector the forms are the same, and `lift` is
-# `nothing`. `λY` is the section at the start of the step.
+# the form `gradient_rep!(D, λY, Δ)`, so for `GradientMethod` and `MomentumMethod`, which hold
+# `global_rep` of the gradient, `_metric_apply!` writes that form into `lift`. `Adam` holds
+# `global_rep` only on spaces where the two forms are the same. On a vector they are the same too, and
+# `lift` is `nothing`. `λY` is the section at the start of the step.
 #
 # The conversion goes from the lift back to the tangent vector, and that amplifies round-off: on a
 # symplectic or a biorthogonal lift this slope is less accurate than one from a fresh gradient, most
@@ -155,7 +156,7 @@ function _held_slope(cache::OptimizerCache, λY, lift, method::OptimizerMethod)
 end
 
 _paired_gradient!(lift, λY, g, ::OptimizerMethod) = g
-function _paired_gradient!(lift, λY, g, ::Union{GradientMethod, MomentumMethod, Adam})
+function _paired_gradient!(lift, λY, g, ::Union{GradientMethod, MomentumMethod})
     lift === nothing ? g : _metric_apply!(lift, λY, g)
 end
 

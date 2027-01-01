@@ -1098,7 +1098,7 @@ end
     @test cm.linesearch === GeometricSolvers.Static(T(1e-3))
     # the representation of each leaf follows from its manifold
     @test cm.representation === nothing
-    Y = rand(Xoshiro(400), StiefelManifold{T}, 4, 2)
+    Y = StiefelManifold(T.(rand(Xoshiro(400), StiefelManifold{Float64}, 4, 2).A))
     geo = init(OptimizationProblem((x, p) -> sum(x)), Y, ScalarMomentAdam()).state.geo
     @test geo isa GeometricOptimizers.AmbientGeometry
     @test geo.transport === RotationTransport()

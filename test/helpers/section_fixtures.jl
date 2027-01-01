@@ -24,6 +24,15 @@ function biorthogonal_draw(rng, T, N, n2)
     BiorthogonalManifold(T.(rand(rng, BiorthogonalManifold{Float64}, N, n2).A))
 end
 
+# Points of `Sp(2) = SL(2)` with the condition number `κ ≈ 1/√eps(T)`, between two rotations.
+function ill_conditioned_points(::Type{T}) where {T}
+    κ = T === Float32 ? 4e3 : 1e8
+    rotation(a) = [cos(a) -sin(a); sin(a) cos(a)]
+    D = [sqrt(κ) 0; 0 1 / sqrt(κ)]
+    [SymplecticStiefelManifold(T.(rotation(θ) * D * rotation(φ)))
+     for θ in 0.05:0.1:1.55 for φ in 0.05:0.1:1.55]
+end
+
 linear_loss(Y, G) = dot(G, Y.A)
 linear_gradient!(g, Y, G) = (g .= G; nothing)
 const LINEAR = OptimizationProblem(linear_loss; gradient = linear_gradient!)

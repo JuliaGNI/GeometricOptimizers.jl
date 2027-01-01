@@ -153,6 +153,12 @@ are 1. A solve uses this bound twice. A finite start with a drift of 1 or more r
 and a start with a smaller drift is accepted as it is. A step to a point with a drift of 1 or more is not
 taken, and the solve ends with `NONFINITE`.
 
+**The symplectic metric has a limit of accuracy.** The norm in the metric of
+[`SymplecticStiefelManifold`](@ref) needs the Cholesky factor of ``U^T U``, whose condition number is
+``\kappa^2``. Near ``\kappa = 1/\sqrt{\varepsilon}`` the factorisation can fail, or the square of the norm
+can round to a negative number. The norm of the gradient or of the step is then `NaN`, and the solve ends
+with `NONFINITE` at the last iterate.
+
 **A fixed step can diverge.** The gradient in the metric can grow with the third power of ``\|U\|`` on
 the symplectic Stiefel manifold, so a step size that is small enough at one point is too large at another
 ([#189](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/189)). The step bound
@@ -188,7 +194,7 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more |
+| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, and on the symplectic Stiefel manifold where the norm of the gradient or of the step is `NaN` |
 | `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``

@@ -5,8 +5,8 @@ using CommonSolve: CommonSolve
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, AmbientGeometry, EuclideanGeometry, Lift, MAXITERS,
                            NONFINITE, ProjectedSkew, SUCCESS, SectionGeometry,
-                           epoch_number, evaluate!!, export_state, import_state!!, step!!,
-                           αmax
+                           epoch_number, evaluate!!, export_state, import_state!!,
+                           riemannian_norm, step!!, αmax
 using GeometricOptimizers.GeometricSolvers: Static
 using LinearAlgebra: Diagonal, norm, qr
 using NeuralNetworkParameters: NetworkParameters, params
@@ -399,21 +399,58 @@ const PROJECTED = Lift(; retraction = Geodesic(ProjectedSkew()))
                     @test occursin("`$name`", message)
                     @test occursin(hint, message)
                 end
-                isempty(options) || continue
-                message = refusal(() -> TrainingOptimizer(prob, x, method, G))
-                @test occursin("`$name`", message)
-                @test occursin(hint, message)
+                # the training loop has no option `reorthonormalize_every`
+                if isempty(options)
+                    message = refusal(() -> TrainingOptimizer(prob, x, method, G))
+                    @test occursin("`$name`", message)
+                    @test occursin(hint, message)
+                end
                 @test calls[] == 0
             end
         end
         MT = getproperty(GeometricOptimizers, name)
         for x in (MT(big.(Y.A)), NetworkParameters((; l = (; Y = MT(big.(Y.A))))))
-            message = refusal(() -> init(LINEAR, x, GradientMethod(), G))
+            calls, prob = counted(LINEAR)
+            message = refusal(() -> init(prob, x, GradientMethod(), G))
             @test occursin("`$name`", message) && occursin("BigFloat", message)
+            @test calls[] == 0
         end
         message = refusal(() -> init(LINEAR, MT(Matrix{Real}(Y.A)), GradientMethod(), G))
         @test occursin("concrete", message) && occursin("$name{Real", message)
     end
+end
+
+# At these points the norm of the gradient or of the direction can be `NaN` although both are finite.
+@testset "A norm of `NaN` at an ill-conditioned point, $T" for T in REAL_ELTYPES
+    G = T[0 1; 3 -2]
+    of_gradient = of_step = taken = 0
+    for U in ill_conditioned_points(T)
+        (; geo, pt, ξ, gnorm) = prepared(LINEAR, U, Adam(), G).state
+        refused = isnan(gnorm) || isnan(riemannian_norm(geo, pt, ξ))
+        of_gradient += isnan(gnorm)
+        of_step += !isnan(gnorm) && refused
+        solver = init(LINEAR, U, Adam(), G)
+        training = TrainingOptimizer(LINEAR, U, Adam(), G)
+        for (status, state) in (
+            (step!!(solver), solver.state), (step!!(training, G), training.solver.state))
+            @test status.stepnorm isa T && isfinite(status.stepnorm)
+            if refused
+                @test status.code === NONFINITE && status.iterations == 0
+                @test state.x.A == U.A && state.method_state.t == 0
+            elseif status.code !== NONFINITE
+                @test status.iterations == 1 && status.stepnorm > 0
+                taken += 1
+            end
+        end
+        for method in (Adam(), GradientMethod())
+            status = last(solve(LINEAR, U, method, G; max_iterations = 3))
+            @test isfinite(status.stepnorm)
+            refused && method isa Adam && @test status.code === NONFINITE
+        end
+    end
+    @test of_gradient > 0
+    @test of_step > 0
+    @test taken > 0
 end
 
 @testset "Automatic gradients differentiate the stored matrix, $T" for T in REAL_ELTYPES

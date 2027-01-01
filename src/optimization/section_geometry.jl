@@ -172,14 +172,18 @@ function inner(::SectionGeometry{MT, T}, x::GlobalSection, ξ::LiftVector,
     T(_metric_inner(x.Y, Δ₁, ξ === η ? Δ₁ : _section_tangent(x, η.D)))
 end
 
-# The metric divides by the largest entry first, so that no square overflows or underflows.
+# The metric divides by the largest entry first, so that no square overflows or underflows. Its square is
+# positive in exact arithmetic. Where the condition number of a symplectic point is near `1/√eps(T)`, the
+# Cholesky factor can be so inaccurate that the square is negative, and then the norm is `NaN`, as
+# where the factorisation fails.
 function riemannian_norm(
         ::SectionGeometry{MT, T}, x::GlobalSection, ξ::LiftVector) where {MT, T}
     Δ = _section_tangent(x, ξ.D)
     m = T(maximum(abs, Δ))
     iszero(m) && return m
     Δ ./= m
-    m * sqrt(T(_metric_inner(x.Y, Δ, Δ)))
+    s = T(_metric_inner(x.Y, Δ, Δ))
+    s > 0 ? m * sqrt(s) : T(NaN)
 end
 
 # The metrics of the two manifolds. That of `SymplecticStiefelManifold` is
@@ -257,8 +261,9 @@ function _checked_differential!(D::BiorthogonalLieAlgHorMatrix, ws::RetractionWo
 end
 
 # `1/ρ(ξ)` for the spectral radius `ρ` of the lift. The Cayley transform has its first pole at twice this
-# step or later. The nonzero eigenvalues of `B̂B̄ᵗ` are those of the small matrix `B̄ᵗB̂`. The bound is
-# `Inf` for a nilpotent lift, where `ρ` is zero.
+# step or later. The nonzero eigenvalues of `B̂B̄ᵗ` are those of the small matrix `B̄ᵗB̂`. For a nilpotent
+# lift `ρ` is zero and the bound is `Inf` in exact arithmetic. Where such a lift is not triangular, its
+# computed eigenvalues can be rounding errors, and the bound is then large and finite.
 function αmax(geo::SectionGeometry{MT, T}, x, ξ::LiftVector) where {MT, T}
     (; ws, scaled) = geo
     m = T(maximum(abs, ξ.v))

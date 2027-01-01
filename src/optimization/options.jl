@@ -42,7 +42,9 @@ const MAXITERS = GeometricSolvers.MAXITERS
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value or gradient is not finite at the
 start, or whose next step has no finite iterate, value and gradient. The iterate is the last finite one.
 On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), a step to a point whose
-[`GeometricOptimizers.drift`](@ref) is 1 or more gives this code too, and is not taken.
+[`GeometricOptimizers.drift`](@ref) is 1 or more gives this code too, and is not taken. On a
+[`SymplecticStiefelManifold`](@ref) so does a gradient or a step whose norm in the metric is `NaN` at an
+ill-conditioned point.
 """
 const NONFINITE = GeometricSolvers.NONFINITE
 

@@ -892,6 +892,11 @@ The Riemannian norm ``\\sqrt{\\langle\\xi, \\xi\\rangle_x}`` under `geo`, comput
 intermediate squaring underflow or overflow. Returns `zero(T)` on a zero vector, clamps negative
 off-manifold canonical-metric radicands to `zero(T)`, and returns `NaN`/`Inf` on a non-finite
 input.
+
+On a [`SymplecticStiefelManifold`](@ref) the norm is also `NaN` where the Cholesky factorisation of
+``U^T U`` fails, and where ``\\langle\\xi, \\xi\\rangle_x`` of a nonzero `ξ` is not positive after
+rounding. Both happen at points whose condition number is near `1/√eps(T)` or larger. A solve ends with
+[`GeometricOptimizers.NONFINITE`](@ref) at such a norm of the gradient or of the step.
 """
 riemannian_norm(::EuclideanGeometry{T}, x::AbstractArray, ξ) where {T} = T(norm(ξ))
 riemannian_norm(::LiftGeometry{MT, T}, x, ξ::LiftVector) where {MT, T} = T(norm(ξ.v))
@@ -1137,7 +1142,9 @@ The largest step along `ξ` that the geometry at `x` allows: `Inf` on a vector s
 ``2\\pi / \\|\\xi\\|`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
 ``1 / \\rho(\\xi)`` on [`SymplecticStiefelManifold`](@ref) and [`BiorthogonalManifold`](@ref) with
 ``\\rho`` the spectral radius of the lift (`Inf` when the norm or the radius is zero or non-finite), and
-the minimum across leaves on a parameter tree.
+the minimum across leaves on a parameter tree. The spectral radius of a nilpotent lift is zero in exact
+arithmetic; where the lift is not triangular, rounding can give a small nonzero radius and a large finite
+bound.
 """
 αmax(::EuclideanGeometry{T}, x::AbstractArray, ξ) where {T} = T(Inf)
 

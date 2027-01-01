@@ -205,18 +205,22 @@ end
             G = T.(randn(rng, dims...))
             η, ζ = random_lift(rng, geo, pt), random_lift(rng, geo, pt)
             tangent = _section_tangent(pt, η.D)
-            κ = norm(pt.Y.A)^2 * max(1, norm(pt.λ))^2
-            scale = κ * norm(G) * norm(tangent)
+            scale = norm(G) * norm(tangent)
             along = dot(G, tangent)
             d = _derivative_rep!!(geo, pt, G)
             worst[1] = max(worst[1], abs(dot(d.v, η.v) - along) / scale)
+            # At `n = N` the dual frame is the inverse transpose of a square random matrix, whose
+            # condition number has no bound. The coordinates of the gradient are products with both
+            # frames, and so is the tangent of these coordinates, so its error grows with
+            # `‖Φ‖‖Ψ‖ ≤ ‖Y‖²/2`.
+            κ = dims == (2, 4) ? norm(pt.Y.A)^2 : one(T)
             g = gradient_rep!!(zero_vector(geo, pt), geo, pt, G)
-            worst[2] = max(worst[2], abs(inner(geo, pt, g, η) - along) / scale)
+            worst[2] = max(worst[2], abs(inner(geo, pt, g, η) - along) / (κ * scale))
             # the inner product is the metric of the two tangent vectors
             reference = GeometricOptimizers.metric(pt.Y, _section_tangent(pt, ζ.D), tangent)
             worst[3] = max(worst[3],
                 abs(inner(geo, pt, ζ, η) - reference) /
-                (κ * norm(_section_tangent(pt, ζ.D)) * norm(tangent)))
+                (norm(_section_tangent(pt, ζ.D)) * norm(tangent)))
         end
         @test all(≤(64 * eps(T)), worst)
     end
@@ -252,7 +256,7 @@ end
 
 @testset "The inner product is not kept, $T" for T in REAL_ELTYPES
     (U, _), (Y, _) = fixtures(T)
-    St = rand(Xoshiro(44), StiefelManifold{T}, 4, 2)
+    St = StiefelManifold(T.(rand(Xoshiro(44), StiefelManifold{Float64}, 4, 2).A))
     for Z in (U, Y)
         @test keeps_inner(geometry(Z, Lift())) === false
         @test keeps_inner(geometry(NetworkParameters((; St, Z)), Lift())) === false
@@ -327,6 +331,27 @@ end
     ξ = zero_vector(geo, pt)
     ξ.v .= 1
     @test isnan(inner(geo, pt, ξ, ξ))
+end
+
+# Near the condition number `1/√eps(T)` the factor of `UᵀU` exists and can be so inaccurate that the
+# squared norm of a tangent rounds to a negative number. Which points do so depends on the rounding of the
+# machine, so the test takes a grid of them.
+@testset "A squared norm that rounds to a negative number gives `NaN`, $T" for T in REAL_ELTYPES
+    negative = positive = 0
+    for U in ill_conditioned_points(T)
+        geo = geometry(U, Lift())
+        pt = point(geo, U)
+        ξ = random_lift(Xoshiro(1), geo, pt)
+        r = riemannian_norm(geo, pt, ξ)
+        @test r isa T
+        @test isnan(r) || 0 < r < Inf
+        # a factor that fails gives `NaN` here
+        finite = isfinite(inner(geo, pt, ξ, ξ))
+        negative += isnan(r) && finite
+        positive += r > 0
+    end
+    @test negative > 0
+    @test positive > 0
 end
 
 @testset "`geometry` refuses, $T" for T in REAL_ELTYPES
