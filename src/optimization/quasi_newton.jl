@@ -148,8 +148,7 @@ function accept!!(state, method::QuasiNewtonOptimizerMethod, prob, p)
     end
     if result.code !== SUCCESS
         state.linesearch_failures += 1
-        # false for the `NaN` of a search without an evaluation
-        lowers = result.φ ≤ state.f
+        lowers = result.evaluations > 0 && isfinite(result.φ) && result.φ ≤ state.f
         (result.code === STALLED || !lowers) && return _ls_failure_code(result, state.f)
     end
     take_step!!(state, method, prob, p, result.α, result.φ)
@@ -214,18 +213,38 @@ end
 # and a `NaN` fails it. The matrix `I` has no relation to the scale of the objective, so the next pair in
 # use scales it.
 function direction!!(state, ::Union{BFGS, DFP})
-    (; Q, y, Qy) = ms = state.method_state
+    (; Q, s, y, Qy) = ms = state.method_state
     _pack!(y, 0, _grad_rep_tmp!!(state.geo, state.pt, state.g))
-    mul!(Qy, Q, y)
-    # `norm(y)^2` can overflow where `yᵀQy` does not
-    if !(dot(y, Qy) ≥ eps(eltype(Q)) * norm(Q) * norm(y) * norm(y))
+    ny = norm(y)
+    nQ = norm(Q)
+    if iszero(ny)
+        if !isfinite(nQ)
+            _set_identity!(Q)
+            ms.scale_due = true
+            return _steepest_direction!!(state)
+        end
+        fill!(Qy, zero(eltype(Q)))
+        _unpack!(state.ξ, Qy, 0)
+        ms.steepest = true
+        return state
+    end
+    # Scale `y` to unit norm so `yᵀQy` and `‖y‖²` neither underflow to `±0` nor overflow.
+    if isfinite(ny) && isfinite(nQ)
+        s .= y ./ ny
+        mul!(Qy, Q, s)
+        sQy = dot(s, Qy)
+    else
+        sQy = eltype(Q)(NaN)
+    end
+    if !(isfinite(sQy) && sQy > 0 && sQy ≥ eps(eltype(Q)) * nQ)
         _set_identity!(Q)
         ms.scale_due = true
         return _steepest_direction!!(state)
     end
+    ms.steepest = s == Qy
+    Qy .*= ny
     _unpack!(state.ξ, Qy, 0)
     state.ξ = scale!!(state.ξ, state.geo, -one(state.f))
-    ms.steepest = y == Qy
     state
 end
 
@@ -238,10 +257,11 @@ function update_method!!(state, method::Union{BFGS, DFP}, α, step, prev_pt, pre
     _pack!(s, 0, state.ξ)
     s .*= α
     sy = dot(s, y)
-    _usable_curvature(sy, norm(s), norm(y)) || return state
+    ns, ny = norm(s), norm(y)
+    _usable_curvature(sy, ns, ny) || return state
     if ms.scale_due
         # the scale of `LBFGS`
-        Q .*= sy / dot(y, y)
+        Q .*= (sy / ny) / ny
         ms.scale_due = false
     end
     mul!(Qy, Q, y)
@@ -400,7 +420,7 @@ function update_method!!(state, method::LBFGS, α, step, prev_pt, prev_g)
         S[j] = transport!!(S[j], geo, prev_pt, step, pt)
         Y[j] = transport!!(Y[j], geo, prev_pt, step, pt)
         isometric && continue
-        sy, usable = _pair_curvature(geo, pt, S[j], Y[j])
+        sy, _, _, usable = _pair_curvature(geo, pt, S[j], Y[j])
         ρ[j] = usable ? inv(sy) : zero(sy)
     end
     # the pair of this step, in the free slot behind the newest one
@@ -410,29 +430,32 @@ function update_method!!(state, method::LBFGS, α, step, prev_pt, prev_g)
     S[j] = transport!!(S[j], geo, prev_pt, step, pt)
     Y[j] = transport!!(Y[j], geo, prev_pt, step, pt)
     Y[j] = axpby!!(Y[j], geo, one(α), _grad_rep_tmp!!(geo, pt, state.g), -one(α))
-    sy, usable = _pair_curvature(geo, pt, S[j], Y[j])
+    sy, ns, ny, usable = _pair_curvature(geo, pt, S[j], Y[j])
     usable || return state
     isometric ||
-        _is_cautious(sy, riemannian_norm(geo, pt, S[j]),
-            _riemannian_gradient_norm(geo, prev_pt, prev_g)) ||
+        _is_cautious(sy, ns, _riemannian_gradient_norm(geo, prev_pt, prev_g)) ||
         return state
     ρ[j] = inv(sy)
     ms.newest = j
     ms.npairs = min(ms.npairs + 1, method.memory)
     if method.initial === :scaled
-        ms.γ = sy / inner(geo, pt, Y[j], Y[j])
+        ms.γ = (sy / ny) / ny
     end
     state
 end
 
-# `⟨s, y⟩` at `pt`, and whether the pair passes the curvature test there.
+# `⟨s, y⟩`, `‖s‖`, `‖y‖` at `pt`, and whether the pair passes the curvature test there.
 function _pair_curvature(geo, pt, s, y)
     sy = inner(geo, pt, s, y)
-    sy, _usable_curvature(sy, riemannian_norm(geo, pt, s), riemannian_norm(geo, pt, y))
+    ns = riemannian_norm(geo, pt, s)
+    ny = riemannian_norm(geo, pt, y)
+    sy, ns, ny, _usable_curvature(sy, ns, ny)
 end
 
 const CAUTIOUS_TOLERANCE = 1.0e-4
 
 # The cautious test `⟨s, y⟩ / ‖s‖² ≥ ε ‖grad f(x_k)‖` of a new pair, where `gnorm` is the norm of the
 # gradient at the start of the step.
-_is_cautious(sy::T, ns::T, gnorm::T) where {T} = sy / ns^2 ≥ T(CAUTIOUS_TOLERANCE) * gnorm
+function _is_cautious(sy::T, ns::T, gnorm::T) where {T}
+    (sy / ns) / ns ≥ T(CAUTIOUS_TOLERANCE) * gnorm
+end

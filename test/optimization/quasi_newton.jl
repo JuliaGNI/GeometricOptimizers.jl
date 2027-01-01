@@ -481,6 +481,27 @@ end
             @test ms.Q == I
             @test ms.scale_due && ms.steepest
         end
+        # a zero matrix with a nonzero gradient resets
+        solver = start(f, g, T[1, 2], method; g_reltol = 0)
+        fill!(solver.state.method_state.Q, zero(T))
+        evaluate!!(solver)
+        GeometricOptimizers.direction!!(solver.state, solver.method)
+        @test solver.state.method_state.Q == I
+        @test solver.state.method_state.scale_due && solver.state.method_state.steepest
+        # extreme gradient norms where `‖y‖²` underflows to `0` or overflows to `Inf`
+        σ_small = T === Float32 ? 1.0f-23 : 1.0e-165
+        solver = start(weighted(σ_small)..., T[1, 0], method; g_reltol = 0)
+        solver.state.method_state.Q .*= -1
+        evaluate!!(solver)
+        GeometricOptimizers.direction!!(solver.state, solver.method)
+        @test solver.state.method_state.Q == I
+        @test solver.state.method_state.scale_due && solver.state.method_state.steepest
+        σ_large = T === Float32 ? 1.0f25 : 1.0e165
+        solver = start(weighted(σ_large)..., T[1e-5, 0], method; g_reltol = 0)
+        solver.state.method_state.Q ./= σ_large
+        evaluate!!(solver)
+        GeometricOptimizers.direction!!(solver.state, solver.method)
+        @test !solver.state.method_state.scale_due
         for x₀ in (T[], T[3])
             solver = start(x -> sum(abs2, x) / 2, copy, x₀, method; g_reltol = 0)
             step!!(solver)
@@ -597,6 +618,37 @@ end
     δ = T(1e-4)
     @test cautious(4 * δ, T(2), one(T)) && !cautious(prevfloat(4 * δ), T(2), one(T))
     @test cautious(12 * δ, T(2), T(2)) && !cautious(7 * δ, T(2), T(2))
+    # extreme `‖s‖` where `‖s‖²` underflows to `0` or overflows to `Inf`
+    if T === Float32
+        @test !cautious(1.0f-44, 1.0f-23, 1.0f7)
+        @test cautious(1.0f38, 1.0f20, 1.0f-5)
+    else
+        @test !cautious(1.0e-305, 1.0e-160, 1.0e20)
+        @test cautious(1.0e305, 1.0e160, 1.0e-20)
+    end
+end
+
+@testset "Scaling avoids `‖y‖²` underflow and overflow, $T" for T in REAL_ELTYPES
+    isotropic(σ) = (x -> σ * sum(abs2, x) / 2, x -> σ .* x)
+    cases = T === Float32 ?
+            ((1.0f-23, Float32[1, 0], 1.0f22), (1.0f25, Float32[1e-5, 0], 1.0f-25)) :
+            ((1.0e-165, [1.0, 0.0], 1.0e164), (1.0e165, [1.0e-5, 0.0], 1.0e-165))
+    for (σ, x₀, α) in cases
+        f, g = isotropic(σ)
+        lsolver = start(f, g, x₀, LBFGS(; linesearch = fixed(α)); g_reltol = 0)
+        step!!(lsolver)
+        @test isfinite(lsolver.state.method_state.γ)
+        @test isapprox(lsolver.state.method_state.γ, inv(σ); rtol = 64 * eps(T))
+        for M in (BFGS, DFP)
+            solver = start(f, g, x₀, M(; linesearch = fixed(α)); g_reltol = 0)
+            solver.state.method_state.Q .*= -1
+            step!!(solver)
+            @test solver.state.x[1] < x₀[1]
+            @test all(isfinite, solver.state.method_state.Q)
+            @test !solver.state.method_state.scale_due
+            @test isapprox(solver.state.method_state.Q[1, 1], inv(σ); rtol = 64 * eps(T))
+        end
+    end
 end
 
 @testset "A stored pair that loses its curvature, $T" for T in REAL_ELTYPES
@@ -667,13 +719,15 @@ end
         @test status.code === LINESEARCH_FAILED
         @test x == T[1, 2]
         @test (status.iterations, status.linesearch_failures) == (0, 1)
-        # a value that is not finite
+        # a value that is not finite does not evaluate the gradient at the trial point
         for value in T[Inf, -Inf, NaN]
+            guarded_g(x) = x == T[1, 2] ? copy(x) : throw(DomainError(x, "trial gradient"))
             x, status = run_solve(
-                x -> x == T[1, 2] ? one(T) : value, copy, T[1, 2], M(; linesearch))
+                x -> x == T[1, 2] ? one(T) : value, guarded_g, T[1, 2], M(; linesearch))
             @test status.code === GeometricOptimizers.NONFINITE
             @test x == T[1, 2]
             @test status.iterations == 0
+            @test status.g_calls == 1
         end
         # a search that spends its cap on a step that keeps the objective: the step is taken
         x, status = run_solve(
