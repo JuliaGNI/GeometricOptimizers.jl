@@ -1368,12 +1368,14 @@ function Base.show(io::IO, alg::FactoredStiefelAdam)
 end
 Base.show(io::IO, alg::Newton) = print(io, "Newton")
 function Base.show(io::IO, alg::Union{BFGS, DFP})
-    parts = _show_core_options!(String[], alg)
     print(io, nameof(typeof(alg)))
-    isempty(parts) || print(io, "(; ", join(parts, ", "), ")")
+    alg.linesearch === nothing && alg.representation === nothing && return nothing
+    print(io, "(")
+    _show_core_options(io, alg, false)
+    print(io, ")")
 end
 function Base.show(io::IO, alg::LBFGS)
-    parts = ["memory = $(alg.memory)", "initial = :$(alg.initial)"]
-    _show_core_options!(parts, alg)
-    print(io, "LBFGS(", join(parts, ", "), ")")
+    print(io, "LBFGS(memory = ", alg.memory, ", initial = :", alg.initial)
+    _show_core_options(io, alg, true)
+    print(io, ")")
 end

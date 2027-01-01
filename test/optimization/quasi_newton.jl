@@ -484,6 +484,7 @@ end
         for x₀ in (T[], T[3])
             solver = start(x -> sum(abs2, x) / 2, copy, x₀, method; g_reltol = 0)
             step!!(solver)
+            @test eltype(solver.state.x) === T
             @test !solver.state.method_state.scale_due
         end
     end
@@ -504,6 +505,7 @@ end
         @test same_memory(solver.state.method_state, ms)
         M === LBFGS && @test solver.state.method_state.npairs == 2
         step!!(solver, on)
+        @test eltype(solver.state.x) === T
         @test solver.state.x == other.state.x
         # the scale that is due stays due
         M === LBFGS && continue
@@ -865,6 +867,12 @@ end
     @test string(DFP(; linesearch = search)) == "DFP(; linesearch = $search)"
     @test string(LBFGS(; linesearch = search)) ==
           "LBFGS(memory = 10, initial = :scaled, linesearch = $search)"
+    for (M, head) in ((BFGS, "BFGS(; "), (DFP, "DFP(; "),
+        (LBFGS, "LBFGS(memory = 10, initial = :scaled, "))
+        @test string(M(; representation = Lift())) == "$(head)representation = $(Lift()))"
+        @test string(M(; linesearch = search, representation = Lift())) ==
+              "$(head)linesearch = $search, representation = $(Lift()))"
+    end
 end
 
 @testset "The defaults in the core, $T" for T in REAL_ELTYPES
