@@ -353,9 +353,10 @@ end
     ps = initial_parameters(Float64)
     @test OptimizerCache(Adam(), ps) isa GeometricOptimizers.AdamCache{Float64}
     @test OptimizerState(Adam(), ps) isa AdamState{Float64}
-    @test OptimizerCache(BFGS(), ps) isa GeometricOptimizers.QuasiNewtonCache{Float64, BFGS}
+    @test OptimizerCache(BFGS(), ps) isa
+          GeometricOptimizers.QuasiNewtonCache{Float64, <:BFGS}
     @test OptimizerState(BFGS(), ps) isa BFGSState{Float64}
-    @test OptimizerCache(DFP(), ps) isa GeometricOptimizers.QuasiNewtonCache{Float64, DFP}
+    @test OptimizerCache(DFP(), ps) isa GeometricOptimizers.QuasiNewtonCache{Float64, <:DFP}
     @test OptimizerCache(Newton(), zeros(3)) isa
           GeometricOptimizers.NewtonOptimizerCache{Float64}
     @test OptimizerState(Newton(), zeros(3)) isa NewtonState{Float64}

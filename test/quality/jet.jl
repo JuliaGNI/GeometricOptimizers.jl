@@ -191,7 +191,7 @@ end
         @test isempty(JET.get_reports(JET.report_opt(
             𝔄, (RW.B̂, RW.B̄ᵗ, RW.algorithm); target_modules = GO)))
         @test isempty(JET.get_reports(JET.report_opt(
-            _update_inverse_hessian!, (LBFGS, QNL.cache, QNL.state, Float64);
+            _update_inverse_hessian!, (typeof(LBFGS()), QNL.cache, QNL.state, Float64);
             target_modules = GO)))
         @test isempty(JET.get_reports(JET.report_opt(
             _apply_inverse_hessian!, (QNL.direction, QNL.cache, QNL.state);
