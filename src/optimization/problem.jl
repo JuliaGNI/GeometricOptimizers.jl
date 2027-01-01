@@ -40,7 +40,7 @@ GeometricSolvers, then receives the value at the accepted step twice, once from 
 `value_and_gradient`. With `gradient` beside `value_and_gradient` it receives that value once.
 
 Each step of `Newton` calls `hessian` once, at its iterate and with the parameters of the step. With
-`hessian` and one of the two gradient functions, no dual number reaches `f`.
+`hessian` and a gradient from functions alone, no dual number reaches `f`.
 
 # Examples
 

@@ -260,10 +260,12 @@ upper triangle, with the diagonal, is that of `H`. The lower triangle is neither
 finite values. `H` holds other values before the call, so `hessian` writes every entry of the upper
 triangle, also a zero.
 
-With `hessian` and a function `gradient` or `value_and_gradient`, `f` receives no dual numbers, so it can
-call code that accepts `Float64` alone. A backend of `ADTypes` as `hessian` raises an `ArgumentError`.
-The convergence statements above hold for the exact Hessian. With an approximation the solve still ends
-with `SUCCESS` only where the gradient test holds, but the order of convergence can be lower.
+With `hessian` and a gradient from functions alone, `f` receives no dual numbers, so it can call code that
+accepts `Float64` alone. A backend of `ADTypes` as `hessian` raises an `ArgumentError`. The convergence
+statements above hold for the exact Hessian. With an approximation the solve still ends with `SUCCESS`
+only where the gradient test holds, but the order of convergence can be lower, and a unit step of
+[`GeometricOptimizers.GradientRegularization`](@ref) can raise `f`, which ends the solve with
+`LINESEARCH_FAILED`.
 
 One use is an objective that is itself a minimum over inner unknowns ``y``,
 
