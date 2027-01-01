@@ -338,8 +338,8 @@ current point, `a` the coefficients of the first loop, and `γ` the scale of the
 `steepest` says whether the current direction is the negative gradient.
 
 `base` is the point whose metric gives the initial matrix ``\\gamma{}M^{-1}`` with `initial = :bfgs`: the
-start of the step that gave the first pair of the memory. It is `nothing` with `initial = :scaled`,
-which takes the metric at the iterate, and where ``M = I``.
+start of the step that gave the first pair after the memory was last empty. It is `nothing` with
+`initial = :scaled`, which takes the metric at the iterate, and where ``M = I``.
 """
 mutable struct LimitedMethodState{T <: AbstractFloat, V, P}
     const S::Vector{V}

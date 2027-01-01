@@ -387,8 +387,9 @@ that pair. Until then the direction is ``-g`` at the present point.
 **The two loops of LBFGS.** The recursion starts from ``q = d``. The first loop subtracts multiples of
 ``\gamma_i``, so ``q`` stays a derivative. Then ``z = \theta{}M^{-1}q`` is a tangent vector, and the second
 loop adds multiples of ``\delta_i``. With `initial = :scaled`, ``M`` is the metric at the present point. With
-`initial = :bfgs`, ``\theta = 1`` and ``M`` is the metric at the start of the step that gave the first pair of
-the memory. The steps are then those of `BFGS` in exact arithmetic, as long as the memory holds every pair.
+`initial = :bfgs`, ``\theta = 1`` and ``M`` is the metric at the start of the step that gave the first pair
+after the memory was last empty, also where the memory has dropped that pair. The steps are then those of
+`BFGS` in exact arithmetic, as long as the memory holds every pair.
 
 **The scale.** The tangent vector of ``\gamma`` is ``M^{-1}\gamma``, and ``\theta`` minimises
 ``\|\theta{}M^{-1}\gamma - \delta\|_x``. The derivative of the square with respect to ``\theta`` is
@@ -400,7 +401,8 @@ the memory. The steps are then those of `BFGS` in exact arithmetic, as long as t
 
 `LBFGS(; initial = :scaled)` takes this ``\theta`` from its newest pair, with ``M`` at the new point of that
 pair. `BFGS` and `DFP` take it after the test ``d^TQd \geq \epsilon\|Q\|_F\|d\|^2`` replaced ``Q``, with
-``M`` at the start of the step of the next pair in use. Their update then starts from ``\theta{}M^{-1}``.
+``M`` at the start of the step of the next pair. Their update then starts from ``\theta{}M^{-1}``. Where
+that pair fails a test below, the first pair in use after it updates ``M^{-1}``.
 
 **Both tests hold for every pair of the three methods**, also in a tree with one such leaf:
 
@@ -415,7 +417,8 @@ With `Cayley`, a step that meets the Wolfe conditions can fail the tests. The pa
 ``\delta^T\gamma = \alpha\left(d(x_{k+1})^T\xi - d(x_k)^T\xi\right)``, and the slope of the search at ``\alpha`` is
 ``d(x_{k+1})^TW(\alpha)`` with the velocity ``W(\alpha)`` of [Derivative and Step Bound of a Lift](@ref),
 which in general is not ``\xi``. So ``\delta^T\gamma`` is not ``\alpha`` times the change of the slope, and
-the curvature condition does not imply ``\delta^T\gamma > 0``. With `Geodesic`, ``W(\alpha) = \xi`` and it does, but the cautious guard can still reject the pair.
+the curvature condition does not imply ``\delta^T\gamma > 0``. With `Geodesic`, ``W(\alpha) = \xi`` and it
+does, but the cautious guard can still reject the pair.
 
 **Where the path depends on the section.** Every scalar above is the same for all sections, except
 ``\|Q\|_F`` and ``\|d\|`` in the test ``d^TQd \geq \epsilon\|Q\|_F\|d\|^2`` of `BFGS` and `DFP`. This test
@@ -454,14 +457,17 @@ conditions.
 - **Functions that are not convex.** None of these statements holds there. Li and Fukushima show
   ``\liminf \|\nabla{}f(x_k)\| = 0`` for BFGS *with the cautious test*, where the level set of ``x_0`` is
   bounded and the gradient is Lipschitz continuous on it [li2001global](@cite). Huang, Absil and
-  Gallivan give a Riemannian form, for a compact level set and an isometric transport
-  [huang2018riemannian](@cite). The solve uses the cautious test only for a transport that is not
-  isometric, so neither result covers it.
+  Gallivan give a Riemannian form, for an isometric transport, a compact level set of ``x_0``, and an
+  ``f`` that is Lipschitz continuously differentiable with respect to that transport on the level set
+  [huang2018riemannian; Theorem 4.2](@cite). The solve uses the cautious test only for a transport that is
+  not isometric, so neither result covers it.
 - **The symplectic Stiefel and the biorthogonal manifold.** No statement of this list covers them. The
-  result of Li and Fukushima is for vector spaces, where one inner product holds at all points, and that
-  of Huang, Absil and Gallivan assumes an isometric transport. The transport of a solve here keeps the
-  coordinates of a lift, while the metric changes with the point, so it does not keep the inner product.
-  The manifolds are not compact either, so the level set of ``x_0`` need not be compact.
+  result of Li and Fukushima is for vector spaces, where one inner product holds at all points. That of
+  Huang, Absil and Gallivan assumes an isometric transport, a compact level set of ``x_0``, and an ``f``
+  that is Lipschitz continuously differentiable with respect to that transport on the level set. The
+  transport of a solve here keeps the coordinates of a lift, while the metric changes with the point, so
+  it does not keep the inner product. The manifolds are not compact either, so the level set of ``x_0``
+  need not be compact.
 
 ### The range of the objective
 

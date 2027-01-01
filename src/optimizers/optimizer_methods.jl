@@ -182,7 +182,8 @@ tree, the matrix ``M`` of the metric in the coordinates is not ``I``. These rule
   ``\theta = \delta^T\gamma / \gamma^TM^{-1}\gamma``. Until that pair the direction is ``-\nabla{}f``.
 - A pair needs ``\delta^T\gamma > 10^{-8}\|\delta\|\sqrt{\gamma^TM^{-1}\gamma}`` and the cautious test
   ``\delta^T\gamma \geq 10^{-4}\|\mathrm{grad} f(x_k)\|\|\delta\|^2``, with the norms in the metric. A pair
-  that fails one of them resets ``Q``, and the next step is ``-\nabla{}f``.
+  that fails one of them resets ``Q``, and the next step is ``-\nabla{}f``. The next pair in use then
+  updates ``M^{-1}`` without ``\theta``.
 - The transport changes the inner product, and the theorem of [huang2018riemannian](@cite) assumes that
   it does not. With `Cayley` the Wolfe conditions do not imply ``\delta^T\gamma > 0``, because
   ``\delta^T\gamma`` is not the change of the slope along the curve.
@@ -314,7 +315,7 @@ not from a linear solver:
 - `initial = :scaled`: ``M`` is the metric at the iterate, and ``\theta`` comes from the newest pair as
   above, with ``M`` at the new point of that pair.
 - `initial = :bfgs`: ``\theta = 1``, and ``M`` is the metric at the start of the step that gave the first
-  pair of the memory. The solve holds a copy of that point.
+  pair after the memory was last empty. The solve holds a copy of that point.
 
 The iterates do not depend on the section in exact arithmetic. The transport changes the inner product,
 and the theorem of [huang2018riemannian](@cite) assumes that it does not. With `Cayley` the Wolfe
