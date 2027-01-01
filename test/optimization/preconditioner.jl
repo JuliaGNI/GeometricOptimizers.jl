@@ -220,8 +220,8 @@ end
     end
 end
 
-@testset "A scale γ that is not finite, $T" for T in REAL_ELTYPES
-    # `yᵀP⁻¹y` and `qᵀP⁻¹q` are positive, and `sᵀy / yᵀP⁻¹y` is 1e3 to 2e3 times the entry of `P`
+@testset "A scale γ that is not positive and finite, $T" for T in REAL_ELTYPES
+    # `yᵀP⁻¹y` and `qᵀP⁻¹q` are positive, and `sᵀy / yᵀP⁻¹y` overflows
     c = T[1e-3, 2e-3]
     f, g = weighted(c)
     enlarge(d, x, p, k) = (k == 2 && (d .= inv(floatmin(T))); nothing)
@@ -231,6 +231,60 @@ end
     @test 0 < dot(y, y .* floatmin(T)) < Inf
     @test agrees(solver.state.x, 1e6 .* (1 .- 0.25 .* [1e-3, 2e-3]) .^ 2)
     @test solver.state.preconditioner.failures == 1
+
+    # `yᵀP⁻¹y` is positive and finite, and `γ = (sᵀy / ‖y‖) / (yᵀP⁻¹y / ‖y‖)` underflows to 0
+    c_big = T === Float64 ? T[1e20, 2e20] : T[1.0f8, 2.0f8]
+    x₀_small = T === Float64 ? T[1e-22, 1e-22] : T[1.0f-10, 1.0f-10]
+    α_small = T === Float64 ? T(1e-21) : T(1.0f-9)
+    f_big, g_big = weighted(c_big)
+    shrink(d, x, p, k) = (k == 2 && (d .= floatmin(T)); nothing)
+    solver = after(2, f_big, g_big, x₀_small, LBFGS(; linesearch = fixed(α_small));
+        preconditioner = Refreshed(ones(T, 2), shrink))
+    @test solver.state.preconditioner.failures == 1
+    @test solver.state.method_state.steepest
+    @test agrees(solver.state.x, x₀_small .* (1 .- α_small .* c_big) .^ 2)
+end
+
+@testset "A scaled product γP⁻¹q that overflows or underflows, $T" for T in REAL_ELTYPES
+    # `γ` and `qᵀP⁻¹q / ‖q‖` are positive and finite, while `γP⁻¹q` overflows (isotropic and
+    # anisotropic `P`) or underflows to 0
+    cases = T === Float64 ?
+            (
+        (T[1e-100, 1e-100], T[1e250, 1e250], T[1e-20, 1e-20], T[1e50, -1e50]),
+        (T[1.0, 1.0, 1e-200], T[1e85, 0.0, 0.0], T[1e-85, 0.0, 0.0], T[0.0, 1.0, 1e-50]),
+        (T[1e100, 1e100], T[1e-250, 1e-250], T[1e20, 1e20], T[1e-60, -1e-60])
+    ) :
+            (
+        (T[1.0f-10, 1.0f-10], T[1.0f16, 1.0f16], T[1.0f-16, 1.0f-16], T[1.0f10, -1.0f10]),
+        (T[1.0f0, 1.0f0, 1.0f-24], T[1.0f11, 0.0f0, 0.0f0], T[1.0f-11, 0.0f0, 0.0f0],
+            T[0.0f0, 1.0f0, 1.0f-6]),
+        (T[1.0f10, 1.0f10], T[1.0f-16, 1.0f-16], T[1.0f16, 1.0f16], T[1.0f-16, -1.0f-16])
+    )
+    for (pdiag, s, y, gval) in cases
+        P = Diagonal(pdiag)
+        ny = norm(y)
+        yz = dot(y, (P \ y) ./ ny)
+        γ = (dot(s, y) / ny) / yz
+        qz = dot(gval ./ norm(gval), P \ gval)
+        @test 0 < yz < Inf && 0 < γ < Inf && 0 < qz < Inf
+        f, g = weighted(ones(T, length(pdiag)))
+        solver = start(f, g, ones(T, length(pdiag)), LBFGS(); g_reltol = 0,
+            preconditioner = P)
+        st = solver.state
+        ms = st.method_state
+        copyto!(ms.S[1], s)
+        copyto!(ms.Y[1], y)
+        ms.ρ[1] = inv(dot(s, y))
+        ms.newest = 1
+        ms.npairs = 1
+        st.g .= gval
+        st.ξ .= gval
+        @test !GeometricOptimizers._initial_inverse!!(st, solver.method)
+        GeometricOptimizers.direction!!(st, solver.method)
+        @test st.preconditioner.failures == 1
+        @test ms.steepest
+        @test st.ξ == -gval
+    end
 end
 
 @testset "Products of P⁻¹ whose squares leave the range, $T" for T in REAL_ELTYPES

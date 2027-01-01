@@ -323,8 +323,8 @@ julia> status.code, status.preconditioner_failures
 ```
 
 **A matrix that is not positive definite.** The solver cannot check an opaque object in full. It tests the
-products that it computes: where ``q^TP^{-1}q`` or ``\gamma^TP^{-1}\gamma`` is not positive and finite, or
-``\theta`` is not finite, the step goes along ``-\nabla{}f`` and the memory stays.
+products that it computes: where ``\gamma^TP^{-1}\gamma``, ``\theta`` or ``q^T(\theta{}P^{-1})q`` is not
+positive and finite, the step goes along ``-\nabla{}f`` and the memory stays.
 `status.preconditioner_failures` counts these steps. A count above 0 says that ``P`` is not positive definite,
 or that the products leave the range of the element type. A count of 0 does not prove that it is. The
 product with ``q = 0`` says nothing about ``P`` and is not tested. The caller checks ``P`` when it builds

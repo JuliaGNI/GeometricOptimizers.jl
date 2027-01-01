@@ -132,7 +132,8 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
   on where the step of such a search keeps or lowers `f`. A refused unit step of a
   [`GeometricOptimizers.GradientRegularization`](@ref) counts too, and ends the solve.
 - `preconditioner_failures`: the steps of [`LBFGS`](@ref) at which the preconditioner was not positive
-  definite or gave a scale that is not finite. Such a step goes along the negative gradient.
+  definite or gave a scale or product that is not positive and finite. Such a step goes along the negative
+  gradient.
 - `f`: the value at the iterate.
 - `gnorm`: the measure of stationarity that the gradient test reads, by default the norm of the
   gradient at the iterate, or the caller's `gradient_norm` of it.
