@@ -1060,15 +1060,27 @@ end
     αmax(geo, x, ξ)
 
 The largest step along `ξ` that the geometry at `x` allows: `Inf` on a vector space,
-``2\\pi / \\|\\xi\\|`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) (`Inf` when
+``c / \\|\\xi\\|`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) (`Inf` when
 the norm is zero or non-finite), and the minimum across leaves on a parameter tree.
+
+The length ``c`` is ``2\\pi`` for [`Cayley`](@ref). For [`Geodesic`](@ref) it is ``\\pi`` on
+[`StiefelManifold`](@ref) and ``\\pi/2`` on [`GrassmannManifold`](@ref): a geodesic can return to
+its start at twice that length, and a line search would take the start for its best trial point.
 """
 αmax(::EuclideanGeometry{T}, x::AbstractArray, ξ) where {T} = T(Inf)
 
 function αmax(geo::Union{LiftGeometry{MT, T}, AmbientGeometry{MT, T}}, x, ξ) where {MT, T}
     n = riemannian_norm(geo, x, ξ)
-    (isfinite(n) && n > zero(n)) ? T(2π) / n : T(Inf)
+    (isfinite(n) && n > zero(n)) ? T(_step_length_bound(geo)) / n : T(Inf)
 end
+
+_step_length_bound(::AmbientGeometry) = 2π
+function _step_length_bound(geo::LiftGeometry{MT}) where {MT}
+    _step_length_bound(MT, geo.retraction)
+end
+_step_length_bound(::Type, ::AbstractRetraction) = 2π
+_step_length_bound(::Type{<:StiefelManifold}, ::Geodesic) = π
+_step_length_bound(::Type{<:GrassmannManifold}, ::Geodesic) = π / 2
 
 function αmax(geo::TreeGeometry{T, <:NamedTuple{K}}, x, ξ) where {T, K}
     x_nt = _check_tree_container(Val(K), x)

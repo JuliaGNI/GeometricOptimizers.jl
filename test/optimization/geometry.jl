@@ -337,8 +337,10 @@ end
             end
 
             # αmax on finite, zero and non-finite directions
-            @test αmax(geo, pt1, ξ_dir) ≈ T(2π) / riemannian_norm(geo, pt1, ξ_dir) rtol = 8 *
-                                                                                          eps(T)
+            longest = rep !== Lift(; retraction = Geodesic()) ? 2π :
+                      MT === StiefelManifold ? π : π / 2
+            @test αmax(geo, pt1, ξ_dir)≈T(longest) / riemannian_norm(geo, pt1, ξ_dir) rtol=8 *
+                                                                                           eps(T)
             @test αmax(geo, pt1, zero_vector(geo, pt1)) === T(Inf)
             ξ_nan = copy!!(zero_vector(geo, pt1), geo, ξ_dir)
             scale!!(ξ_nan, geo, T(NaN))

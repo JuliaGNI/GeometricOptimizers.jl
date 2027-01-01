@@ -5,7 +5,7 @@ using CommonSolve: CommonSolve
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, GeometricSolvers, Lift, MAXITERS, NONFINITE,
                            OptimizationOptions, STALLED, SUCCESS, step!!
-using LinearAlgebra: Diagonal, I, norm, tr
+using LinearAlgebra: Diagonal, I, Symmetric, dot, eigvals, norm, svdvals, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Random, Xoshiro
 using Test
@@ -1180,6 +1180,41 @@ end
         @test st_h.code === NONFINITE && st_h.iterations == 0
         @test (st_h.f_calls, st_h.g_calls) == (1, 1)
         @test s_h.state.x.A == Y_huge_orth.A
+    end
+end
+
+# On these shapes a geodesic returns to its start after the norm 2π on a Stiefel manifold and π on a
+# Grassmann manifold. A search that can take such a step ends at a point that is not a minimiser. The
+# minimum is minus the sum of the singular values of C, or of the n largest eigenvalues of S. On
+# St(3, 3) the minimum depends on the component of the start, so the test takes the gradient there.
+@testset "Geodesic solves on small manifolds, $T" for T in REAL_ELTYPES
+    method = GradientMethod(; representation = Lift(; retraction = Geodesic()))
+    linear = OptimizationProblem((Y, C) -> -dot(C, Y.A); gradient = (g, Y, C) -> g .= .-C)
+    rayleigh = OptimizationProblem((Y, S) -> -dot(Y.A, S * Y.A);
+        gradient = (g, Y, S) -> g .= -2 .* (S * Y.A))
+
+    @testset "Stiefel ($N, $n)" for (N, n) in ((3, 1), (3, 2), (3, 3))
+        rng = Xoshiro(1)
+        for _ in 1:20
+            C = T.(10 .* randn(rng, N, n))
+            Y, status = solve(linear, rand(rng, StiefelManifold{T}, N, n), method, C)
+            @test status.code === SUCCESS
+            YᵀC = Y.A' * C
+            @test norm(YᵀC - YᵀC') ≤ 10 * sqrt(eps(T)) * norm(C)
+            n < N && @test dot(C, Y.A) ≈ sum(svdvals(C)) rtol=100 * eps(T)
+        end
+    end
+
+    @testset "Grassmann ($N, $n)" for (N, n) in ((2, 1), (3, 1), (3, 2))
+        rng = Xoshiro(1)
+        for _ in 1:20
+            S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))
+            Y, status = solve(rayleigh, rand(rng, GrassmannManifold{T}, N, n), method, S)
+            @test status.code === SUCCESS
+            @test dot(Y.A, S * Y.A)≈sum(eigvals(Symmetric(S))[(end - n + 1):end]) atol=100 *
+                                                                                       eps(T) *
+                                                                                       norm(S)
+        end
     end
 end
 
