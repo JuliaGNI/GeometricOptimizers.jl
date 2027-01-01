@@ -1,0 +1,366 @@
+# Quasi-Newton methods on the solve core: `BFGS`, `DFP` and `LBFGS`.
+
+## `core_method`, `_method_representation`, and `_check_own_start`
+
+function _method_representation(method::QuasiNewtonOptimizerMethod)
+    _representation(method.representation)
+end
+
+_default_search(::Union{BFGS, LBFGS}) = GeometricSolvers.StrongWolfe(; approximate = true)
+# With `c₂ = 0.9` a step that is much too short meets the curvature condition, and the directions of
+# `DFP` are often too short.
+_default_search(::DFP) = GeometricSolvers.StrongWolfe(; c₂ = 0.1, approximate = true)
+
+function _core_options(::Type{T}, method) where {T}
+    (; linesearch = _adapt_linesearch(T, method.linesearch, _default_search(method)),
+        representation = _method_representation(method))
+end
+core_method(::Type{T}, method::BFGS) where {T} = BFGS(; _core_options(T, method)...)
+core_method(::Type{T}, method::DFP) where {T} = DFP(; _core_options(T, method)...)
+function core_method(::Type{T}, method::LBFGS) where {T}
+    LBFGS(; memory = method.memory, initial = method.initial, _core_options(T, method)...)
+end
+
+function _check_own_start(method::Union{BFGS, DFP}, x₀)
+    if method.representation isa Ambient && _start_has_manifold(x₀)
+        throw(ArgumentError(
+            "`$(nameof(typeof(method)))` requires `Lift()` on manifolds (its dense matrix needs " *
+            "lift coordinates), not `$(method.representation)`"))
+    end
+    nothing
+end
+
+## Flat coordinates
+
+# The intrinsic coordinates of a tangent vector as one flat vector: the entries of an array, the free
+# entries of a lift, and those of the leaves of a tree one after the other. The Euclidean inner product
+# of two flat vectors is `inner` of the tangent vectors.
+_coordinates(v::AbstractArray) = v
+_coordinates(v::LiftVector) = v.v
+
+_tangent_length(v) = length(_coordinates(v))
+function _tangent_length(v::NamedTuple{K}) where {K}
+    _tree_fold(+, 0, _tangent_length, Val(K), v)
+end
+
+# Copy between a tangent vector and the entries of `w` after the first `offset`, and return the offset
+# behind them.
+function _pack!(w, offset::Int, v)
+    c = _coordinates(v)
+    copyto!(w, offset + 1, c, 1, length(c))
+    offset + length(c)
+end
+function _pack!(w, offset::Int, v::NamedTuple{K}) where {K}
+    _tree_fold((o, vᵢ) -> _pack!(w, o, vᵢ), offset, identity, Val(K), v)
+end
+function _unpack!(v, w, offset::Int)
+    c = _coordinates(v)
+    copyto!(c, 1, w, offset + 1, length(c))
+    offset + length(c)
+end
+function _unpack!(v::NamedTuple{K}, w, offset::Int) where {K}
+    _tree_fold((o, vᵢ) -> _unpack!(vᵢ, w, o), offset, identity, Val(K), v)
+end
+
+_same_tangent(v, w) = _coordinates(v) == _coordinates(w)
+function _same_tangent(v::NamedTuple{K}, w::NamedTuple{K}) where {K}
+    _tree_fold(&, true, _same_tangent, Val(K), v, w)
+end
+
+## What the three methods share
+
+# Whether a secant pair has enough positive curvature, from `sᵀy`, `‖s‖` and `‖y‖`. A `NaN` fails.
+_usable_curvature(sy::T, ns::T, ny::T) where {T} = sy > T(CURVATURE_TOLERANCE) * ns * ny
+
+function _steepest_direction!!(state)
+    state.ξ = gradient_rep!!(state.ξ, state.geo, state.pt, state.g)
+    state.ξ = scale!!(state.ξ, state.geo, -one(state.f))
+    state.method_state.steepest = true
+    state
+end
+
+# A pair couples all leaves, so a changed frame of one leaf empties the memory.
+function _invalidate_method_frame!!(state, method::QuasiNewtonOptimizerMethod, changed)
+    _any_changed(changed) ? reset_method!!(state, method) : state
+end
+
+function _search(state, method, prob, p)
+    (; geo, pt, ξ, g, f) = state
+    GeometricSolvers.linesearch(method.linesearch, ObjectiveLine(state, prob, p),
+        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), αmax(geo, pt, ξ))
+end
+
+# A failed search along another direction than `-g` is evidence against the memory, so the step empties
+# it and searches along `-g`.
+function accept!!(state, method::QuasiNewtonOptimizerMethod, prob, p)
+    result = _search(state, method, prob, p)
+    if result.code !== SUCCESS && !state.method_state.steepest
+        state.linesearch_failures += 1
+        reset_method!!(state, method)
+        _steepest_direction!!(state)
+        clear_trials!!(state)
+        result = _search(state, method, prob, p)
+    end
+    if result.code !== SUCCESS
+        state.linesearch_failures += 1
+        lowers = result.evaluations > 0 && isfinite(result.φ) && result.φ ≤ state.f
+        (result.code === STALLED || !lowers) && return _ls_failure_code(result, state.f)
+    end
+    take_step!!(state, method, prob, p, result.α, result.φ)
+end
+
+## `BFGS` and `DFP`
+
+"""
+    DenseMethodState
+
+Per-solve state of [`BFGS`](@ref) and [`DFP`](@ref) on the solve core: the approximate inverse Hessian
+`Q`, a `d × d` matrix in the `d` intrinsic coordinates of the iterate, and three vectors of length `d`
+for the update. `steepest` says whether the current direction is the negative gradient. `scale_due` says
+that `Q = I` replaced a matrix whose direction round-off can decide, and that the next pair in use
+scales it.
+"""
+mutable struct DenseMethodState{MT <: AbstractMatrix, VT <: AbstractVector}
+    const Q::MT
+    const s::VT
+    const y::VT
+    const Qy::VT
+    steepest::Bool
+    scale_due::Bool
+end
+
+function _set_identity!(Q)
+    fill!(Q, zero(eltype(Q)))
+    view(Q, LinearAlgebra.diagind(Q)) .= one(eltype(Q))
+    Q
+end
+
+function init_method_state(::Union{BFGS, DFP}, geo, pt)
+    T = _geo_eltype(geo)
+    d = _tangent_length(zero_vector(geo, pt))
+    backend = _geo_leaf_backend(geo, _point_view(geo, pt))
+    flat() = _backend_zeros(backend, T, d)
+    DenseMethodState(
+        _set_identity!(_backend_zeros(backend, T, d, d)), flat(), flat(), flat(), true, false)
+end
+
+function reset_method!!(state, ::Union{BFGS, DFP})
+    _set_identity!(state.method_state.Q)
+    state.method_state.scale_due = false
+    state
+end
+
+function _alloc_method_state_like(ms::DenseMethodState)
+    DenseMethodState(similar(ms.Q), similar(ms.s), similar(ms.y), similar(ms.Qy),
+        ms.steepest, ms.scale_due)
+end
+function _copy_method_state!!(dest::DenseMethodState, src::DenseMethodState)
+    copyto!(dest.Q, src.Q)
+    dest.steepest = src.steepest
+    dest.scale_due = src.scale_due
+    dest
+end
+
+# In exact arithmetic the updates keep `Q` positive definite. Round-off can give it a negative eigenvalue
+# where its entries differ by more than the precision, and later updates can keep that eigenvalue. Below
+# the bound of the test the round-off of the entries of `Q` hides the sign of `yᵀQy`, so the step
+# replaces a matrix whose direction round-off can decide. A zero gradient meets the bound and keeps `Q`,
+# and a `NaN` fails it. The matrix `I` has no relation to the scale of the objective, so the next pair in
+# use scales it.
+function direction!!(state, ::Union{BFGS, DFP})
+    (; Q, s, y, Qy) = ms = state.method_state
+    _pack!(y, 0, _grad_rep_tmp!!(state.geo, state.pt, state.g))
+    ny = norm(y)
+    nQ = norm(Q)
+    if iszero(ny)
+        if !isfinite(nQ)
+            _set_identity!(Q)
+            ms.scale_due = true
+            return _steepest_direction!!(state)
+        end
+        fill!(Qy, zero(eltype(Q)))
+        _unpack!(state.ξ, Qy, 0)
+        ms.steepest = true
+        return state
+    end
+    # Scale `y` to unit norm so `yᵀQy` and `‖y‖²` neither underflow to `±0` nor overflow.
+    if isfinite(ny) && isfinite(nQ)
+        s .= y ./ ny
+        mul!(Qy, Q, s)
+        sQy = dot(s, Qy)
+    else
+        sQy = eltype(Q)(NaN)
+    end
+    if !(isfinite(sQy) && sQy > 0 && sQy ≥ eps(eltype(Q)) * nQ)
+        _set_identity!(Q)
+        ms.scale_due = true
+        return _steepest_direction!!(state)
+    end
+    ms.steepest = s == Qy
+    Qy .*= ny
+    _unpack!(state.ξ, Qy, 0)
+    state.ξ = scale!!(state.ξ, state.geo, -one(state.f))
+    state
+end
+
+function update_method!!(state, method::Union{BFGS, DFP}, α, step, prev_pt, prev_g)
+    (; Q, s, y, Qy) = ms = state.method_state
+    # The coordinates of a lift do not change along the step, so the two gradients subtract.
+    _pack!(Qy, 0, _grad_rep_tmp!!(state.geo, prev_pt, prev_g))
+    _pack!(y, 0, _grad_rep_tmp!!(state.geo, state.pt, state.g))
+    y .-= Qy
+    _pack!(s, 0, state.ξ)
+    s .*= α
+    sy = dot(s, y)
+    ns, ny = norm(s), norm(y)
+    _usable_curvature(sy, ns, ny) || return state
+    if ms.scale_due
+        # the scale of `LBFGS`
+        Q .*= (sy / ny) / ny
+        ms.scale_due = false
+    end
+    mul!(Qy, Q, y)
+    _update_inverse!(method, Q, s, y, Qy, sy)
+    state
+end
+
+# Each sum is symmetric in its two indices, so `Q` stays symmetric.
+function _update_inverse!(::BFGS, Q, s, y, Qy, sy)
+    c = one(sy) + dot(y, Qy) / sy
+    Q .-= (s .* Qy' .+ Qy .* s' .- c .* (s .* s')) ./ sy
+    Q
+end
+function _update_inverse!(::DFP, Q, s, y, Qy, sy)
+    yQy = dot(y, Qy)
+    yQy > 0 || return Q
+    Q .+= (s .* s') ./ sy .- (Qy .* Qy') ./ yQy
+    Q
+end
+
+## `LBFGS`
+
+"""
+    LimitedMethodState
+
+Per-solve state of [`LBFGS`](@ref) on the solve core. `S` and `Y` are a ring of `memory + 1` tangent
+vectors each: `npairs` secant pairs that end at the index `newest`, and a free slot for the pair of the
+next step. `ρ` holds the ``1/\\langle{}s_i, y_i\\rangle``, with 0 for a pair without effect at the
+current point, `a` the coefficients of the first loop, and `γ` the scale of the initial matrix.
+`steepest` says whether the current direction is the negative gradient.
+"""
+mutable struct LimitedMethodState{T <: AbstractFloat, V}
+    const S::Vector{V}
+    const Y::Vector{V}
+    const ρ::Vector{T}
+    const a::Vector{T}
+    γ::T
+    newest::Int
+    npairs::Int
+    steepest::Bool
+end
+
+function init_method_state(method::LBFGS, geo, pt)
+    T = _geo_eltype(geo)
+    m = method.memory + 1
+    vectors() = [zero_vector(geo, pt) for _ in 1:m]
+    LimitedMethodState(vectors(), vectors(), zeros(T, m), zeros(T, m), one(T), m, 0, true)
+end
+
+function reset_method!!(state, ::LBFGS)
+    # without a pair `γ` has no effect, and the next pair sets it
+    state.method_state.npairs = 0
+    state
+end
+
+function _alloc_method_state_like(ms::LimitedMethodState)
+    LimitedMethodState(map(_similar_tangent, ms.S), map(_similar_tangent, ms.Y),
+        similar(ms.ρ), similar(ms.a), ms.γ, ms.newest, ms.npairs, ms.steepest)
+end
+function _copy_method_state!!(dest::LimitedMethodState, src::LimitedMethodState)
+    foreach(_copy_tangent!!, dest.S, src.S)
+    foreach(_copy_tangent!!, dest.Y, src.Y)
+    copyto!(dest.ρ, src.ρ)
+    dest.γ = src.γ
+    dest.newest = src.newest
+    dest.npairs = src.npairs
+    dest.steepest = src.steepest
+    dest
+end
+
+# The index of the pair `i` steps before the newest one.
+_pair_index(ms, i) = mod1(ms.newest - i, length(ms.S))
+
+# The two-loop recursion on the gradient, in `state.ξ`.
+function direction!!(state, ::LBFGS)
+    ms = state.method_state
+    ms.npairs == 0 && return _steepest_direction!!(state)
+    (; geo, pt) = state
+    (; S, Y, ρ, a, γ) = ms
+    state.ξ = gradient_rep!!(state.ξ, geo, pt, state.g)
+    for i in 0:(ms.npairs - 1)
+        j = _pair_index(ms, i)
+        a[j] = ρ[j] * inner(geo, pt, S[j], state.ξ)
+        state.ξ = axpby!!(state.ξ, geo, -a[j], Y[j], one(γ))
+    end
+    state.ξ = scale!!(state.ξ, geo, γ)
+    for i in (ms.npairs - 1):-1:0
+        j = _pair_index(ms, i)
+        b = ρ[j] * inner(geo, pt, Y[j], state.ξ)
+        state.ξ = axpby!!(state.ξ, geo, a[j] - b, S[j], one(γ))
+    end
+    g_tan = _grad_rep_tmp!!(geo, pt, state.g)
+    inner(geo, pt, g_tan, state.ξ) > 0 || return _steepest_direction!!(state)
+    ms.steepest = _same_tangent(g_tan, state.ξ)
+    state.ξ = scale!!(state.ξ, geo, -one(γ))
+    state
+end
+
+function update_method!!(state, method::LBFGS, α, step, prev_pt, prev_g)
+    (; geo, pt) = state
+    ms = state.method_state
+    (; S, Y, ρ) = ms
+    isometric = keeps_inner(geo)
+    for i in 0:(ms.npairs - 1)
+        j = _pair_index(ms, i)
+        S[j] = transport!!(S[j], geo, prev_pt, step, pt)
+        Y[j] = transport!!(Y[j], geo, prev_pt, step, pt)
+        isometric && continue
+        sy, _, _, usable = _pair_curvature(geo, pt, S[j], Y[j])
+        ρ[j] = usable ? inv(sy) : zero(sy)
+    end
+    # the pair of this step, in the free slot behind the newest one
+    j = _pair_index(ms, -1)
+    S[j] = scale!!(copy!!(S[j], geo, state.ξ), geo, α)
+    Y[j] = gradient_rep!!(Y[j], geo, prev_pt, prev_g)
+    S[j] = transport!!(S[j], geo, prev_pt, step, pt)
+    Y[j] = transport!!(Y[j], geo, prev_pt, step, pt)
+    Y[j] = axpby!!(Y[j], geo, one(α), _grad_rep_tmp!!(geo, pt, state.g), -one(α))
+    sy, ns, ny, usable = _pair_curvature(geo, pt, S[j], Y[j])
+    usable || return state
+    isometric ||
+        _is_cautious(sy, ns, _riemannian_gradient_norm(geo, prev_pt, prev_g)) ||
+        return state
+    ρ[j] = inv(sy)
+    ms.newest = j
+    ms.npairs = min(ms.npairs + 1, method.memory)
+    if method.initial === :scaled
+        ms.γ = (sy / ny) / ny
+    end
+    state
+end
+
+# `⟨s, y⟩`, `‖s‖`, `‖y‖` at `pt`, and whether the pair passes the curvature test there.
+function _pair_curvature(geo, pt, s, y)
+    sy = inner(geo, pt, s, y)
+    ns = riemannian_norm(geo, pt, s)
+    ny = riemannian_norm(geo, pt, y)
+    sy, ns, ny, _usable_curvature(sy, ns, ny)
+end
+
+const CAUTIOUS_TOLERANCE = 1.0e-4
+
+# The cautious test `⟨s, y⟩ / ‖s‖² ≥ ε ‖grad f(x_k)‖` of a new pair, where `gnorm` is the norm of the
+# gradient at the start of the step.
+function _is_cautious(sy::T, ns::T, gnorm::T) where {T}
+    (sy / ns) / ns ≥ T(CAUTIOUS_TOLERANCE) * gnorm
+end

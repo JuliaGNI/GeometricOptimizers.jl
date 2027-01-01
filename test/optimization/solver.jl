@@ -120,8 +120,8 @@ end
     @test_throws r"^ArgumentError: `max_stalls` is at least 1" start(; max_stalls = 0)
     @test start(; g_abstol = 0, g_reltol = 0, max_iterations = 0, max_stalls = 1).options ===
           OptimizationOptions(T; g_reltol = 0, max_iterations = 0, max_stalls = 1)
-    for method in (BFGS(), DFP(), LBFGS(), Newton(), 0.1)
-        @test_throws r"^ArgumentError: a solve of an `OptimizationProblem` runs a first-order method" init(
+    for method in (Newton(), 0.1)
+        @test_throws r"^ArgumentError: a solve of an `OptimizationProblem` runs a first-order method .* or a quasi-Newton method \(`BFGS`, `DFP`, or `LBFGS`\), not" init(
             QUADRATIC, T[1, 1], method)
     end
 
