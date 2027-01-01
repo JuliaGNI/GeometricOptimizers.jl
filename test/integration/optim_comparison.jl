@@ -1,6 +1,7 @@
 # The measure and the record of `scripts/optim_comparison/`, without Optim: `record.jl` is definitions
 # only and does not load it. Solvers written here stand in for a package that throws, reports a false
-# success or changes nothing, and the cells of GeometricOptimizers run as the script runs them.
+# success, changes nothing or leaves the manifold, and the cells of GeometricOptimizers run as the
+# script runs them.
 
 using LinearAlgebra: norm
 using Test
@@ -94,7 +95,7 @@ end
 end
 
 @testset "the drift of a row is that of the returned point, $T" for T in REAL_ELTYPES
-    # the start has orthonormal columns, so twice its frame gives YᵀY − I = 3I of size 3
+    # the start has 3 orthonormal columns, so twice its frame gives YᵀY − I = 3I, of the norm 3√3
     m = stand_in((x₀, args...) -> outcome(2 * flat_storage(x₀)))
     row = comparison_row(standard_problem("rayleigh_stiefel"), m, T, 1e-2)
     @test row.drift ≈ 3 * sqrt(3) rtol = 100 * eps(T)
