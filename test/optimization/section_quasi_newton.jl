@@ -285,31 +285,21 @@ end
         s.state.ξ.v .= 0
         s.state.ξ.v[1] = 1
         prev_pt = point(geo, z, Xoshiro(74))
-        # the gradient at the start is 0, so the cautious test accepts each pair with `⟨s, y⟩ ≥ 0`
-        stationary = zero(x.A)
         y = zero(s.state.ξ.v)
         y[2] = 1
-        for (sy, used) in ((1e-10, false), (1e-2, true))
-            y[1] = sy
-            offer_pair!(s, prev_pt, stationary, y)
-            @test is_empty(s.state.method_state) != used
-        end
-        # `⟨s, y⟩` at the bound is below the round-off of a gradient in `Float32`, so the pair goes to the
-        # update of `BFGS` and `DFP` itself
-        method in (BFGS, DFP) || continue
-        y[1] = 0
         c = zero_vector(geo, pt)
         c.v .= y
         step(pt) = GeometricOptimizers.riemannian_norm(geo, pt, s.state.ξ)
         derivative(pt) = GeometricOptimizers._derivative_norm(geo, pt, c)
+        # the two points give norms that differ by more than the factors of the bound
         @test abs(step(prev_pt) / step(pt) - 1) > 0.1
         @test abs(derivative(prev_pt) / derivative(pt) - 1) > 0.1
         bound = T(1e-8) * step(pt) * derivative(pt)
+        # the gradient at the start is 0, so the cautious test accepts each pair with `⟨s, y⟩ ≥ 0`, and the
+        # gradient at the end holds `⟨s, y⟩` without cancellation
         for (factor, used) in ((0.95, false), (1.05, true))
-            GeometricOptimizers.reset_method!!(s.state, s.method)
-            s.state.method_state.y .= y
-            GeometricOptimizers._update_section_method!!(
-                s.state, s.method, one(T), T(factor) * bound, prev_pt, stationary)
+            y[1] = T(factor) * bound
+            offer_pair!(s, prev_pt, zero(x.A), y)
             @test is_empty(s.state.method_state) != used
         end
     end
