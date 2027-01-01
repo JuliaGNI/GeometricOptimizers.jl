@@ -23,9 +23,9 @@ const STANDARD_REFERENCE = joinpath(@__DIR__, "..", "verification", "standard_re
 One column of the standard test set. `linesearch(T)` builds the line search in the element type of
 the iterate, and gives `nothing` for the default of the method.
 
-An `algorithm` that holds a line search of GeometricSolvers runs as an `OptimizationProblem`, a
-`GeometricSolvers.NonlinearMethod` runs as a `ParameterLeastSquaresProblem` on problems with a
-residual (`residual_only = true`), and every other one runs in an `Optimizer`; see
+An `algorithm` that holds a line search of GeometricSolvers and a `RiemannianTrustRegion` run as an
+`OptimizationProblem`, a `GeometricSolvers.NonlinearMethod` runs as a `ParameterLeastSquaresProblem` on
+problems with a residual (`residual_only = true`), and every other one runs in an `Optimizer`; see
 [`solve_cell`](@ref).
 """
 struct StandardColumn{A, L}
@@ -50,12 +50,13 @@ standard_fixed_step(T) = Static(T(1e-3))
 """
     STANDARD_COLUMNS
 
-The sixteen columns of the standard test set, all with the default retraction. The three columns of
-`Newton` run on the problems on a `Vector` only. The six `core` columns solve an
-`OptimizationProblem`: `GradientMethod core`, `GradientMethod core Backtracking`,
+The seventeen columns of the standard test set, all with the default retraction. The three columns of
+`Newton` and that of `RiemannianTrustRegion` run on the problems on a `Vector` only. The seven `core`
+columns solve an `OptimizationProblem`: `GradientMethod core`, `GradientMethod core Backtracking`,
 `MomentumMethod core Static`, and `Adam core Static` across all eleven problems (in the default
-`Lift()` representation on manifolds and parameter trees), and `Newton core` and
-`Newton core spectral`, with a `SpectralModification`, on those on a `Vector`.
+`Lift()` representation on manifolds and parameter trees), and `Newton core`, `Newton core spectral`,
+with a `SpectralModification`, and `RiemannianTrustRegion core`, with the products of the Hessian by
+differences of gradients, on those on a `Vector`.
 `GradientMethod core` and the two of `Newton` have the default line search of their method.
 `LevenbergMarquardt` runs on problems with a residual (`residual_only = true`) through
 `ParameterLeastSquaresProblem`.
@@ -89,6 +90,8 @@ const STANDARD_COLUMNS = (
         GeometricOptimizers.core_method(
             Float64, Newton(; modification = GeometricOptimizers.SpectralModification())),
         T -> nothing, 200, true),
+    StandardColumn(
+        "RiemannianTrustRegion core", RiemannianTrustRegion(), T -> nothing, 200, true),
     StandardColumn("LevenbergMarquardt",
         GeometricSolvers.GaussNewton(;
             globalization = GeometricSolvers.LevenbergMarquardt()),
@@ -229,7 +232,8 @@ cell_key(c::StandardCell) = (c.problem, c.column, c.eltype)
 
 is_converged_code(code) = code in ("G", "F", "X")
 
-# `solve_cell` for an `algorithm` that holds a line search of GeometricSolvers.
+# `solve_cell` for an `algorithm` that holds a line search of GeometricSolvers, and for a
+# `RiemannianTrustRegion`.
 function _solve_cell_core(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) where {T}
     prob = OptimizationProblem((v, p) -> F(v);
         gradient = (h, v, p) -> begin
@@ -265,6 +269,10 @@ function solve_cell(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) wher
            s.x_converged ? "X" :
            iterations == column.max_iterations ? "MAXITERS" : "STOPPED"
     (; x, code, iterations, gnorm = g_residual(s))
+end
+function solve_cell(
+        algorithm::RiemannianTrustRegion, column, ::Type{T}, x, F, G) where {T}
+    _solve_cell_core(algorithm, column, T, x, F, G)
 end
 _write_flat_gradient!(h::AbstractArray, g_flat) = (copyto!(h, g_flat); nothing)
 function _write_flat_gradient!(h::NetworkParameters, g_flat)

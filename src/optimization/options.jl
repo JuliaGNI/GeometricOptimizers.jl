@@ -23,8 +23,9 @@ const SUCCESS = GeometricSolvers.SUCCESS
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve that makes no more progress while its gradient
 test fails: `max_stalls` consecutive iterations changed `f` within its rounding error and did not lower
-the smallest gradient norm, or the line search found no decrease above that error. `gnorm` of the
-status says how far the gradient test is from holding.
+the smallest gradient norm, or the line search found no decrease above that error, or a
+[`RiemannianTrustRegion`](@ref) refused all trials of a step. `gnorm` of the status says how far the
+gradient test is from holding.
 """
 const STALLED = GeometricSolvers.STALLED
 
@@ -41,7 +42,8 @@ const MAXITERS = GeometricSolvers.MAXITERS
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value or gradient is not finite at the
 start, or whose next step has no finite iterate, value and gradient. With [`Newton`](@ref) it is also
-the code of a solve whose Hessian is not finite at the iterate. The iterate is the last finite one.
+the code of a solve whose Hessian is not finite at the iterate, and with [`RiemannianTrustRegion`](@ref)
+that of a solve with a Hessian-vector product that is not finite there. The iterate is the last finite one.
 """
 const NONFINITE = GeometricSolvers.NONFINITE
 
@@ -126,6 +128,8 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
 - `iterations`: the steps taken. A step that finds no new iterate is not counted.
 - `f_calls`, `g_calls`: the requests for a value of `f` and for a gradient. A call of the combined
   `value_and_gradient` counts once in each, and an automatic gradient counts once in `g_calls`.
+- `hvp_calls`: the products of the Hessian with a vector, which [`RiemannianTrustRegion`](@ref) takes. A
+  product by a difference of gradients also counts its evaluation in `g_calls`.
 - `linesearch_failures`: the line searches that ended with another code than `SUCCESS`. The solve goes
   on where the step of such a search keeps or lowers `f`. A refused unit step of a
   [`GeometricOptimizers.GradientRegularization`](@ref) counts too, and ends the solve.
@@ -142,6 +146,7 @@ struct OptimizationStatus{T <: AbstractFloat}
     iterations::Int
     f_calls::Int
     g_calls::Int
+    hvp_calls::Int
     linesearch_failures::Int
     f::T
     gnorm::T

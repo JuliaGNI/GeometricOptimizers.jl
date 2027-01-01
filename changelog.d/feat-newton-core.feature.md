@@ -4,4 +4,4 @@
   - `Newton(; modification = GeometricOptimizers.GradientRegularization(; H))` shifts the Hessian by `√(H‖∇f(x)‖)` and takes the unit step without a line search. `H` is required. A solve ends with `LINESEARCH_FAILED` where the shifted Hessian is not positive definite or the step raises the objective.
   - `Optimizer` refuses a `Newton` that holds either option. `Newton()` in an `Optimizer` is unchanged.
   - A Hessian that is not finite ends the solve with `NONFINITE`.
-  - The standard test set has the columns `Newton core` and `Newton core spectral` (308 cells in total).
+  - The standard test set has the columns `Newton core` and `Newton core spectral`.
