@@ -88,6 +88,10 @@ The method takes no line search and no representation. `solve`, `init`, `solve!`
 - From a start near a minimiser the relative test has no scale, and the solve can end with `STALLED` or
   `MAXITERS`. Set `g_abstol` there.
 - A `t` far above ``1/L`` makes ``\|V\|_F/t`` at the start small, and with it the relative test strict.
+- With `AbsoluteSum` on a [`StiefelManifold`](@ref), the iterates can cross a region where each step lowers
+  ``F`` by less than its rounding error. The solve then ends with `STALLED`, or with `MAXITERS` at the cap,
+  and not with `SUCCESS`. The options `max_stalls` and `max_iterations` of
+  [`GeometricOptimizers.OptimizationOptions`](@ref) set how long it goes on.
 - Where ``f`` subtracts a large constant, its rounding error is larger than its value shows. A solve can then
   end with `LINESEARCH_FAILED` near the minimiser.
 - [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) do not accept the method.

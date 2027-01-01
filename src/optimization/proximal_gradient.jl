@@ -198,6 +198,10 @@ the start. The step then fails with [`GeometricOptimizers.LINESEARCH_FAILED`](@r
   basis that represents a subspace, up to rounding.
 - At a start near a minimiser the measure has no scale, and the relative test is strict: set `g_abstol`.
 - A `t` far above ``1/L`` makes the measure at the start small, and with it the relative test strict.
+- With [`GeometricOptimizers.AbsoluteSum`](@ref) on a `StiefelManifold`, the iterates can cross a region
+  where each step lowers ``F`` by less than its rounding error. The solve then ends with
+  [`GeometricOptimizers.STALLED`](@ref), or with [`GeometricOptimizers.MAXITERS`](@ref) at the cap, and
+  not with `SUCCESS`. The options `max_stalls` and `max_iterations` set how long it goes on.
 - An ``f`` that subtracts a large constant has a rounding error that its value does not show. A solve can
   then end with `LINESEARCH_FAILED` near the minimiser.
 - [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) do not accept the method.
