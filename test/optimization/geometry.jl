@@ -86,7 +86,7 @@ Base.getindex(x::_NoBackendVector, i::Int) = x.data[i]
         transport = :rotation)
 
     # `Ambient` takes `Cayley()` with every transport, and `Geodesic` of the two scaled algorithms
-    # with the two transports that do not read a Cayley factorization.
+    # with the two transports that do not need a Cayley factorization.
     @test Ambient().retraction === Cayley()
     @test Ambient(; retraction = Cayley()) === Ambient()
     for retraction in (Geodesic(), Geodesic(ScaledSquaring(0.25)), Geodesic(NativePade())),

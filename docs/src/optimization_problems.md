@@ -119,7 +119,7 @@ status.code, status.f
 
 | `retraction` | `transport` | manifolds | needs of the backend |
 |:--|:--|:--|:--|
-| `Cayley()` | `RotationTransport()`, `ProjectionTransport()`, `DifferentiatedCayleyTransport()` | `StiefelManifold`, `GrassmannManifold` | an `lu!` and its `ldiv!`, products and broadcasts |
+| `Cayley()` | `RotationTransport()`, `ProjectionTransport()`, `DifferentiatedCayleyTransport()` | `StiefelManifold`, `GrassmannManifold` | an `lu!` and its `ldiv!`, products, broadcasts and reductions |
 | `Geodesic()` | `RotationTransport()`, `ProjectionTransport()` | `StiefelManifold` | products, broadcasts and reductions |
 
 Any other combination raises an `ArgumentError` before the objective is evaluated. The limits of the
