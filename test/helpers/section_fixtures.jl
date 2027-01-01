@@ -24,13 +24,16 @@ function biorthogonal_draw(rng, T, N, n2)
     BiorthogonalManifold(T.(rand(rng, BiorthogonalManifold{Float64}, N, n2).A))
 end
 
-# Points of `Sp(2) = SL(2)` with the condition number `κ ≈ 1/√eps(T)`, between two rotations.
+# Points of `Sp(2) = SL(2)` with the condition numbers `κ₀ ≈ 1/√eps(T)` and `1.5κ₀`, between two
+# rotations. The squared norm of a tangent rounds to a negative number at some points of each. The
+# factor of `UᵀU` fails at few points of the first and at more of the second. Which points do so depends
+# on the rounding of the machine, so a test counts them over both.
 function ill_conditioned_points(::Type{T}) where {T}
-    κ = T === Float32 ? 4e3 : 1e8
+    κ₀ = T === Float32 ? 4e3 : 1e8
     rotation(a) = [cos(a) -sin(a); sin(a) cos(a)]
-    D = [sqrt(κ) 0; 0 1 / sqrt(κ)]
-    [SymplecticStiefelManifold(T.(rotation(θ) * D * rotation(φ)))
-     for θ in 0.05:0.1:1.55 for φ in 0.05:0.1:1.55]
+    stretch(κ) = [sqrt(κ) 0; 0 1 / sqrt(κ)]
+    [SymplecticStiefelManifold(T.(rotation(θ) * stretch(κ) * rotation(φ)))
+     for κ in (κ₀, 1.5κ₀) for θ in 0.05:0.1:1.55 for φ in 0.05:0.1:1.55]
 end
 
 linear_loss(Y, G) = dot(G, Y.A)
