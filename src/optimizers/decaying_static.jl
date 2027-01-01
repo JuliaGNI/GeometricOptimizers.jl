@@ -100,6 +100,9 @@ remark on ``\\alpha(0)`` there).
 step_size(method::DecayingStatic{T}, t::Integer) where {T} = method.γ^t * method.η₁
 step_size(method::Static, ::Integer) = method.α
 
+# The schedule as the training loop of an `OptimizationProblem` calls it.
+(method::DecayingStatic)(t::Integer) = step_size(method, t)
+
 # `solve_with_status` and not `solve`: a `LinesearchMethod` implements this one and gets `solve` —
 # the call plus `linesearch_warnings` — derived from it. The generic
 # `solve_with_status` raises rather than deriving itself from `solve`, so a method that implements

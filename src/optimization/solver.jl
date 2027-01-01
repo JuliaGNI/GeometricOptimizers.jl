@@ -214,7 +214,7 @@ solve!(solver::OptimizationSolver, args...) = CommonSolve.solve!(solver, args...
 function _check_parameters(
         ::OptimizationSolver{PR, M, O, S, P, RNG}, p) where {PR, M, O, S, P, RNG}
     p isa P || throw(ArgumentError(
-        "the parameters of this solver are of type $P, as given to `init`, not $(typeof(p))"))
+        "the parameters of this solver are of type $P, with which it was built, not $(typeof(p))"))
     nothing
 end
 
@@ -315,21 +315,27 @@ function step!!(solver::OptimizationSolver, p)
     step!!(solver)
 end
 
+# Take up an edit of the iterate by the caller: complete the section of an edited leaf, and clear what
+# the method holds in the old frame.
+function _refresh_iterate!!(solver::OptimizationSolver)
+    (; state, method) = solver
+    state.needs_refresh = true
+    ref = state.method_state === nothing ? nothing : state.prev_pt
+    changed = _refresh_point_changed!!(state.pt, state.geo, solver.rng, ref)
+    _invalidate_method_frame!!(state, method, changed)
+    if state.method_state !== nothing
+        copy_point!!(state.prev_pt, state.geo, state.pt)
+    end
+    state.needs_refresh = false
+    solver
+end
+
 # Evaluate the value and the gradient at the iterate, and start the stop tests there. `held` is set
 # last, so that an objective that throws leaves a state that the next step evaluates again.
 function evaluate!!(solver::OptimizationSolver; refresh::Bool = true)
     (; state, method, prob, p) = solver
     state.held = false
-    if refresh || state.needs_refresh
-        state.needs_refresh = true
-        ref = state.method_state === nothing ? nothing : state.prev_pt
-        changed = _refresh_point_changed!!(state.pt, state.geo, solver.rng, ref)
-        _invalidate_method_frame!!(state, method, changed)
-        if state.method_state !== nothing
-            copy_point!!(state.prev_pt, state.geo, state.pt)
-        end
-        state.needs_refresh = false
-    end
+    (refresh || state.needs_refresh) && _refresh_iterate!!(solver)
     state.f = both_at!!(state.g, state, prob, state.x, p)
     state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
     state.measure = state.reference = state.smallest = stationarity(state, method)

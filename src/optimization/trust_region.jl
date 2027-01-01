@@ -48,8 +48,8 @@ are all refused ends the solve with `NONFINITE` where the value at the last one 
 [`GeometricOptimizers.step!!`](@ref)`(solver, p)` keeps it, and a new solve starts from `radius`.
 
 A [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
-[`NeuralNetworkParameters.NetworkParameters`](@extref) tree raise an `ArgumentError`, and so does an
-[`Optimizer`](@ref) with this method.
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree raise an `ArgumentError`, and so do an
+[`Optimizer`](@ref) and the training loop [`TrainingOptimizer`](@ref)`(prob, x₀, method, p)` with this method.
 """
 struct RiemannianTrustRegion{T <: AbstractFloat, I <: Union{Nothing, Int}} <:
        OptimizerMethod

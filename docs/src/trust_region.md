@@ -114,8 +114,9 @@ gradient fills compares the values of `x` before it is used again.
 ### Limits
 
 - The start is a plain `AbstractArray`. A [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
-  [`NeuralNetworkParameters.NetworkParameters`](@extref) tree raise an `ArgumentError`, and an
-  [`Optimizer`](@ref) refuses the method.
+  [`NeuralNetworkParameters.NetworkParameters`](@extref) tree raise an `ArgumentError`. An
+  [`Optimizer`](@ref) and the training loop of an `OptimizationProblem`, as [The Training Step](@ref)
+  describes it, refuse the method.
 - The product must be symmetric, ``u^T \nabla^2 f(x) v = v^T \nabla^2 f(x) u``. The method does not test it.
   [`GeometricOptimizers.check_hvp`](@ref)`(prob, x, p; hvp = prob.hvp)` tests the product of the problem and
   its symmetry at `x` before a solve, as [Checking Derivatives and Retractions](@ref) describes.
