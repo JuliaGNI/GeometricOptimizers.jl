@@ -265,7 +265,7 @@ rule with other sizes:
 |:--|:--|:--|
 | `check_gradient` | as above | `rtol` |
 | `retraction` | ``\|x\|`` | `eps(T)` |
-| `slope` | the largest of ``|\psi(\alpha \pm h)|`` and ``\sum_l \|C_l\| \max(\|x_l\|, (\alpha + h) \|\xi_l\|)`` | `eps(T)` |
+| `slope` | the largest of ``\lvert \psi(\alpha \pm h) \rvert`` and ``\sum_l \|C_l\| \max(\|x_l\|, (\alpha + h) \|\xi_l\|)`` | `eps(T)` |
 | `product` | the largest of ``\|\nabla f(x \pm hv)\|`` and ``\|Hv\|`` | `rtol` |
 
 On a tree, `check_retraction` reads each leaf in its own size ``c_l``, which is ``\|x_l\|`` for an array,

@@ -180,7 +180,8 @@ end
 ## Directions
 
 # The entries of the host array `Z` that the storage of `A` holds, in a form that `copyto!` takes. A
-# structured matrix refuses an entry other than 0 outside its structure.
+# structured matrix refuses an entry other than 0 outside its structure, and the parent of a triangular
+# or a Hessenberg matrix can have a structure of its own.
 _in_storage(A, Z) = Z
 _in_storage(::LinearAlgebra.Diagonal, Z) = LinearAlgebra.Diagonal(Z)
 _in_storage(A::LinearAlgebra.Bidiagonal, Z) = LinearAlgebra.Bidiagonal(Z, Symbol(A.uplo))
@@ -188,16 +189,22 @@ _in_storage(::LinearAlgebra.Tridiagonal, Z) = LinearAlgebra.Tridiagonal(Z)
 function _in_storage(::LinearAlgebra.SymTridiagonal, Z)
     LinearAlgebra.SymTridiagonal(LinearAlgebra.Symmetric(Z))
 end
-_in_storage(::LinearAlgebra.UpperTriangular, Z) = LinearAlgebra.UpperTriangular(Z)
-_in_storage(::LinearAlgebra.LowerTriangular, Z) = LinearAlgebra.LowerTriangular(Z)
-_in_storage(::LinearAlgebra.UpperHessenberg, Z) = LinearAlgebra.UpperHessenberg(Z)
+function _in_storage(A::LinearAlgebra.UpperTriangular, Z)
+    LinearAlgebra.UpperTriangular(_in_storage(parent(A), Z))
+end
+function _in_storage(A::LinearAlgebra.LowerTriangular, Z)
+    LinearAlgebra.LowerTriangular(_in_storage(parent(A), Z))
+end
+function _in_storage(A::LinearAlgebra.UpperHessenberg, Z)
+    LinearAlgebra.UpperHessenberg(_in_storage(parent(A), Z))
+end
 
-# Write the entries of the host array `Z` that `A` holds into `A`. A triangular matrix takes all of `Z`
-# into its parent and reads its own half, because `copyto!` between two triangular matrices does not
-# move the entries of a host array to a device.
+# Write the entries of the host array `Z` that `A` holds into `A`. A triangular matrix writes `Z` into
+# its parent and reads its own half, because `copyto!` between two triangular matrices does not move
+# the entries of a host array to a device.
 _write!(A, Z) = copyto!(A, _in_storage(A, Z))
 function _write!(A::Union{LinearAlgebra.UpperTriangular, LinearAlgebra.LowerTriangular}, Z)
-    copyto!(parent(A), Z)
+    _write!(parent(A), Z)
     A
 end
 
@@ -306,8 +313,8 @@ end
 function _check_tangent(x, Z::AbstractArray{T}, s) where {T}
     defect = _tangency_defect(x, Z)
     size = max(norm(Z), s)
-    # a point that is not finite gives a check without a finite error
-    isfinite(defect) && defect > _geometric_tolerance(T) * size &&
+    # at a point that is not finite, `size` is not finite either, so this does not raise
+    defect > _geometric_tolerance(T) * size &&
         throw(ArgumentError(
             "the direction is not tangent at the point: its relative defect is $(defect / size)"))
     nothing

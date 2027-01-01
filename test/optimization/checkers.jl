@@ -192,6 +192,36 @@ end
         (x, p) -> 2 - x[1]^2 / 2; gradient = (g, x, p) -> (g .= T(1e-5); nothing))
     test_no_order(check_gradient(cap, T[0]; direction = T[1], rtol = 1.4e-4), T, true)
     test_no_order(check_gradient(cap, T[0]; direction = T[1], rtol = 1.8e-4), T, false)
+
+    # `(x − 1/2)²` at 1 has equal values at 0 and 1, so at `h = 1` one of the two trials alone changes
+    # the objective
+    parabola = OptimizationProblem((x, p) -> (x[1] - T(0.5))^2;
+        gradient = (g, x, p) -> (g .= 2 .* x .- 1; nothing))
+    for d in (T[1], T[-1])
+        test_no_order(check_gradient(parabola, T[1]; direction = d), T, true)
+    end
+
+    # without a finite value at `h = 1` the reading is at `h = 1/2`. The factors 1/3 and 1/7 keep the
+    # errors from being 0.
+    bounded = OptimizationProblem(
+        (x, p) -> 0 < x[1] < 2 ? x[1]^2 / 3 + x[1] / 7 : T(Inf);
+        gradient = (g, x, p) -> (g .= 2 .* x ./ 3 .+ T(1 // 7); nothing))
+    check = check_gradient(bounded, T[1]; direction = T[1])
+    test_no_order(check, T, true)
+    @test findfirst(isfinite, check.errors) == 2
+    @test any(>(0), check.errors)
+
+    # The gradient `x` is finite for `|x − 1| < 1/8` alone, so the largest step with a finite error is
+    # `h = 1/16`. The size there is 1.0625 and `‖Hv‖` is 1, so the product is resolved up to
+    # `rtol = 0.01 · h / (16 · 1.0625) = 3.7e-5`. Its error 1e-5 counts at no step.
+    near = OptimizationProblem((x, p) -> x[1]^2 / 2;
+        gradient = (g, x, p) -> (g .= abs(x[1] - 1) < T(1 // 8) ? x[1] : T(NaN); nothing))
+    hvp = (Hv, x, v, p) -> (Hv .= T(1.00001) .* v; nothing)
+    for (rtol, passed) in ((3.0e-5, true), (1.0e-4, false))
+        check = check_hvp(near, T[1]; hvp, v = T[1], w = T[1], rtol).product
+        test_no_order(check, T, passed)
+        @test findfirst(isfinite, check.errors) == 5
+    end
 end
 
 # At the centre `b` of a quadratic the gradient is 0, and the rounding error at a trial comes from the
@@ -452,6 +482,30 @@ end
         @test_throws name check_gradient(right, x; direction = D)
         @test_throws name check_retraction(x, D)
         @test_throws name check_hvp(right, x; hvp = hvp(1), v = D)
+    end
+    # a structured matrix over a structured parent, and a direction that fits the outer type and not
+    # the parent
+    for (x, outside) in (
+        (UpperTriangular(Diagonal(W)), T[1 1 0; 0 1 0; 0 0 1]),
+        (LowerTriangular(Tridiagonal(W)), T[1 0 0; 1 1 0; 1 1 1]),
+        (UpperHessenberg(Diagonal(W)), T[1 0 0; 1 1 0; 0 0 1]),
+        (UpperTriangular(LowerTriangular(W)), T[1 1 0; 0 1 0; 0 0 1]))
+        for direction in (nothing, collect(x))
+            rng = Xoshiro(7)
+            @test typeof(_direction(geometry(x), x, x, direction, rng)) === typeof(x)
+            test_order(check_gradient(right, x; direction, rng), T, 2)
+            test_order(check_gradient(wrong, x; direction, rng), T, 0, false)
+            check = check_hvp(right, x; hvp = hvp(1), v = direction, w = direction, rng)
+            test_order(check.product, T, 2)
+            @test check.passed === true
+            check = check_hvp(right, x; hvp = hvp(1.1), v = direction, w = direction, rng)
+            test_order(check.product, T, 0, false)
+        end
+        @test check_retraction(x, collect(x); rng = Xoshiro(7)).passed
+        name = Regex("^ArgumentError: a direction has the structure of the point, $(nameof(typeof(x)))")
+        @test_throws name check_gradient(right, x; direction = outside)
+        @test_throws name check_retraction(x, outside)
+        @test_throws name check_hvp(right, x; hvp = hvp(1), v = outside)
     end
     # the start of a solve has the same storages
     for x in (Symmetric(W), Hermitian(W), UnitUpperTriangular(W), UnitLowerTriangular(W)),
