@@ -174,8 +174,8 @@ end
 function _core_training_method(::Type{T}, method::FirstOrderMethod) where {T}
     hasproperty(method, :linesearch) && method.linesearch !== nothing &&
         throw(ArgumentError(
-            "a training step has no line search: give the step size with the keyword `step_size`, " *
-            "and not the `linesearch` of a `$(nameof(typeof(method)))`"))
+            "a training step does not run the `linesearch` of a `$(nameof(typeof(method)))`: give " *
+            "the step size, or a rule for it, with the keyword `step_size`"))
     core_method(T, method)
 end
 
