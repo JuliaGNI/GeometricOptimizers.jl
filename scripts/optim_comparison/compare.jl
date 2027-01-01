@@ -50,7 +50,8 @@ const OPTIM_METHODS = (optim_method("GradientDescent", Optim.GradientDescent),
 function record_head()
     root = joinpath(@__DIR__, "..", "..")
     commit = readchomp(`git -C $root rev-parse HEAD`)
-    changed = !isempty(readchomp(`git -C $root status --porcelain`))
+    # an untracked file, such as the record of an earlier run, is no change of the code
+    changed = !isempty(readchomp(`git -C $root status --porcelain --untracked-files=no`))
     factors(T) = "$(join(target_factors(T), ", ")) in $T"
     [
         "Julia $VERSION, GeometricOptimizers $(pkgversion(GeometricOptimizers)), " *

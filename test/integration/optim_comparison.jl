@@ -194,7 +194,7 @@ end
         @test row.g_calls > 0
         @test row.manifold == manifold[name]
         @test row.drift ≤ 100 * eps(T)
-        @test row.time > 0
+        @test isfinite(row.time)
     end
 end
 

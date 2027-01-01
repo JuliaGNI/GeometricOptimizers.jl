@@ -60,3 +60,4 @@ and `test/integration/optim_comparison.jl` tests it.
 The lines that start with `#` give the versions, the commit, the machine, the threads, the tolerances
 and the stop tests. The times depend on the machine and its load. The objectives work on flat vectors,
 so the time of GeometricOptimizers on `tree` includes the copies between the tree and its flat vector.
+On every problem, the script copies a gradient once more for GeometricOptimizers than for Optim.
