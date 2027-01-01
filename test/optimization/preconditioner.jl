@@ -323,7 +323,7 @@ end
     f, g = weighted(T[1, 2])
     P = Diagonal(T[1, 2])
     for entry in (start, run_solve)
-        for method in (BFGS(), DFP(), GradientMethod(), Adam())
+        for method in (BFGS(), DFP(), GradientMethod(), Adam(), Newton())
             @test_throws r"^ArgumentError: `preconditioner` needs the method `LBFGS`, not `\w+`$" entry(
                 f, g, T[1, 1], method; preconditioner = P)
         end
@@ -367,7 +367,7 @@ end
     @test status.gnorm isa T
     @test agrees([status.gnorm], [0.9^7])
     # every method takes it, and the absolute test and the status read it
-    for M in (BFGS, DFP, LBFGS, GradientMethod, MomentumMethod, Adam)
+    for M in (BFGS, DFP, LBFGS, GradientMethod, MomentumMethod, Adam, Newton)
         x, status = run_solve(f, g, x₀, M(); g_reltol = 0, g_abstol = 20,
             gradient_norm = g -> 3 * maximum(abs, g))
         @test status.gnorm == 3 * maximum(abs, g(x))
@@ -378,6 +378,17 @@ end
     _, status = run_solve(f, g, x₀, method; g_reltol = 0.5,
         gradient_norm = g -> big(abs(g[1])))
     @test status.iterations == 7 && status.gnorm isa T
+end
+
+# The shift of `GradientRegularization` is `√(H‖g‖₂)`, whatever the norm of the gradient test.
+@testset "The caller's norm leaves the step of Newton, $T" for T in REAL_ELTYPES
+    f, g = weighted(T[1, 10])
+    H = T(0.5)
+    method = Newton(; modification = GeometricOptimizers.GradientRegularization(; H))
+    solver = after(1, f, g, T[1, 1], method; gradient_norm = g -> 100 * norm(g))
+    λ = sqrt(H * norm(T[1, 10]))
+    @test solver.state.x isa Vector{T}
+    @test isapprox(solver.state.x, [1 - 1 / (1 + λ), 1 - 10 / (10 + λ)]; rtol = 64 * eps(T))
 end
 
 @testset "A norm that is not finite or negative, $T" for T in REAL_ELTYPES
@@ -473,7 +484,7 @@ const FORMS = (
 
     linesearch = GeometricSolvers.Bisection()
     for c in T[1, 37], v in T[Inf, NaN, -Inf],
-        M in (BFGS, DFP, LBFGS, GradientMethod, MomentumMethod)
+        M in (BFGS, DFP, LBFGS, GradientMethod, MomentumMethod, Newton)
         f(x) = x[1] > 0 ? c * (x[1] - log(x[1])) : oftype(x[1], v)
         g(x) = c .* (1 .- 1 ./ x)
         x, status = solve(prob, T[10], M(; linesearch), Function[f, g])

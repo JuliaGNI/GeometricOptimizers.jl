@@ -40,8 +40,9 @@ const MAXITERS = GeometricSolvers.MAXITERS
     NONFINITE
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value, gradient or gradient norm is not
-finite at the start, or whose next step has no finite iterate, value, gradient and gradient norm. The
-iterate is the last finite one.
+finite at the start, or whose next step has no finite iterate, value, gradient and gradient norm. With
+[`Newton`](@ref) it is also the code where the Hessian of a step is not finite (a solve whose start meets
+the gradient test takes no step and ends with `SUCCESS`). The iterate is the last finite one.
 """
 const NONFINITE = GeometricSolvers.NONFINITE
 
@@ -49,7 +50,9 @@ const NONFINITE = GeometricSolvers.NONFINITE
     LINESEARCH_FAILED
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose line search found no step that keeps or
-lowers `f`, such as one along a direction that does not descend.
+lowers `f`, such as one along a direction that does not descend. A [`Newton`](@ref) with a
+[`GeometricOptimizers.GradientRegularization`](@ref) has no line search: the code says that its shifted
+Hessian is not positive definite, or that its unit step raises `f` by more than the rounding error.
 """
 const LINESEARCH_FAILED = GeometricSolvers.LINESEARCH_FAILED
 
@@ -126,7 +129,8 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
 - `f_calls`, `g_calls`: the requests for a value of `f` and for a gradient. A call of the combined
   `value_and_gradient` counts once in each, and an automatic gradient counts once in `g_calls`.
 - `linesearch_failures`: the line searches that ended with another code than `SUCCESS`. The solve goes
-  on where the step of such a search keeps or lowers `f`.
+  on where the step of such a search keeps or lowers `f`. A refused unit step of a
+  [`GeometricOptimizers.GradientRegularization`](@ref) counts too, and ends the solve.
 - `preconditioner_failures`: the steps of [`LBFGS`](@ref) at which the preconditioner was not positive
   definite or gave a scale that is not finite. Such a step goes along the negative gradient.
 - `f`: the value at the iterate.

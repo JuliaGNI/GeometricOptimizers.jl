@@ -1,0 +1,7 @@
+- **`Newton` solves an `OptimizationProblem` on a host vector, with two opt-in modifications of its step.** The Hessian is evaluated once per step. Without a `hessian` of the problem it is that of `AutoForwardDiff`, and the objective must accept dual numbers.
+  - `Newton()` takes the solution of the Newton equation where it descends and the steepest descent elsewhere, with the line search `StrongWolfe(; approximate = true)` by default. `Newton(; linesearch)` holds another line search of GeometricSolvers.
+  - `Newton(; modification = GeometricOptimizers.SpectralModification())` replaces the eigenvalues of the Hessian by their absolute values, bounded away from zero, so that the direction descends on an indefinite Hessian. It runs in `Float32` and `Float64`.
+  - `Newton(; modification = GeometricOptimizers.GradientRegularization(; H))` shifts the Hessian by `√(H‖∇f(x)‖)` and takes the unit step without a line search. `H` is required. A solve ends with `LINESEARCH_FAILED` where the shifted Hessian is not positive definite or the step raises the objective.
+  - `Optimizer` refuses a `Newton` that holds either option. `Newton()` in an `Optimizer` is unchanged.
+  - A Hessian that is not finite on a step ends the solve with `NONFINITE`; a solve whose start meets the gradient test takes no step and ends with `SUCCESS`.
+  - The standard test set has the columns `Newton core` and `Newton core spectral`.

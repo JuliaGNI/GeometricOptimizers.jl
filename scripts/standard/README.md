@@ -1,14 +1,15 @@
 # The standard test set
 
-`test/verification/standard.jl` runs eleven problems with known minimum values under seventeen columns,
-a method with its line search or least-squares solver, in `Float32` and `Float64`. `Newton` runs on
-the seven problems on a `Vector` only, the seven `core` columns (`GradientMethod core`,
+`test/verification/standard.jl` runs eleven problems with known minimum values under nineteen columns,
+a method with its line search or least-squares solver, in `Float32` and `Float64`. The three columns
+of `Newton` (`Newton default`, `Newton core`, and `Newton core spectral`) run on the seven problems on
+a `Vector` only. The nine `core` columns solve an `OptimizationProblem`: `GradientMethod core`,
 `GradientMethod core Backtracking`, `MomentumMethod core Static`, `Adam core Static`, `BFGS core`,
-`DFP core`, and `LBFGS core`) solve an `OptimizationProblem` across all eleven problems (in the
-default `Lift()` representation on manifolds and parameter trees), and `LevenbergMarquardt` runs on
-problems with a residual (`network`) through `ParameterLeastSquaresProblem`, so there are 346 cells.
-The test compares each cell with the reference table `test/verification/standard_reference.csv`. The
-problems are in `test/helpers/standard_problems.jl`, and the columns, the runner and the comparison in
+`DFP core`, and `LBFGS core` across all eleven problems (in the default `Lift()` representation on
+manifolds and parameter trees), and the two of `Newton`. `LevenbergMarquardt` runs on problems with a
+residual (`network`) through `ParameterLeastSquaresProblem`, so there are 374 cells. The test compares
+each cell with the reference table `test/verification/standard_reference.csv`. The problems are in
+`test/helpers/standard_problems.jl`, and the columns, the runner and the comparison in
 `test/helpers/standard_cells.jl`.
 
 The table records what the code does, right or wrong. It ranks no method.
