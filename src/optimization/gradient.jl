@@ -57,12 +57,8 @@ function _section_manifold_name(x::NamedTuple)
     nothing
 end
 
-function _check_section_method(method, name)
-    _method_representation(method) isa Ambient && throw(ArgumentError(
-        "`$name` has no `Ambient` representation; give the `$(nameof(typeof(method)))` the " *
-        "representation `Lift()`"))
-    nothing
-end
+# A representation that a manifold does not have is refused by `geometry`.
+_check_section_method(_, _) = nothing
 
 # Method-state lifecycle hooks. `GradientMethod` has no memory and uses the no-op defaults, except that
 # its state on a `SectionGeometry` is the empty `(;)`.

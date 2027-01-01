@@ -408,6 +408,77 @@ Every eigenvalue of ``\frac{\alpha}{2}\xi`` then has a modulus of at most ``\fra
 
 On the Stiefel and the Grassmann manifold the bound is ``c/\|\xi\|``, with ``c = 2\pi`` for [`Cayley`](@ref) and ``c = \pi/2`` for [`Geodesic`](@ref). It does not carry over, because the norm of ``\xi`` in the metric says nothing about the poles: at ``U = \mathbb{I}_2\in{}Sp(2, 2)`` the lift ``\xi = \mathrm{diag}(1, -1)`` has its first pole at ``\alpha = 2``, and ``2\pi/\|\xi\| = 2\pi`` in the metric.
 
+## The Symplectic Step without a Section
+
+[`GeometricOptimizers.Ambient`](@ref) on the [`SymplecticStiefelManifold`](@ref) takes the same steps from the ``2N\times2n`` matrices ``U`` and ``\Delta`` alone. This section derives the generator of a step, its two curves, the transports, and the gradient and the slope in this form. ``M^+ = \mathbb{J}^TM^T\mathbb{J}`` is the symplectic adjoint of a matrix, so ``(M_1M_2)^+ = M_2^+M_1^+`` and ``(M^+)^+ = M``. A point satisfies ``U^+U = \mathbb{I}_{2n}``.
+
+**The generator.** Let ``\Delta`` be a tangent vector at ``U``, and write
+
+```math
+A = U^+\Delta = -A^+, \qquad H = \Delta - UA, \qquad U^+H = \mathbb{O}, \qquad H^+U = (U^+H)^+ = \mathbb{O}.
+```
+
+The generator is the product of two factors of the rank ``4n``:
+
+```math
+W = \begin{bmatrix} U & H \end{bmatrix}\begin{bmatrix} AU^+ - H^+ \\ U^+ \end{bmatrix} = UAU^+ - UH^+ + HU^+.
+```
+
+``W^+ = -W``, so ``W\in\mathfrak{sp}(2N)``, and ``WU = UA + H = \Delta``. This is the lift of the previous sections in other coordinates: with a section ``\lambda(U) = [U\ \ U^s]``, ``\mathcal{B} = (U^s)^+\Delta`` and ``H = U^s\mathcal{B}``,
+
+```math
+\lambda(U)\begin{pmatrix} A & -\mathcal{B}^+ \\ \mathcal{B} & \mathbb{O} \end{pmatrix}\lambda(U)^{-1} = UAU^+ - U\mathcal{B}^+(U^s)^+ + U^s\mathcal{B}U^+ = W.
+```
+
+It is the matrix ``\Omega(U, \Delta)`` of (3.7) of [bendokat2021real](@cite). Every function of the lift becomes the same function of ``W``, and no section enters. For a matrix ``\Delta`` that is not tangent, the code takes the Hamiltonian part ``A = \frac{1}{2}(S - S^+)`` of ``S = U^+\Delta`` and ``H = \Delta - US``. ``W`` is then in ``\mathfrak{sp}(2N)`` too.
+
+**The two curves.** Let ``F_1`` and ``F_2`` be the two factors of ``W = F_1F_2``, and ``X = F_2F_1`` the ``4n\times4n`` matrix of the other order, which is
+
+```math
+X = \begin{bmatrix} A & -H^+H \\ \mathbb{I}_{2n} & \mathbb{O} \end{bmatrix}.
+```
+
+The Sherman–Morrison–Woodbury identity and the series ``\mathfrak{A}(X) = \sum_{k\geq1}X^{k-1}/k!`` give the two group elements
+
+```math
+\mathrm{Cay}(\alpha{}W) = \mathbb{I} + \alpha{}F_1\left(\mathbb{I}_{4n} - \tfrac{\alpha}{2}X\right)^{-1}F_2, \qquad
+\exp(\alpha{}W) = \mathbb{I} + \alpha{}F_1\,\mathfrak{A}(\alpha{}X)\,F_2.
+```
+
+Both are symplectic, because ``W\in\mathfrak{sp}(2N)``, and so both curves below stay on the manifold:
+
+- ``\mathrm{Cay}(\alpha{}W)U`` for [`Cayley`](@ref). Proposition 5.2 of [bendokat2021real](@cite) gives this curve with one ``2n\times2n`` inverse.
+- ``\exp(\alpha{}W)U`` for [`Geodesic`](@ref). It is (3.11) of [bendokat2021real](@cite), from Proposition 3.8, and the curve of `Lift(; retraction = Geodesic())`. It is a geodesic of their pseudo-Riemannian metric (3.8), and not of the metric (3.16) that [`metric`](@ref) implements. For (3.16) it is a retraction. The quasi-geodesic of [gao2021riemannian](@cite) is another curve, which this package does not have.
+
+The cost of either is ``O(Nn^2 + n^3)``, and the largest matrix has the size ``2N\times4n``.
+
+**The three transports.** A vector ``\Xi`` is tangent at ``U`` where ``U^+\Xi`` is Hamiltonian. Let ``U_+ = gU`` be the new point with the group element ``g`` of the step.
+
+- [`RotationTransport`](@ref) is ``g\Xi``. Since ``g^+g = \mathbb{I}``, ``U_+^+(g\Xi) = U^+\Xi``, and the result is tangent at ``U_+``. In the coordinates of a lift this is the identity, because the section moves by ``g`` too.
+- [`ProjectionTransport`](@ref) is ``\Xi - \frac{1}{2}U_+(S + S^+)`` with ``S = U_+^+\Xi``. Then ``U_+^+`` times the result is ``\frac{1}{2}(S - S^+)``, which is Hamiltonian. A vector that is tangent at ``U_+`` has ``S + S^+ = \mathbb{O}`` and does not change.
+- [`DifferentiatedCayleyTransport`](@ref) is the differential of ``\Delta\mapsto\mathrm{Cay}(W(\Delta))U`` at the step ``\alpha\Delta`` along ``\Xi``, ``(\mathbb{I} - \frac{\alpha}{2}W(\Delta))^{-1}W(\Xi)(\mathbb{I} - \frac{\alpha}{2}W(\Delta))^{-1}U``. It goes with the Cayley transform only.
+
+In general none of them preserves the inner product. The metric is a function of ``U^TU``, ``\Delta_1^T\Delta_2`` and ``U^T\mathbb{J}\Delta``, and ``g`` is symplectic and in general not orthogonal, so the first two change under it.
+
+**The gradient.** The Riemannian gradient (3.17) of [bendokat2021real](@cite) is
+
+```math
+\mathrm{grad}_UL = G(U^TU) + \mathbb{J}_{2N}UG^T\mathbb{J}_{2N}U = G(U^TU) + X_U(G^TX_U), \qquad X_U = \mathbb{J}_{2N}^TU.
+```
+
+The second form needs the ``2n\times2n`` matrices ``U^TU`` and ``G^TX_U`` and no ``2N\times2N`` matrix. It solves no system, in contrast to the metric, which holds ``(U^TU)^{-1}``.
+
+**The slope.** The derivative of the loss along a curve ``U(\alpha)`` is ``\langle{}G, \dot{U}(\alpha)\rangle`` with the Euclidean gradient ``G`` at ``U(\alpha)``, and no solve with the metric. ``W`` commutes with its functions, so the velocities of the two curves are
+
+```math
+\frac{\mathrm{d}}{\mathrm{d}\alpha}\mathrm{Cay}(\alpha{}W)U = \left(\mathbb{I} - \tfrac{\alpha}{2}W\right)^{-1}W\left(\mathbb{I} - \tfrac{\alpha}{2}W\right)^{-1}U, \qquad
+\frac{\mathrm{d}}{\mathrm{d}\alpha}\exp(\alpha{}W)U = \exp(\alpha{}W)WU.
+```
+
+At a point of the manifold ``WU = \Delta``. An iterate has a drift, and ``W`` of the code is then a generator whose product ``WU`` differs from ``\Delta``. The code takes the product ``WU`` and not ``\Delta``, so the slope is the derivative of the curve that the step follows, also for ``\alpha = 0``.
+
+**The step bound.** ``W`` is similar to the lift, so ``\rho(W) = \rho(\xi)``, and the bound of the previous section holds unchanged. The nonzero eigenvalues of ``W`` are those of ``X``.
+
 ## Library functions
 
 [`AbstractLieAlgHorMatrix`](@ref), [`StiefelLieAlgHorMatrix`](@ref),

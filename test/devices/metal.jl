@@ -751,6 +751,57 @@ if Metal.functional()
         end
     end
 
+    # A symplectic point and a tree with one in `Ambient`, as in the `JLArray` case of
+    # `optimization/symplectic_ambient_geometry.jl`. Its Cholesky factor and its eigenvalues are
+    # computed on the host.
+    @testset "A symplectic point in `Ambient` runs on Metal, $(nameof(typeof(retraction))), $N × $n" for retraction in (
+            Cayley(), Geodesic()),
+        (N, n) in ((8, 2), (4, 4))
+
+        T = Float32
+        allowscalar(false)
+        rng = Random.Xoshiro(703)
+        U = SymplecticStiefelManifold(T.(rand(rng, SymplecticStiefelManifold{Float64}, N, n).A))
+        W = T.(randn(rng, 2, 3))
+        # a target near the point, so that the metric stays well conditioned
+        C = U.A .+ T(0.1) .* T.(randn(rng, N, n))
+        loss(Y::Manifold, C) = sum(abs2, Y.A .- C) / 2
+        gradient!(g, Y::Manifold, C) = (g .= Y.A .- C; nothing)
+        loss(x, C) = loss(x.Y, C) + sum(abs2, x.W) / 2
+        gradient!(g, x, C) = (gradient!(g.Y, x.Y, C); g.W .= x.W; nothing)
+        prob = OptimizationProblem(loss; gradient = gradient!)
+        linesearch = GeometricOptimizers.GeometricSolvers.Static(T(1e-2))
+        device(Y::Manifold) = SymplecticStiefelManifold(MtlArray(Y.A))
+        device(x) = NetworkParameters((; Y = device(x.Y), W = MtlArray(x.W)))
+        point(x) = x isa Manifold ? x : x.Y
+        transports = (RotationTransport(), ProjectionTransport())
+        retraction isa Cayley &&
+            (transports = (transports..., DifferentiatedCayleyTransport()))
+        for transport in transports, x in (U, NetworkParameters((; Y = U, W)))
+
+            representation = Ambient(; retraction, transport)
+            # the first method has the default search, which evaluates the slope at trials
+            for method in (GradientMethod(; representation),
+                GradientMethod(; linesearch, representation),
+                MomentumMethod(; α = T(0.5), linesearch, representation),
+                ScalarMomentAdam(; linesearch, representation))
+                host = init(prob, x, method, C)
+                dev = init(prob, device(x), method, MtlArray(C))
+                for _ in 1:5
+                    a = GeometricOptimizers.step!!(host)
+                    b = GeometricOptimizers.step!!(dev)
+                    @test a.code === b.code
+                    @test abs(a.gnorm - b.gnorm) ≤ 1024 * eps(T) * max(1, a.gnorm)
+                end
+                reference = point(host.state.x).A
+                @test point(dev.state.x).A isa MtlMatrix{T}
+                @test norm(Array(point(dev.state.x).A) - reference) ≤
+                      1024 * eps(T) * norm(reference)
+                @test norm(reference - U.A) > 1e-4
+            end
+        end
+    end
+
     # The training loop on a tree with every leaf kind and one method per leaf, and its saved state.
     # Each step adds rounding of the same order on both sides, and 20 of them stay below `1e-4`.
     @testset "a mixed composite tree trains on Metal and matches the host" begin

@@ -65,6 +65,7 @@ const TESTS = [
         "Flat Buffer Allocations      " => "integration/flat_buffer_allocations.jl",
         "Core: geometry               " => "optimization/geometry.jl",
         "Core: section geometry       " => "optimization/section_geometry.jl",
+        "Core: symplectic ambient     " => "optimization/symplectic_ambient_geometry.jl",
         "Core: problem                " => "optimization/problem.jl",
         "Core: line function          " => "optimization/linefunction.jl",
         "Core: gradient method        " => "optimization/gradient.jl",

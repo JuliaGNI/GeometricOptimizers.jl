@@ -218,6 +218,7 @@ include("retractions/vector_transport.jl")
 public Representation, Lift, Ambient
 include("optimization/geometry.jl")
 include("optimization/section_geometry.jl")
+include("optimization/symplectic_ambient_geometry.jl")
 
 export Optimizer,
        OptimizerProblem,

@@ -65,9 +65,10 @@ method's default):
   represents tangent vectors as ambient ``N \times n`` matrices and retracts with
   [`cayley_direct!`](@ref), or on `StiefelManifold` with the geodesic of
   [A geodesic step without a section](@ref). `StiefelManifold` supports [`CanonicalMetric`](@ref) and
-  [`EuclideanMetric`](@ref); `GrassmannManifold` supports [`CanonicalMetric`](@ref) only. There is no
-  `Ambient` representation on a [`SymplecticStiefelManifold`](@ref) or a
-  [`BiorthogonalManifold`](@ref), where it raises an `ArgumentError`.
+  [`EuclideanMetric`](@ref); `GrassmannManifold` supports [`CanonicalMetric`](@ref) only. On a
+  [`SymplecticStiefelManifold`](@ref), `CanonicalMetric()` stands for the metric of that manifold, and
+  [A symplectic step without a section](@ref) describes the representation. There is no `Ambient`
+  representation on a [`BiorthogonalManifold`](@ref), where it raises an `ArgumentError`.
 
 The columns of the table on the representations and on the section describe the Stiefel and the
 Grassmann manifold. [The symplectic Stiefel and the biorthogonal manifold](@ref) follow below.
@@ -99,7 +100,8 @@ In exact arithmetic, `Lift(; retraction = Cayley())` and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` produce the same
 `GradientMethod`, `MomentumMethod`, and `ScalarMomentAdam` iterates on the Stiefel and the Grassmann
 manifold, independent of the global section chosen for `Lift`. The same holds for
-`Lift(; retraction = Geodesic())` and `Ambient(; retraction = Geodesic())` on a `StiefelManifold`.
+`Lift(; retraction = Geodesic())` and `Ambient(; retraction = Geodesic())` on a `StiefelManifold`, and
+for both retractions on a [`SymplecticStiefelManifold`](@ref).
 
 ### A geodesic step without a section
 
@@ -128,11 +130,11 @@ status.code, status.f
 
 | `retraction` | `transport` | manifolds | needs of the backend |
 |:--|:--|:--|:--|
-| `Cayley()` | `RotationTransport()`, `ProjectionTransport()`, `DifferentiatedCayleyTransport()` | `StiefelManifold`, `GrassmannManifold` | an `lu!` and its `ldiv!`, products, broadcasts and reductions |
-| `Geodesic()` | `RotationTransport()`, `ProjectionTransport()` | `StiefelManifold` | products, broadcasts and reductions |
+| `Cayley()` | `RotationTransport()`, `ProjectionTransport()`, `DifferentiatedCayleyTransport()` | `StiefelManifold`, `GrassmannManifold`, `SymplecticStiefelManifold` | an `lu!` and its `ldiv!`, products, broadcasts and reductions |
+| `Geodesic()` | `RotationTransport()`, `ProjectionTransport()` | `StiefelManifold`, `SymplecticStiefelManifold` | products, broadcasts and reductions |
 
 Any other combination raises an `ArgumentError` before the objective is evaluated. The limits of the
-geodesic step are:
+geodesic step on a `StiefelManifold` are:
 
 - **Algorithms.** `Geodesic(ScaledSquaring(θ))`, the default, and `Geodesic(NativePade(θ))`, both of
   `GeometricOptimizers`. Any other exponential algorithm raises an `ArgumentError`.
@@ -150,8 +152,10 @@ geodesic step are:
 
 [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and [`ScalarMomentAdam`](@ref) run
 on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), as the start and as a
-leaf of a tree, with [`GeometricOptimizers.Lift`](@ref) and either retraction. Here the loss is half the
-squared distance to a point of the manifold:
+leaf of a tree, with [`GeometricOptimizers.Lift`](@ref) and either retraction. The symplectic Stiefel
+manifold also takes [`GeometricOptimizers.Ambient`](@ref), which
+[A symplectic step without a section](@ref) describes. Here the loss is half the squared distance to a
+point of the manifold:
 
 ```@example problem
 using Random: Xoshiro
@@ -185,25 +189,30 @@ These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree
 - [`AdamWithEuclideanDecay`](@ref) and [`FactoredStiefelAdam`](@ref);
 - the [Quasi-Newton methods](@ref) [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref);
 - [`Newton`](@ref), which takes vectors only and refuses every manifold;
-- `Ambient`, and `Geodesic(ProjectedSkew())`, whose lift must be skew-symmetric;
+- `Geodesic(ProjectedSkew())`, whose lift must be skew-symmetric;
+- `Ambient` on a [`BiorthogonalManifold`](@ref), and on a [`SymplecticStiefelManifold`](@ref) with
+  [`EuclideanMetric`](@ref) or with [`Adam`](@ref), whose entrywise moments need the coordinates of a
+  lift;
 - `reorthonormalize_every > 0`, because there is no projection onto these manifolds;
 - an element type other than `Float16`, `Float32` and `Float64`;
-- a [`SymplecticStiefelManifold`](@ref) on a device, because its section is computed on the host.
+- a [`SymplecticStiefelManifold`](@ref) on a device with `Lift`, because its section is computed on the
+  host.
 
-**The momentum can ascend.** [`MomentumMethod`](@ref) keeps the coordinates of its momentum ``p`` while
-the section moves. The metric is not invariant, so the norm of ``p`` can change on the way, and nothing
-rescales it. The direction ``-(g + \alpha p)`` can also point uphill. With a searching line search, the
-retry with steepest descent covers this case. A fixed step has no such guard.
+**The momentum can ascend.** [`MomentumMethod`](@ref) with `Lift` keeps the coordinates of its momentum
+``p`` while the section moves, and with `Ambient` it transports ``p``. The metric is not invariant, so
+the norm of ``p`` can change on the way, and nothing rescales it. The direction ``-(g + \alpha p)`` can
+also point uphill. With a searching line search, the retry with steepest descent covers this case. A
+fixed step has no such guard.
 
 **The iterate is never projected.** The drift from the manifold, ``\|U^T \mathbb{J} U - \mathbb{J}\|_F`` or
 ``\|\Psi^T \Phi - I\|_F``, grows with rounding. Its scale is ``\varepsilon\kappa^2``, for the machine
 epsilon ``\varepsilon`` and the condition number ``\kappa`` of the point. This is an order of magnitude
 and not a bound, because the rounding of the steps adds up. ``\kappa`` has no bound either, because
 neither manifold is compact. A drift below 1 guarantees
-that the matrix has full rank and a section, because all singular values of ``\mathbb{J}`` and of ``I``
-are 1. A solve uses this bound twice. A finite start with a drift of 1 or more raises an `ArgumentError`,
-and a start with a smaller drift is accepted as it is. A step to a point with a drift of 1 or more is not
-taken, and the solve ends with `NONFINITE`.
+that the matrix has full rank, because all singular values of ``\mathbb{J}`` and of ``I`` are 1. The
+section of `Lift` and the metric both need full rank. A solve uses this bound twice. A finite start with
+a drift of 1 or more raises an `ArgumentError`, and a start with a smaller drift is accepted as it is. A
+step to a point with a drift of 1 or more is not taken, and the solve ends with `NONFINITE`.
 
 **The symplectic metric has a limit of accuracy.** The norm in the metric of
 [`SymplecticStiefelManifold`](@ref) needs the Cholesky factor of ``U^T U``, whose condition number is
@@ -216,6 +225,55 @@ the symplectic Stiefel manifold, so a step size that is small enough at one poin
 ([#189](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/189)). The step bound
 ``\alpha\leq1/\rho(\xi)`` keeps the step away from the poles of the Cayley transform. It does not make
 the loss decrease.
+
+### A symplectic step without a section
+
+[`GradientMethod`](@ref), [`MomentumMethod`](@ref) and [`ScalarMomentAdam`](@ref) take
+`representation = Ambient()` on a [`SymplecticStiefelManifold`](@ref), as the start and as a leaf of a
+tree, in a solve and in the training loop. A tangent vector is then a ``2N \times 2n`` matrix. The state
+holds no [`GlobalSection`](@ref) and no ``2N \times 2N`` array, and a step builds none:
+
+```@example problem
+using GeometricOptimizers: Ambient
+
+method = GradientMethod(; representation = Ambient(; retraction = Geodesic()))
+Y_ambient, status = solve(distance, Y₀, method, C.A)
+@assert status.code === GeometricOptimizers.SUCCESS # hide
+status.code, status.f, status.drift
+```
+
+A step follows a curve of the generator ``W``, which has the rank ``4n`` and satisfies ``WU = \xi`` for a
+tangent ``\xi``. With the symplectic adjoint ``M^+ = \mathbb{J}^T M^T \mathbb{J}``, ``A = U^+ \xi`` and
+``H = \xi - UA``,
+
+```math
+W = \begin{bmatrix} U & H \end{bmatrix} \begin{bmatrix} A U^+ - H^+ \\ U^+ \end{bmatrix}.
+```
+
+- **The two curves.** `retraction = Cayley()`, the default, takes ``\mathrm{Cay}(\alpha W)U``.
+  `retraction = Geodesic()` takes ``\exp(\alpha W)U``, with [`GeometricOptimizers.ScaledSquaring`](@ref)
+  or [`GeometricOptimizers.NativePade`](@ref). That second curve is a geodesic of a pseudo-Riemannian
+  metric and not of the metric of the gradient, for which it is a retraction.
+- **The three transports.** [`RotationTransport`](@ref), the default, applies the group element of the
+  step, ``\mathrm{Cay}(\alpha W)`` or ``\exp(\alpha W)``. [`ProjectionTransport`](@ref) subtracts
+  ``\frac{1}{2} U_+ (S + S^+)`` with ``S = U_+^+ \Xi`` at the new point ``U_+``.
+  [`DifferentiatedCayleyTransport`](@ref) goes with `Cayley()` only. None of the three preserves the
+  inner product in general.
+- **`Ambient` and `Lift`.** In exact arithmetic, `Ambient` with `RotationTransport()` and `Lift` with the
+  same retraction give the same iterates of the three methods.
+- **`metric`.** [`CanonicalMetric`](@ref)`()` stands for the metric of the manifold, (3.16) of
+  [bendokat2021real](@cite). [`EuclideanMetric`](@ref)`()` raises an `ArgumentError`.
+- **The three rules on the drift, the accuracy of the norm and the step bound** of this section hold
+  unchanged. The drift of 1 is the limit of a start, of an edit of the iterate and of a trial. The norm is
+  `NaN` where the Cholesky factorisation of ``U^T U`` fails. The longest step is ``1/\rho(W)``, with the
+  spectral radius of the lift.
+- **Devices.** The start may be on a device. The products and the `lu!` of the Cayley transform run
+  there. The Cholesky factorisation of a ``2n \times 2n`` matrix and the eigenvalues of a
+  ``4n \times 4n`` matrix are computed on the host.
+
+`representation = nothing` stands for `Lift()` on this manifold, for every method.
+[The Symplectic Step without a Section](@ref) derives the generator, the curves, the transports, the
+gradient and the slope.
 
 ## Quasi-Newton methods
 

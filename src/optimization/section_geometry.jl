@@ -24,11 +24,16 @@ end
 _lift_size(Y::SymplecticStiefelManifold) = size(Y)
 _lift_size(Y::BiorthogonalManifold) = _pair_size(Y)
 
+function _check_section_eltype(Y::SectionManifold{T}) where {T}
+    T in (Float16, Float32, Float64) || throw(ArgumentError(
+        "`geometry` on `$(nameof(typeof(Y)))` needs the element type `Float16`, `Float32` or " *
+        "`Float64`, which its eigenvalue decompositions support, got $T"))
+    nothing
+end
+
 function geometry(Y::MT, rep::Lift = Lift()) where {T, MT <: SectionManifold{T}}
     name = nameof(MT)
-    T in (Float16, Float32, Float64) || throw(ArgumentError(
-        "`geometry` on `$name` needs the element type `Float16`, `Float32` or `Float64`, whose " *
-        "eigenvalue decompositions the section and the step bound use, got $T"))
+    _check_section_eltype(Y)
     rep.retraction isa Geodesic && rep.retraction.algorithm isa ProjectedSkew &&
         throw(ArgumentError(
             "`ProjectedSkew` needs a skew-symmetric lift, and that of `$name` is not; use " *
@@ -36,7 +41,8 @@ function geometry(Y::MT, rep::Lift = Lift()) where {T, MT <: SectionManifold{T}}
     backend = _geo_backend(Y)
     if Y isa SymplecticStiefelManifold && !(backend isa CPU)
         throw(ArgumentError(
-            "the section of `$name` is computed on the host; move the start there from $backend"))
+            "the section of `$name` is computed on the host; move the start there from $backend, " *
+            "or use `Ambient()`, which needs no section"))
     end
     N, n = _lift_size(Y)
     ws = RetractionWorkspace(backend, T, N, n, rep.retraction)
@@ -46,8 +52,8 @@ function geometry(Y::MT, rep::Lift = Lift()) where {T, MT <: SectionManifold{T}}
         rep.retraction, ws, _backend_zeros(backend, T, n, n), scaled, lift(), lift())
 end
 
-function geometry(Y::SectionManifold, ::Ambient)
-    throw(ArgumentError("`$(nameof(typeof(Y)))` has no `Ambient` representation; use `Lift()`"))
+function geometry(::BiorthogonalManifold, ::Ambient)
+    throw(ArgumentError("`BiorthogonalManifold` has no `Ambient` representation; use `Lift()`"))
 end
 geometry(Y::SectionManifold, ::RepresentationPerLeaf) = geometry(Y, Lift())
 
@@ -75,8 +81,9 @@ end
 ## Points
 
 # `𝕁` and `𝕀` have all singular values 1, so a matrix without full rank has a drift of at least 1, and a
-# drift below 1 is enough for a section.
-function _check_point(geo::SectionGeometry, Y::SectionManifold)
+# drift below 1 is enough for a section and for the metric.
+function _check_point(
+        geo::Union{SectionGeometry, SymplecticAmbientGeometry}, Y::SectionManifold)
     all(isfinite, Y.A) || return nothing
     d = drift(geo, Y)
     d < 1 || throw(ArgumentError(
@@ -176,32 +183,41 @@ end
 # positive in exact arithmetic. Where the condition number of a symplectic point is near `1/√eps(T)`, the
 # Cholesky factor can be so inaccurate that the square is negative, and then the norm is `NaN`, as
 # where the factorisation fails.
-function riemannian_norm(
-        ::SectionGeometry{MT, T}, x::GlobalSection, ξ::LiftVector) where {MT, T}
-    Δ = _section_tangent(x, ξ.D)
+function riemannian_norm(::SectionGeometry, x::GlobalSection, ξ::LiftVector)
+    _metric_norm!(x.Y, _section_tangent(x, ξ.D))
+end
+
+# The norm of the tangent vector `Δ` at `Y`, which divides `Δ` in place.
+function _metric_norm!(Y::SectionManifold, Δ::AbstractMatrix{T}) where {T}
     m = T(maximum(abs, Δ))
     iszero(m) && return m
     Δ ./= m
-    s = T(_metric_inner(x.Y, Δ, Δ))
+    s = T(_metric_inner(Y, Δ, Δ))
     s > 0 ? m * sqrt(s) : T(NaN)
 end
 
 # The metrics of the two manifolds. That of `SymplecticStiefelManifold` is
 # `tr(P(Δ₁ᵀΔ₂ - ½(Δ₁ᵀX)P(XᵀΔ₂)))` with `P = (UᵀU)⁻¹` and `X = 𝕁ᵀU`. With the Cholesky factor
 # `UᵀU = RᵀR` and `E = ΔR⁻¹` it is `⟨E₁, E₂⟩ - ½⟨R⁻ᵀXᵀE₁, R⁻ᵀXᵀE₂⟩`. A factorisation that fails
-# gives `NaN`.
+# gives `NaN`. It is computed on the host, as are the solves with the small matrices.
 _metric_inner(::BiorthogonalManifold, Δ₁, Δ₂) = dot(Δ₁, Δ₂)
 function _metric_inner(U::SymplecticStiefelManifold, Δ₁, Δ₂)
-    C = cholesky(Symmetric(U.A' * U.A); check = false)
+    C = cholesky(Symmetric(Array(U.A' * U.A)); check = false)
     issuccess(C) || return eltype(Δ₁)(NaN)
     X = _poisson_tmul(U.A)
     function factors(Δ)
-        E = Δ / C.U
-        (E, C.L \ (X' * E))
+        E = _divide_by_factor(Δ, C.U)
+        (E, C.L \ Array(X' * E))
     end
     E₁, F₁ = factors(Δ₁)
     E₂, F₂ = Δ₁ === Δ₂ ? (E₁, F₁) : factors(Δ₂)
     dot(E₁, E₂) - dot(F₁, F₂) / 2
+end
+
+# `ΔR⁻¹` for a triangular `R` on the host. A `Δ` on a device is multiplied there by a copy of `R⁻¹`.
+_divide_by_factor(Δ::Array, R) = Δ / R
+function _divide_by_factor(Δ::AbstractMatrix, R)
+    Δ * copyto!(similar(Δ, size(R)...), Matrix(inv(R)))
 end
 
 keeps_inner(::SectionGeometry) = false

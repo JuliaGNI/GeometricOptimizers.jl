@@ -38,17 +38,19 @@ end
 """
     Ambient(; metric = CanonicalMetric(), transport = RotationTransport(), retraction = Cayley()) <: Representation
 
-Represent tangent vectors on a [`StiefelManifold`](@ref) or [`GrassmannManifold`](@ref) as
-``N \\times n`` ambient tangent matrices, without a [`GlobalSection`](@ref) and without an
-``N \\times N`` array.
+Represent tangent vectors on a [`StiefelManifold`](@ref), [`GrassmannManifold`](@ref) or
+[`SymplecticStiefelManifold`](@ref) as ambient tangent matrices of the size of the point, without a
+[`GlobalSection`](@ref) and without an array of the size of the group.
 
-`retraction` takes the step, with the generator ``W`` of [`cayley_direct!`](@ref):
+`retraction` takes the step, with the generator ``W`` of [`cayley_direct!`](@ref), or on
+[`SymplecticStiefelManifold`](@ref) that of
+[The Symplectic Step without a Section](@ref):
 
-- [`Cayley`](@ref)`()` is the step ``\\mathrm{Cay}(W)Y`` of [`cayley_direct!`](@ref). Its solve is an
-  `lu!`, which the backend has to supply.
-- [`Geodesic`](@ref)`()` is the step ``\\exp(W)Y``, on [`StiefelManifold`](@ref) only. It uses matrix
-  products, broadcasts and reductions alone. Its algorithm is [`ScaledSquaring`](@ref) or
-  [`NativePade`](@ref); any other raises an `ArgumentError`.
+- [`Cayley`](@ref)`()` is the step ``\\mathrm{Cay}(W)Y``, as in [`cayley_direct!`](@ref). Its solve is
+  an `lu!`, which the backend has to supply.
+- [`Geodesic`](@ref)`()` is the step ``\\exp(W)Y``, on [`StiefelManifold`](@ref) and
+  [`SymplecticStiefelManifold`](@ref). It uses matrix products, broadcasts and reductions alone. Its
+  algorithm is [`ScaledSquaring`](@ref) or [`NativePade`](@ref); any other raises an `ArgumentError`.
 
 `transport` moves a tangent vector to the new point: [`RotationTransport`](@ref) with the group element
 of the step, ``\\mathrm{Cay}(W)`` or ``\\exp(W)``, [`ProjectionTransport`](@ref) with either
@@ -58,7 +60,10 @@ retraction, and [`DifferentiatedCayleyTransport`](@ref) with `Cayley()` only. Th
 On [`StiefelManifold`](@ref), `metric` may be [`CanonicalMetric`](@ref) or
 [`EuclideanMetric`](@ref). The curve of `Geodesic()` is the geodesic of the canonical metric, and for
 the Euclidean metric it is a retraction only. On [`GrassmannManifold`](@ref), only
-[`CanonicalMetric`](@ref) and `Cayley()` are supported.
+[`CanonicalMetric`](@ref) and `Cayley()` are supported. On [`SymplecticStiefelManifold`](@ref), only
+`CanonicalMetric()` is supported, which stands for the [`metric`](@ref) of that manifold. The curve of
+`Geodesic()` is a retraction for it, and no transport preserves it in general. A
+[`BiorthogonalManifold`](@ref) has no `Ambient` representation.
 """
 struct Ambient{
     M <: StiefelMetric, TR <: AbstractVectorTransport, R <: AbstractRetraction} <:
@@ -88,8 +93,8 @@ struct Ambient{
     end
 end
 
-# What `ScalarMomentAdam` with `representation = nothing` runs on: each leaf takes `Ambient` where its
-# manifold has one, and `Lift` otherwise.
+# What `ScalarMomentAdam` with `representation = nothing` runs on: a Stiefel and a Grassmann leaf take
+# `Ambient`, and every other leaf takes `Lift`.
 struct RepresentationPerLeaf <: Representation end
 
 # The keyword constructors, which the printed form of a method holds. Printing the type itself
@@ -231,14 +236,14 @@ end
 """
     AmbientGeometry
 
-Geometry and preallocated scratch buffers for a [`StiefelManifold`](@ref) or
-[`GrassmannManifold`](@ref) iterate in the [`GeometricOptimizers.Ambient`](@ref) representation.
-`ws` and `step_scratch` belong to the last step, and `slope_ws` and `slope_scratch` to
-[`GeometricOptimizers.slope`](@ref). The two scratch fields hold the buffers of
+Geometry and preallocated scratch buffers for a [`StiefelManifold`](@ref),
+[`GrassmannManifold`](@ref) or [`SymplecticStiefelManifold`](@ref) iterate in the
+[`GeometricOptimizers.Ambient`](@ref) representation. `ws` and `step_scratch` belong to the last step,
+and `slope_ws` and `slope_scratch` to [`GeometricOptimizers.slope`](@ref). The two scratch fields hold the buffers of
 [`GeometricOptimizers.𝔄!`](@ref) for a [`Geodesic`](@ref), and are `nothing` for [`Cayley`](@ref).
 """
 struct AmbientGeometry{
-    MT <: Union{StiefelManifold, GrassmannManifold},
+    MT <: AmbientManifold,
     T <: AbstractFloat,
     M <: StiefelMetric,
     TR <: AbstractVectorTransport,
@@ -259,6 +264,9 @@ struct AmbientGeometry{
     grad_tmp::AT
     S::AT
 end
+# Its methods are in `symplectic_ambient_geometry.jl`.
+const SymplecticAmbientGeometry{T <: AbstractFloat} = AmbientGeometry{
+    <:SymplecticStiefelManifold, T}
 
 """
     TreeGeometry{T, L, G}
@@ -390,6 +398,11 @@ function geometry(Y::MT,
     N, n = size(Y)
     N ≥ n || throw(ArgumentError(
         "`$(nameof(MT))` requires rows ≥ columns, got size $((N, n))"))
+    _ambient_geometry(Y, rep)
+end
+
+function _ambient_geometry(Y::MT, rep::Ambient) where {T, MT <: AmbientManifold{T}}
+    N, n = size(Y)
     backend = _geo_backend(Y)
     ws = DirectCayleyWorkspace(Y)
     slope_ws = DirectCayleyWorkspace(Y)
@@ -557,7 +570,7 @@ function _alloc_point_like(::AbstractLiftGeometry, pt::GlobalSection)
     copyto!(λ_buf, pt.λ)
     _global_section_unchecked(Y_buf, λ_buf)
 end
-function _alloc_point_like(::AmbientGeometry, pt::Union{StiefelManifold, GrassmannManifold})
+function _alloc_point_like(::AmbientGeometry, pt::AmbientManifold)
     _wrap_manifold(pt, similar(pt.A))
 end
 function _alloc_point_like(geo::TreeGeometry{T, <:NamedTuple{K}}, pt::NamedTuple) where {
@@ -729,8 +742,7 @@ function solution!!(out::Manifold, ::AbstractLiftGeometry, pt::GlobalSection)
     out.A === pt.Y.A || copyto!(out.A, pt.Y.A)
     out
 end
-function solution!!(out::MT, ::AmbientGeometry,
-        pt::MT) where {MT <: Union{StiefelManifold, GrassmannManifold}}
+function solution!!(out::MT, ::AmbientGeometry, pt::MT) where {MT <: AmbientManifold}
     out.A === pt.A || copyto!(out.A, pt.A)
     out
 end
@@ -755,8 +767,7 @@ function copy_point!!(dest::GlobalSection, ::AbstractLiftGeometry, src::GlobalSe
     copyto!(dest.λ, src.λ)
     dest
 end
-function copy_point!!(dest::MT, ::AmbientGeometry,
-        src::MT) where {MT <: Union{StiefelManifold, GrassmannManifold}}
+function copy_point!!(dest::MT, ::AmbientGeometry, src::MT) where {MT <: AmbientManifold}
     copyto!(dest.A, src.A)
     dest
 end
@@ -949,7 +960,8 @@ input.
 On a [`SymplecticStiefelManifold`](@ref) the norm is also `NaN` where the Cholesky factorisation of
 ``U^T U`` fails, and where ``\\langle\\xi, \\xi\\rangle_x`` of a nonzero `ξ` is not positive after
 rounding. Both happen at points whose condition number is near `1/√eps(T)` or larger. A solve ends with
-[`GeometricOptimizers.NONFINITE`](@ref) at such a norm of the gradient or of the step.
+[`GeometricOptimizers.NONFINITE`](@ref) at such a norm of the gradient or of the step. This holds in
+[`GeometricOptimizers.Lift`](@ref) and in [`GeometricOptimizers.Ambient`](@ref).
 """
 riemannian_norm(::EuclideanGeometry{T}, x::AbstractArray, ξ) where {T} = T(norm(ξ))
 riemannian_norm(::LiftGeometry{MT, T}, x, ξ::LiftVector) where {MT, T} = T(norm(ξ.v))
@@ -1003,16 +1015,15 @@ where `step` holds the factors read by [`GeometricOptimizers.transport!!`](@ref)
 [`GeometricOptimizers.AmbientGeometry`](@ref), `step` references `geo`'s retraction scratch buffers
 and remains valid until the next `retract!!` call on the same `geo`.
 
-In [`GeometricOptimizers.Lift`](@ref), every entry of `y` is `NaN` where `x`, `α * ξ` or the matrix of its
-retraction is not finite, and where the [`Cayley`](@ref) transform has a pole.
+On a manifold, every entry of `y` is `NaN` where `x`, `α * ξ` or the matrix of its retraction is not
+finite, and where the [`Cayley`](@ref) transform has a pole.
 """
 function retract!!(y::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ξ, α)
     y .= x .+ α .* ξ
     (y, nothing)
 end
 
-function _checked_cayley_system!(ws::DirectCayleyWorkspace{T},
-        Y::Union{StiefelManifold{T}, GrassmannManifold{T}},
+function _checked_cayley_system!(ws::DirectCayleyWorkspace{T}, Y::AmbientManifold{T},
         Δ::AbstractMatrix{T}) where {T}
     _cayley_factors!(ws.U, ws.Vᵗ, ws.YᵀX, ws.A, Y, Δ)
     mul!(ws.M₂ₖ, ws.Vᵗ', ws.U, -one(T) / 2, zero(T))
@@ -1031,7 +1042,8 @@ function _checked_step_factor!(::Cayley, ws::DirectCayleyWorkspace, ::Nothing, Y
     _checked_cayley_system!(ws, Y, Δ)
 end
 function _checked_step_factor!(retraction::Geodesic, ws::DirectCayleyWorkspace{T}, scratch,
-        Y::StiefelManifold{T}, Δ::AbstractMatrix{T}) where {T}
+        Y::Union{StiefelManifold{T}, SymplecticStiefelManifold{T}},
+        Δ::AbstractMatrix{T}) where {T}
     _cayley_factors!(ws.U, ws.Vᵗ, ws.YᵀX, ws.A, Y, Δ)
     mul!(ws.M₂ₖ, ws.Vᵗ', ws.U)
     # A non-finite entry of `Y` or `Δ` reaches `VU`. The sum bounds every norm that `𝔄!` takes, and
