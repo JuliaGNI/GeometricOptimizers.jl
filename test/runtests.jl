@@ -40,6 +40,7 @@ const TESTS = [
         "Optimizer phase observer     " => "integration/optimizer_observer.jl",
         "Retraction records script    " => "integration/retraction_records.jl",
         "Exponential benchmarks       " => "integration/exponential_benchmarks.jl",
+        "Comparison with Optim        " => "integration/optim_comparison.jl",
         "Optimizer Problems           " => "optimizers/optimizer_problems.jl",
         "Optimizer Status             " => "optimizers/optimizer_status_tests.jl",
         "Descent Direction            " => "optimizers/descent_direction_tests.jl",
