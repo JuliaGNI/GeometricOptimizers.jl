@@ -323,9 +323,10 @@ full_loss(opt_a.solver.state.x), status_a.f_calls, status_a.g_calls, status_a.li
   a factor of at most 10. So the step size can grow again after a batch that needed a short step.
 - **A search without `SUCCESS`.** `linesearch_failures` of the status counts the searches that ended without
   `SUCCESS`, and the start of the next search stays after one. A last trial that keeps or lowers the loss is
-  still taken. A direction that does not descend, as a momentum after a change of the batch, gives a step of
-  length 0, and the memory of the method is updated, so the direction can turn. A zero gradient counts as such
-  a search too. So does a loss that no trial lowers by more than its rounding error.
+  still taken, and one that raises it gives a step of length 0. A direction that does not descend, as a
+  momentum after a change of the batch, gives a step of length 0 too, and the memory of the method is updated,
+  so the direction can turn. A zero gradient counts as such a search too. So does a loss that no trial lowers
+  by more than its rounding error.
 - **`NONFINITE`.** A trial with a loss of `NaN` or `Inf` is rejected, and the search goes on with a shorter
   step. Where the last trial or the slope is not finite, the code is `NONFINITE`. A search can also accept a
   point on a [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) that the step refuses for
