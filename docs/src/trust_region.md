@@ -101,10 +101,11 @@ overflow or underflow.
 
 A solve of ``k`` steps without a refused trial evaluates ``k + 1`` values and ``k + 1`` gradients. Each
 refused trial adds one value, and one gradient where [the slopes](@ref "The ratio at the round-off floor")
-decide or where `value_and_gradient` gives the value. To these come the products, which
-[`GeometricOptimizers.OptimizationStatus`](@ref) counts in `hvp_calls`: one inner iteration takes at most
-`length(x)` of them, and a trial after a refused one takes its own. A product by a difference also counts in
-`g_calls`, and in `f_calls` where `value_and_gradient` is the only gradient.
+decide or where `value_and_gradient` gives the value. A trial point that overflows is refused and adds
+neither. To these come the products, which [`GeometricOptimizers.OptimizationStatus`](@ref) counts in
+`hvp_calls`: one inner iteration takes at most `length(x)` of them, and a trial after a refused one takes its
+own. A product by a difference also counts in `g_calls`, and in `f_calls` where `value_and_gradient` is the
+only gradient.
 
 All products of one step have the same `x`. An `hvp` can therefore keep what depends on `x` alone, such as a
 factorisation. The last gradient that the solve evaluated can be one at a refused trial, so a cache that the
@@ -121,11 +122,12 @@ gradient fills compares the values of `x` before it is used again.
 - A solve ends at a stationary point, which can be a saddle point: a start with ``\nabla f(x_0) = 0``
   takes no step.
 
-A solve ends with `SUCCESS` where the gradient test holds and with `MAXITERS` at the iteration cap. It ends
-with `NONFINITE` where a product, or the gradient at an accepted trial, is not finite, and where the 50 trials
-of one step are all refused and the value at the last one is not finite. Where that value is finite the code
-is `STALLED`, as after steps that no longer change the iterate. The iterate is then the last accepted one. The
-method has no line search, so `linesearch_failures` stays 0.
+A solve ends with `SUCCESS` where the gradient test holds and with `MAXITERS` at the iteration cap. A solve
+whose start meets the gradient test takes no step and no product. A solve ends with `NONFINITE` where the value
+or the gradient at the start, a product of a step, or the gradient at an accepted trial is not finite, and
+where the 50 trials of one step are all refused and the value at the last one is not finite. Where that value
+is finite the code is `STALLED`, as after steps that no longer change the iterate. The iterate is then the
+last accepted one. The method has no line search, so `linesearch_failures` stays 0.
 
 ## The mathematics of a step
 
@@ -260,7 +262,7 @@ The trial ``x + \eta`` is judged by
 
 | condition | radius | trial |
 |:--|:--|:--|
-| the value at the trial is not finite | ``\|\eta\| / 4`` | refused |
+| the trial point or the value there is not finite | ``\|\eta\| / 4`` | refused |
 | ``\rho \leq 1/10`` | ``\|\eta\| / 4`` | refused |
 | ``1/10 < \rho < 1/4`` | ``\|\eta\| / 4`` | accepted |
 | ``\rho > 3/4`` and ``\|\eta\| = \Delta`` | ``\min(2 \Delta, \Delta_{\max})`` | accepted |

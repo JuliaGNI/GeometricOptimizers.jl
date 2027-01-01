@@ -40,10 +40,11 @@ of `x`.
 
 # How a solve ends
 
-With `SUCCESS`, `STALLED`, `MAXITERS` or `NONFINITE`. A product that is not finite ends the solve with
-[`GeometricOptimizers.NONFINITE`](@ref), and so does a step whose 50 trials are all refused where the value
-at the last one is not finite. Where that value is finite, the code is
-[`GeometricOptimizers.STALLED`](@ref). Only ``\Delta`` passes from one step to the next:
+With `SUCCESS`, `STALLED`, `MAXITERS` or `NONFINITE`. Where a product of a step is not finite, the solve ends
+with [`GeometricOptimizers.NONFINITE`](@ref); a solve whose start meets the gradient test takes no step and
+ends with [`GeometricOptimizers.SUCCESS`](@ref). A step whose 50 trials are all refused ends the solve with
+`NONFINITE` where the value at the last one is not finite, and with
+[`GeometricOptimizers.STALLED`](@ref) where it is. Only ``\Delta`` passes from one step to the next:
 [`GeometricOptimizers.step!!`](@ref)`(solver, p)` keeps it, and a new solve starts from `radius`.
 
 A [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
@@ -57,6 +58,8 @@ struct RiemannianTrustRegion{T <: AbstractFloat, I <: Union{Nothing, Int}} <:
     inner_iterations::I
     function RiemannianTrustRegion{T}(
             radius, max_radius, inner_iterations) where {T <: AbstractFloat}
+        isconcretetype(T) || throw(ArgumentError(
+            "the element type of `RiemannianTrustRegion` is a concrete `AbstractFloat`, not $T"))
         for (name, value) in (("radius", radius), ("max_radius", max_radius))
             value isa Real && !(value isa Bool) || throw(ArgumentError(
                 "`$name` of a `RiemannianTrustRegion` is a real number, not $(repr(value))"))
@@ -74,7 +77,8 @@ struct RiemannianTrustRegion{T <: AbstractFloat, I <: Union{Nothing, Int}} <:
             throw(ArgumentError(
                 "`inner_iterations` of a `RiemannianTrustRegion` is `nothing` or an integer of at " *
                 "least 1, got $(repr(inner_iterations))"))
-        cap = inner_iterations === nothing ? nothing : Int(inner_iterations)
+        cap = inner_iterations === nothing ? nothing :
+              Int(min(inner_iterations, typemax(Int)))
         new{T, typeof(cap)}(Δ, Δmax, cap)
     end
 end
@@ -160,7 +164,10 @@ const TRUST_REGION_TRIALS = 50
 Take one step of the trust region: minimise the model inside the radius, compare the decrease of the
 objective with that of the model, and repeat with a shorter radius where the trial is refused. Returns
 `NONFINITE` where a product is not finite, and after 50 refused trials `NONFINITE` or `STALLED`. A step that
-fails leaves the radius as it was.
+returns one of these codes leaves the radius as it was. Where a function of the problem throws after a refused
+trial, the iterate stays and so does the shortened radius, until a new solve.
+
+A trial point that is not finite, which an overflow gives, is refused without an evaluation there.
 
 Where the two values differ by at most ``4\varepsilon|f(x)|``, the slopes along the step replace the
 difference of the values.
@@ -185,7 +192,9 @@ function _trust_region_step!!(state, method, prob, p)
         finite, steplength, on_boundary = _truncated_cg!!(state, method, prob, p)
         finite || return NONFINITE
         clear_trials!!(state)
-        f₊, _ = GeometricSolvers.φφ′(line, α)
+        trial_point!!(state, trial!!(state, α, false))
+        f₊ = _finite_point(geo, state.y) ? first(GeometricSolvers.φφ′(line, α)) :
+             oftype(f, NaN)
         φ′₀ = slope(geo, pt, state.ξ, zero(f), pt, g)
         # `−⟨g + r, ξ⟩/2` with the residual `r = g + Hξ`
         predicted = -(φ′₀ + inner(geo, pt, ms.r, state.ξ)) / 2

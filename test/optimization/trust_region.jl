@@ -185,6 +185,18 @@ end
     solver, status = parabola_steps(0.51, 1, 1; radius = 10)
     @test is_close(solver.state.x, T[26 / 51])
     @test status.f_calls == 3 && status.iterations == 1
+    # an interior step of `parabola(c)` has the ratio 2 − 1/c: 0.125 is accepted
+    solver, status = parabola_steps(1 / 1.875, 1, 1; radius = 10)
+    @test is_close(solver.state.x, T[-0.875])
+    @test status.f_calls == 2 && status.iterations == 1
+    # 0.225 shortens the radius to a quarter of the step 1.775, which ends the next step
+    solver, status = parabola_steps(1 / 1.775, 1, 2; radius = 10)
+    @test is_close(solver.state.x, T[-0.775 + 1.775 / 4])
+    @test status.f_calls == 3 && status.iterations == 2
+    # 0.4 keeps it, so the next step is an interior one too
+    solver, status = parabola_steps(1 / 1.6, 1, 2; radius = 10)
+    @test is_close(solver.state.x, T[0.36])
+    @test status.f_calls == 3 && status.iterations == 2
     # a good step to the boundary doubles the radius up to its cap
     @test is_close(parabola_steps(0, 4, 2; radius = 1)[1].state.x, T[1])
     @test is_close(parabola_steps(0, 4, 2; radius = 1, max_radius = 1.5)[1].state.x, T[1.5])
@@ -228,6 +240,21 @@ end
         solver, status = steps(barrier, T[3], TR(; radius = 10))
         @test is_close(solver.state.x, T[1.5])
         @test status.f_calls == 3 && status.iterations == 1
+        # no gradient at the refused trial
+        @test status.g_calls == 2
+    end
+    # a trial point that overflows is refused, and no function of the problem gets it
+    top = floatmax(T)
+    finite_only(x) = isfinite(x[1]) || error("called at $(x[1])")
+    downhill(x, p) = (finite_only(x); -x[1])
+    slope!(g, x, p) = (finite_only(x); g[1] = -1; nothing)
+    for kw in ((; gradient = slope!),
+        (; value_and_gradient = (g, x, p) -> (slope!(g, x, p); downhill(x, p))))
+        prob = OptimizationProblem(downhill; kw..., hvp = (Hv, x, v, p) -> (
+            Hv[1] = 0; nothing))
+        solver, status = steps(prob, [3 * (top / 4)], TR(; radius = top / 2))
+        @test is_close(solver.state.x, [7 * (top / 8)])
+        @test status.f_calls == 2 && status.g_calls == 2 && status.hvp_calls == 2
     end
     # every trial is refused
     isolated = OptimizationProblem((x, p) -> oftype(x[1], x[1] == 0 ? 1 : NaN);
@@ -277,6 +304,41 @@ end
     x, status = solve(wrong, T[1], TR(), T(1))
     @test status.code === STALLED && status.iterations == 10
     @test x isa Vector{T} && abs(x[1] - 1) ≤ 64 * eps(T)
+end
+
+@testset "An exception after a refused trial, $T" for T in REAL_ELTYPES
+    # the third value or the second product throws, once: the trial at −9 is refused before it
+    for throws in (:f, :hvp)
+        armed, values, products = Ref(true), Ref(0), Ref(0)
+        function fail_once(here)
+            here && armed[] || return nothing
+            armed[] = false
+            error("thrown by $throws")
+        end
+        prob = OptimizationProblem(
+            (x, p) -> (values[] += 1;
+                fail_once(throws === :f && values[] == 3);
+                x[1]^2 / 2);
+            gradient = (g, x, p) -> (g[1] = x[1]; nothing),
+            hvp = (Hv, x, v, p) -> (products[] += 1;
+                fail_once(throws === :hvp && products[] == 2);
+                Hv[1] = v[1] / 10;
+                nothing))
+        solver = init(prob, T[1], TR(; radius = 100); max_iterations = 1)
+        @test_throws "thrown by $throws" step!!(solver)
+        # the iterate and the shorter radius stay
+        @test solver.state.x isa Vector{T} && solver.state.x == [1]
+        @test isapprox(solver.state.method_state.radius, T(2.5); rtol = 16 * eps(T))
+        # the next step is correct, from that radius: trials at −1.5 and at 0.375
+        calls = solver.state.f_calls
+        status = step!!(solver)
+        @test is_close(solver.state.x, T[0.375])
+        @test status.iterations == 1 && status.f_calls == calls + 2
+        # a new solve starts from `radius`: trials at −9, −1.5 and 0.375
+        x, status = solve!(solver, T[1])
+        @test is_close(x, T[0.375])
+        @test status.iterations == 1 && status.f_calls == 4
+    end
 end
 
 @testset "The round-off rule, $T" for T in REAL_ELTYPES
@@ -510,6 +572,17 @@ end
     for inner_iterations in (0, -1, NaN, 2.0, true, false)
         @test_throws r"^ArgumentError: `inner_iterations` of a `RiemannianTrustRegion` is `nothing` or an integer of at least 1" TR(;
             inner_iterations)
+    end
+    # a cap above `typemax(Int)` is one that `length(x)` bounds
+    for inner_iterations in (typemax(Int), typemax(UInt64), big(10)^30)
+        method = TR(; inner_iterations)
+        @test method.inner_iterations === typemax(Int) && isbits(method)
+        @test solve(FC, fc_start(Float64), method, 1.0) ==
+              solve(FC, fc_start(Float64), TR(), 1.0)
+    end
+    for T in (AbstractFloat, Union{Float32, Float64})
+        @test_throws r"^ArgumentError: the element type of `RiemannianTrustRegion` is a concrete `AbstractFloat`" TR{T}(
+            1, Inf, nothing)
     end
     for radius in (1e50, 1e-50)
         @test TR(; radius).radius === radius
