@@ -463,6 +463,13 @@ end
     @test iterate(opt).b == T[1] && iterate(opt).K == zeros(T, 1, 1)
 end
 
+# A composite that gives `method` to the vectors alone.
+struct VectorMethod{M} <: GeometricOptimizers.AbstractCompositeMethod
+    method::M
+end
+GeometricOptimizers.leafmethod(::VectorMethod, ::AbstractMatrix) = GradientMethod()
+GeometricOptimizers.leafmethod(m::VectorMethod, ::AbstractVector) = m.method
+
 @testset "what the constructor refuses, $T" for T in REAL_ELTYPES
     v = zeros(T, 2)
     Y = rand(Xoshiro(1), StiefelManifold{T}, 4, 2)
@@ -527,6 +534,19 @@ end
     @test occursin("runs a first-order method", refused(v, DirectMomentum()))
     @test_throws r"^ArgumentError: .* has no default step size" TrainingOptimizer(
         LIN, v, BFGS(), one(T))
+
+    # a method that the loop does not run: on an array, on a tree, and on one leaf of a composite
+    for (name, method) in (("Newton", Newton()), ("BFGS", BFGS()), ("DFP", DFP()),
+        ("LBFGS", LBFGS()))
+        layered = NetworkParameters((; layer = (; v, A = zeros(T, 2, 2))))
+        composite = refused(layered, VectorMethod(method))
+        @test startswith(composite, "leaf `layer.v`: ")
+        for message in (refused(v, method), refused(layered, method), composite)
+            @test occursin("a training step runs", message)
+            @test occursin("not a `$name`", message)
+            @test occursin("`solve`", message)
+        end
+    end
 
     # starts that are no tree
     for x in (SymmetricMatrix(v[1:1], 1), lift, rand(SymplecticStiefelManifold{T}, 4, 2),

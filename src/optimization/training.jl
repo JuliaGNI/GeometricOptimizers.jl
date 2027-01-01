@@ -20,8 +20,10 @@ end
 
 Prepare the training of the parameters `x₀` on the loss `prob`, with one
 [`GeometricOptimizers.step!!`](@ref) per batch. A batch is a value of the parameters `p` of
-[`OptimizationProblem`](@ref). `p` here is a first batch: it fixes the type of every later one, and
-nothing is evaluated. The result holds a copy of `x₀`, and its iterate is `opt.solver.state.x`.
+[`OptimizationProblem`](@ref). `p` here is a first batch and fixes the type of every later one. The
+constructor evaluates neither the objective nor its gradient; the preparation of an automatic gradient
+by another backend than `AutoForwardDiff` can call the objective. The result holds a copy of `x₀`, and
+its iterate is `opt.solver.state.x`.
 
 - `x₀` is a start of `solve`. A [`NeuralNetworkParameters.NetworkParameters`](@extref) tree can also
   hold a [`SymmetricMatrix`](@ref), a [`SkewSymMatrix`](@ref), a [`StrictlyLowerTriangular`](@ref) or
@@ -104,7 +106,7 @@ end
 
 _tree_coordinates(nt::NamedTuple) = map(_tree_coordinates, nt)
 _tree_coordinates(x) = x
-_tree_coordinates(x::VectorStorageMatrix) = _coordinates(x)
+_tree_coordinates(x::VectorStorageMatrix) = _storage_coordinates(x)
 
 # Check each leaf by itself and against the backend of those before it, which the walk returns.
 function _check_training_leaves(nt::NamedTuple, path, backend)
@@ -155,7 +157,16 @@ function _training_method(
     LeafMethods(methods), _training_geometry(T, methods, params(x₀), ())
 end
 
+# The loop evaluates once per step, at the iterate. A quasi-Newton method would read the same gradient at
+# both ends of a step, and `Newton` forms its direction where a solve accepts a trial. Every method is
+# therefore refused that is not known to run on one evaluation.
 function _core_training_method(::Type{T}, method) where {T}
+    throw(ArgumentError(
+        "a training step runs `GradientMethod`, `MomentumMethod`, `Adam`, `ScalarMomentAdam`, " *
+        "`AdamWithEuclideanDecay` or `FactoredStiefelAdam`, and not a `$(nameof(typeof(method)))`, " *
+        "whose step belongs to `solve`"))
+end
+function _core_training_method(::Type{T}, method::FirstOrderMethod) where {T}
     hasproperty(method, :linesearch) && method.linesearch !== nothing &&
         throw(ArgumentError(
             "a training step has no line search: give the step size with the keyword `step_size`, " *

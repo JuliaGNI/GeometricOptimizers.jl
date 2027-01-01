@@ -40,7 +40,9 @@ The entries are paired by key. A missing or an extra key, another size and anoth
 state does not name its method, so an import cannot tell two methods with one layout apart:
 [`Adam`](@ref) and [`AdamWithEuclideanDecay`](@ref) each take the state of the other. The caller makes
 sure that the method and its coefficients are the same. The values are not tested: after the import of a
-`NaN` the next step returns `NONFINITE`.
+`NaN` the next step returns `NONFINITE`. The exception is a `NaN` only in the complement `λ` of a leaf in
+`Lift`: the next step takes it for an edit, completes the point with a new `λ` from `rng`, and starts the
+moments of the leaf again.
 """
 function import_state!!(opt::TrainingSolver, s)
     (; state, method) = opt.solver

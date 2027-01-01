@@ -107,8 +107,8 @@ _packed_type(::StrictlyLowerTriangular) = StrictlyLowerTriangular
 _packed_type(::StrictlyUpperTriangular) = StrictlyUpperTriangular
 
 # The array of the coordinates of a user-facing vector-space iterate.
-_coordinates(x::AbstractArray) = x
-_coordinates(x::VectorStorageMatrix) = parent(x)
+_storage_coordinates(x::AbstractArray) = x
+_storage_coordinates(x::VectorStorageMatrix) = parent(x)
 
 """
     LiftVector{T, VT, LT}
@@ -413,7 +413,7 @@ mutated. For [`GeometricOptimizers.LiftGeometry`](@ref), `rng` is threaded into
 [`GlobalSection`](@ref) without perturbing `Random.default_rng()`.
 """
 function point(::EuclideanGeometry, x::AbstractArray, ::AbstractRNG = Random.default_rng())
-    c = _coordinates(x)
+    c = _storage_coordinates(x)
     copyto!(similar(c), c)
 end
 
@@ -491,7 +491,9 @@ end
 
 # Allocate a mutable Euclidean gradient buffer matching the user-facing iterate `x`. That of a packed
 # leaf is a plain vector, which takes the derivative with respect to the storage.
-_euclidean_gradient(::EuclideanGeometry, x::AbstractArray) = similar(_coordinates(x))
+function _euclidean_gradient(::EuclideanGeometry, x::AbstractArray)
+    similar(_storage_coordinates(x))
+end
 function _euclidean_gradient(::Union{LiftGeometry, AmbientGeometry},
         x::Union{StiefelManifold, GrassmannManifold})
     similar(x.A)
@@ -676,7 +678,7 @@ end
 Allocate a zero tangent vector in `geo`'s representation on the backend of `x`.
 """
 function zero_vector(::EuclideanGeometry{T}, x::AbstractArray) where {T}
-    fill!(similar(_coordinates(x)), zero(T))
+    fill!(similar(_storage_coordinates(x)), zero(T))
 end
 function zero_vector(geo::LiftGeometry{MT, T}, x) where {MT, T}
     _lift_vector(_geo_backend(geo.S), MT, T, geo.ws.N, geo.ws.n)

@@ -114,8 +114,9 @@ opt.solver.state.x.b
 ```
 
 `opt` holds a copy of `x₀`, and `opt.solver.state.x` is its iterate. The batch of the constructor fixes
-the type of the batches and is not evaluated. Each step evaluates the loss and its gradient once, at
-the iterate before the step:
+the type of the batches. The constructor evaluates neither the loss nor its gradient; the preparation of
+an automatic gradient by another backend than `AutoForwardDiff` can call the loss. Each step evaluates
+the loss and its gradient once, at the iterate before the step:
 
 ```@example training_loop
 status = step!!(opt, first(batches))
@@ -129,6 +130,8 @@ method stay as they were, and the next batch continues from there. `stepnorm` is
 step taken.
 
 The method is one of the first-order methods of an [`OptimizationProblem`](@ref), without a line search.
+A method of another kind, such as `BFGS` or `Newton`, raises an `ArgumentError`, because its step needs
+more than the one evaluation at the iterate that a training step makes.
 [`ScalarMomentAdam`](@ref) steps a whole parameter set here, and not only a single `StiefelManifold`. The
 `representation` of a method holds the retraction, as [Optimization Problems](@ref) describes.
 

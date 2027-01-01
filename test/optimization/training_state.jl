@@ -2,7 +2,7 @@
 # import that does not fit changes nothing.
 
 using GeometricOptimizers
-using GeometricOptimizers: Ambient, Lift, NONFINITE, epoch_number, export_state,
+using GeometricOptimizers: Ambient, Lift, MAXITERS, NONFINITE, epoch_number, export_state,
                            import_state!!,
                            step!!
 using Random: Xoshiro
@@ -208,6 +208,30 @@ end
     import_state!!(opt, merge(s, (; x = T[NaN, 1])))
     status = step!!(opt, one(T))
     @test status.code === NONFINITE && status.iterations == 1 && status.stepnorm == 0
+end
+
+@testset "an import of a NaN in a `Lift` leaf, $T" for T in REAL_ELTYPES
+    Y = rand(Xoshiro(1), StiefelManifold{T}, 5, 2)
+    C = T.(randn(Xoshiro(2), 5, 2))
+    lin = OptimizationProblem(
+        (x, p) -> sum(x.A .* p); gradient = (g, x, p) -> (g .= p; nothing))
+    opt = TrainingOptimizer(lin, Y, Adam(), C; step_size = 0.1, rng = Xoshiro(3))
+    step!!(opt, C)
+    step!!(opt, C)
+    s = export_state(opt)
+    with_nan(A) = (B = copy(A); B[1, 1] = T(NaN); B)
+
+    # only in the complement: a new one is drawn, and the moments start again
+    import_state!!(opt, merge(s, (; x = (; s.x.Y, λ = with_nan(s.x.λ)))))
+    status = step!!(opt, C)
+    @test status.code === MAXITERS && status.iterations == 3
+    after = export_state(opt)
+    @test after.method.t == 1
+    @test all(isfinite, after.x.Y) && all(isfinite, after.x.λ)
+
+    # in the point: no step
+    import_state!!(opt, merge(s, (; x = (; Y = with_nan(s.x.Y), s.x.λ))))
+    @test step!!(opt, C).code === NONFINITE
 end
 
 @testset "held-out stopping with a save at each new best, $T" for T in REAL_ELTYPES
