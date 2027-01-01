@@ -40,6 +40,9 @@ such as `AutoZygote()` work on arrays and manifolds through the same wrapper. A 
 with `AutoForwardDiff()` or a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree with any
 `ADTypes` backend needs a function `gradient` or `value_and_gradient`.
 
+The keyword `hessian` gives [`Newton`](@ref) a Hessian in place of the automatic one, as
+[A Hessian from the caller](@ref) describes. The other methods ignore it.
+
 ## First-order methods and representations
 
 On a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a [`NeuralNetworkParameters.NetworkParameters`](@extref)
@@ -94,10 +97,11 @@ section chosen for `Lift`.
 
 [`Newton`](@ref)`(; linesearch = nothing, modification = nothing)` steps with the exact Hessian
 ``\nabla^2 f``. Its start is an `AbstractVector` on the host; a matrix, a manifold point, a parameter
-tree and a device array raise an `ArgumentError`. The Hessian is that of `AutoForwardDiff` at the
-iterate, evaluated once per step with the current parameters, so `f` must accept dual numbers, also
-where the problem has a `gradient`. A step therefore needs one Hessian and, where it takes the unit
-step, one value and one gradient.
+tree and a device array raise an `ArgumentError`. The Hessian is evaluated once per step, at the iterate
+and with the current parameters: by the `hessian` of the problem where it has one, and by
+`AutoForwardDiff` otherwise. Without a `hessian`, `f` must accept dual numbers, also where the problem has
+a `gradient`. A step therefore needs one Hessian and, where it takes the unit step, one value and one
+gradient.
 
 | `modification` | step ``s`` at the iterate ``x`` with the gradient ``g`` | `linesearch` |
 |:--|:--|:--|
@@ -245,6 +249,67 @@ SUCCESS::ReturnCode = 0x00
 
 julia> status.f_calls == status.g_calls == status.iterations + 1
 true
+```
+
+### A Hessian from the caller
+
+`OptimizationProblem(f; gradient, hessian)` passes the function `hessian(H, x, p)`, which writes
+``\nabla^2 f(x)`` into `H`, a `Matrix` of the element type of `x`. All three variants then use it in place
+of the automatic Hessian. Its return value is not read. The formulas above take the symmetric matrix whose
+upper triangle, with the diagonal, is that of `H`. The lower triangle is neither read nor tested for
+finite values. `H` holds other values before the call, so `hessian` writes every entry of the upper
+triangle, also a zero.
+
+With `hessian` and a function `gradient` or `value_and_gradient`, `f` receives no dual numbers, so it can
+call code that accepts `Float64` alone. A backend of `ADTypes` as `hessian` raises an `ArgumentError`.
+The convergence statements above hold for the exact Hessian. With an approximation the solve still ends
+with `SUCCESS` only where the gradient test holds, but the order of convergence can be lower.
+
+One use is an objective that is itself a minimum over inner unknowns ``y``,
+
+```math
+f(x) = \min_y F(x, y) = F(x, y(x)) , \qquad \nabla_y F(x, y(x)) = 0 .
+```
+
+Where ``F`` is twice continuously differentiable, ``y(x)`` is continuous and ``F_{yy}`` is positive
+definite at ``(x, y(x))``, the implicit function theorem gives a differentiable ``y(x)``, and the
+derivative of the condition on the right is ``F_{yx} + F_{yy} \, y'(x) = 0``. The gradient has no term with
+``y'``, because ``\nabla_y F`` vanishes, and its derivative is the Schur complement of ``F_{yy}`` in the
+Hessian of ``F``:
+
+```math
+\nabla f(x) = \nabla_x F(x, y(x)) , \qquad
+\nabla^2 f(x) = F_{xx} + F_{xy} \, y'(x) = F_{xx} - F_{xy} F_{yy}^{-1} F_{yx} .
+```
+
+Here ``F(x, y) = \sum_i \cosh x_i - p^T x + \frac{1}{2} \|x - y\|^2 + \frac{1}{2} y^T C y``, so
+``F_{xx} = \operatorname{diag}(\cosh x_i) + I``, ``F_{xy} = -I`` and ``F_{yy} = I + C``:
+
+```jldoctest
+julia> using GeometricOptimizers, LinearAlgebra
+
+julia> const Fyy = [3.0 1.0; 1.0 2.0];  # I + C
+
+julia> inner(x) = Fyy \ x;
+
+julia> function f(x::Vector{Float64}, p)
+           y = inner(x)
+           sum(cosh, x) - dot(p, x) + sum(abs2, x - y) / 2 + dot(y, Fyy - I, y) / 2
+       end;
+
+julia> gradient!(g, x, p) = (g .= sinh.(x) .- p .+ x .- inner(x));
+
+julia> hessian!(H, x, p) = (H .= Diagonal(cosh.(x)) + I - inv(Fyy));
+
+julia> prob = OptimizationProblem(f; gradient = gradient!, hessian = hessian!);
+
+julia> x, status = solve(prob, [2.0, -1.0], Newton(), [1.0, 0.5]);
+
+julia> norm(sinh.(x) + x - inner(x) - [1.0, 0.5]) < 1e-6
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
 ```
 
 ## Manifold drift and periodic re-orthonormalisation

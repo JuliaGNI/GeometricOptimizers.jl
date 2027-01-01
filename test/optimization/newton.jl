@@ -1,6 +1,6 @@
 # `Newton` on the solve core: the step of its three variants against closed forms and the old core, the
-# codes of a step that it refuses, its evaluation counts, its range, its entry points, and the starts that
-# it refuses.
+# codes of a step that it refuses, its evaluation counts, a Hessian from the caller, its range, its entry
+# points, and the starts that it refuses.
 
 using ForwardDiff: ForwardDiff
 using GeometricOptimizers
@@ -278,6 +278,123 @@ end
     end
 end
 
+# The exact Hessian of `fc`. The return value of a `hessian` is not read, so this one returns something
+# else.
+function fc_hessian!(H, x, s)
+    n = length(x)
+    fill!(H, 0)
+    for i in 1:n
+        H[i, i] = s * (cosh(x[i]) + (1 < i < n ? 2 : 1))
+    end
+    for i in 2:n
+        H[i - 1, i] = H[i, i - 1] = -s
+    end
+    "not read"
+end
+
+const HardwareVector = Vector{<:Union{Float32, Float64}}
+
+@testset "The step with a Hessian from the caller, $T" for T in REAL_ELTYPES
+    parabola = (x, p) -> x[1]^2 / 2
+    parabola_gradient! = (g, x, p) -> (g[1] = x[1]; nothing)
+    # the Hessian 2 is not that of the objective, so the step shows which one it takes
+    double = OptimizationProblem(parabola; gradient = parabola_gradient!,
+        hessian = (H, x, p) -> (H[1, 1] = 2; nothing))
+    spectral = unit_step(; modification = SpectralModification())
+    # the third variant adds `λ = √(H‖g‖)`, which is 1 here and in the first step of each test below
+    for (method, expected) in ((unit_step(), 1 / 2), (spectral, 1 / 2),
+        (regularized(1), 2 / 3))
+        @test is_close(one_step(double, T[1], method), T[expected])
+    end
+
+    # the lower triangle is neither read nor tested
+    for unread in (NaN, Inf, 5)
+        linear = OptimizationProblem((x, p) -> 3 * x[1];
+            gradient = (g, x, p) -> (g .= (3, 0); nothing),
+            hessian = (H, x, p) -> (H .= [2 1; unread 2]; nothing))
+        for (method, expected) in ((unit_step(), [-2, 1]), (spectral, [-2, 1]),
+            (regularized(1 / 3), [-9 / 8, 3 / 8]))
+            @test is_close(one_step(linear, T[0, 0], method), T.(expected))
+        end
+    end
+
+    # each step evaluates the Hessian with its own parameters
+    scaled = OptimizationProblem(parabola; gradient = parabola_gradient!,
+        hessian = (H, x, p) -> (H[1, 1] = p; nothing))
+    for (method, first_step, second_step) in ((unit_step(), 1 / 2, 3 / 8),
+        (spectral, 1 / 2, 3 / 8),
+        (regularized(1), 2 / 3, 2 / 3 * (1 - 1 / (4 + sqrt(2 / 3)))))
+        solver = init(scaled, T[1], method, 2)
+        step!!(solver)
+        @test is_close(solver.state.x, T[first_step])
+        step!!(solver, 4)
+        @test is_close(solver.state.x, T[second_step])
+    end
+
+    # the Hessian is a `Matrix` of the element type of the iterate, also for a start that is no `Vector`
+    typed = OptimizationProblem(parabola; gradient = parabola_gradient!,
+        hessian = (H, x, p) -> begin
+            @test H isa Matrix{T} && size(H) == (1, 1) && x isa Vector{T}
+            H[1, 1] = 2
+        end)
+    for method in (unit_step(), spectral, regularized(1))
+        solver = init(typed, view(ones(T, 3), 2:2), method)
+        @test @inferred(step!!(solver)).code === MAXITERS
+        @test solver.state.x isa Vector{T}
+    end
+end
+
+@testset "An objective that refuses dual numbers, $T" for T in REAL_ELTYPES
+    f(x::HardwareVector, p) = fc(x, p)
+    gradient!(g::HardwareVector, x::HardwareVector, p) = fc_gradient!(g, x, p)
+    pair!(g::HardwareVector, x::HardwareVector, p) = (fc_gradient!(g, x, p); fc(x, p))
+    for method in (NEWTON, SPECTRAL, regularized(5)),
+        kw in ((; gradient = gradient!), (; value_and_gradient = pair!))
+
+        x, status = solve(OptimizationProblem(f; kw..., hessian = fc_hessian!),
+            fc_start(T), method, one(T))
+        @test x isa Vector{T} && status.code === SUCCESS
+        # the automatic Hessian calls `f` with dual numbers
+        @test_throws r"^MethodError: no method matching .*::Vector\{ForwardDiff\.Dual" solve(
+            OptimizationProblem(f; kw...), fc_start(T), method, one(T))
+    end
+end
+
+@testset "A Hessian from the caller that is not finite, $T" for T in REAL_ELTYPES
+    for H₀ in ([NaN 0; 0 1], [1 0; 0 NaN], [1 NaN; 0 1], [1 Inf; 0 1], [-Inf 0; 0 1])
+        prob = OptimizationProblem((x, p) -> sum(abs2, x);
+            gradient = (g, x, p) -> (g .= 2 .* x; nothing),
+            hessian = (H, x, p) -> (H .= H₀; nothing))
+        for method in (unit_step(), NEWTON, SPECTRAL, regularized(1))
+            solver = init(prob, T[1, 2], method)
+            status = step!!(solver)
+            @test status.code === NONFINITE
+            @test status.iterations == 0 && status.linesearch_failures == 0
+            @test solver.state.x isa Vector{T} && solver.state.x == T[1, 2]
+            x, status = solve(prob, T[1, 2], method)
+            @test status.code === NONFINITE && status.iterations == 0
+            @test x isa Vector{T} && x == T[1, 2]
+        end
+    end
+end
+
+@testset "A solve with a Hessian from the caller, $T" for T in REAL_ELTYPES
+    hessians = Ref(0)
+    hessian!(H, x, p) = (hessians[] += 1; fc_hessian!(H, x, p))
+    prob = OptimizationProblem(fc; gradient = fc_gradient!, hessian = hessian!)
+    for method in (NEWTON, SPECTRAL, regularized(5))
+        automatic, _ = solve(FC, fc_start(T), method, one(T))
+        hessians[] = 0
+        x, status = solve(prob, fc_start(T), method, one(T))
+        k = status.iterations
+        @test status.code === SUCCESS && k ≥ 3
+        @test x isa Vector{T}
+        @test norm(x - automatic) ≤ 64 * eps(T) * norm(automatic)
+        @test hessians[] == k
+        @test status.f_calls == status.g_calls == k + 1
+    end
+end
+
 @testset "The parameters, $T" for T in REAL_ELTYPES
     prob = OptimizationProblem((x, p) -> p[1] * x[1]^2 / 2 - p[2] * x[1];
         gradient = (g, x, p) -> (g[1] = p[1] * x[1] - p[2]; nothing))
@@ -311,6 +428,21 @@ end
 @testset "BigFloat" begin
     for method in (NEWTON, regularized(5))
         x, status = solve(FC, fc_start(BigFloat), method, big(1.0); g_reltol = 1e-40)
+        @test x isa Vector{BigFloat}
+        @test status.code === SUCCESS
+        @test norm(fc_gradient(x)) ≤ 1e-40 * norm(fc_gradient(fc_start(BigFloat)))
+    end
+    # the generic factorisations read the upper triangle of a Hessian from the caller alone
+    function upper!(H, x, s)
+        fc_hessian!(H, x, s)
+        for j in axes(H, 2), i in (j + 1):lastindex(H, 1)
+
+            H[i, j] = NaN
+        end
+    end
+    prob = OptimizationProblem(fc; gradient = fc_gradient!, hessian = upper!)
+    for method in (NEWTON, regularized(5))
+        x, status = solve(prob, fc_start(BigFloat), method, big(1.0); g_reltol = 1e-40)
         @test x isa Vector{BigFloat}
         @test status.code === SUCCESS
         @test norm(fc_gradient(x)) ≤ 1e-40 * norm(fc_gradient(fc_start(BigFloat)))
@@ -381,12 +513,19 @@ end
 @testset "The refused starts, $T" for T in REAL_ELTYPES
     square = OptimizationProblem((x, p) -> sum(abs2, x);
         gradient = (g, x, p) -> (g .= 2 .* x; nothing))
+    # a Hessian from the caller changes no refusal
+    with_hessian = OptimizationProblem(square.f; gradient = square.gradient,
+        hessian = (H, x, p) -> error("a refused start evaluates no Hessian"))
     for method in (NEWTON, SPECTRAL, regularized(1))
-        for x₀ in (ones(T, 2, 2), rand(Xoshiro(1), StiefelManifold{T}, 4, 2),
-            NetworkParameters((a = ones(T, 2),)), JLArray(ones(T, 2, 2)))
+        for prob in (square, with_hessian),
+            x₀ in (ones(T, 2, 2), rand(Xoshiro(1), StiefelManifold{T}, 4, 2),
+                NetworkParameters((a = ones(T, 2),)), JLArray(ones(T, 2, 2)))
+
             @test_throws r"^ArgumentError: Newton optimizes an AbstractVector only" init(
-                square, x₀, method)
+                prob, x₀, method)
         end
+        @test_throws r"^ArgumentError: Newton runs on the host" init(
+            with_hessian, JLArray(ones(T, 2)), method)
         # the message names the type of the start
         @test_throws Regex("^ArgumentError: Newton optimizes .*, not a Matrix\\{$T\\}\$") init(
             square, ones(T, 2, 2), method)

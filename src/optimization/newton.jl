@@ -18,7 +18,7 @@ function _check_method_start(method::Newton, x₀)
         "Newton optimizes an AbstractVector only, because it builds the Hessian with respect to " *
         "the entries of a vector, not a $(typeof(x₀))"))
     _geo_backend(similar(x₀, 0)) isa CPU || throw(ArgumentError(
-        "Newton runs on the host, where `AutoForwardDiff` builds its Hessian, and the start is a " *
+        "Newton runs on the host, where it holds and factorises its Hessian, and the start is a " *
         "$(nameof(typeof(x₀)))"))
     method.modification isa SpectralModification &&
         !(eltype(x₀) in (Float32, Float64)) &&
@@ -49,14 +49,14 @@ direction!!(state, ::Newton) = state
 @doc raw"""
     accept!!(state, method::Newton, prob, p)
 
-Evaluate the Hessian at the iterate, write the direction of `method` into `state.ξ`, and take the step:
-that of the line search, or the unit step for a [`GeometricOptimizers.GradientRegularization`](@ref).
-Returns `NONFINITE` where the Hessian is not finite.
+Evaluate the Hessian at the iterate, by the `hessian` of `prob` where it has one, write the direction of
+`method` into `state.ξ`, and take the step: that of the line search, or the unit step for a
+[`GeometricOptimizers.GradientRegularization`](@ref). Returns `NONFINITE` where the Hessian is not finite.
 """
 function accept!!(state, method::Newton, prob, p)
-    H = state.method_state.hessian
-    DI.hessian!(prob.f, H, AutoForwardDiff(), state.x, DI.Constant(p))
-    all(isfinite, H) || return NONFINITE
+    H = hessian!!(state.method_state.hessian, prob, state.x, p)
+    # the triangle that the directions read
+    all(isfinite, Symmetric(H)) || return NONFINITE
     _newton_step!!(state, method, method.modification, prob, p)
 end
 
