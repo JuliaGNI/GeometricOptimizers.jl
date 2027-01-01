@@ -40,7 +40,7 @@ const MAXITERS = GeometricSolvers.MAXITERS
     NONFINITE
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value or gradient is not finite at the
-start, or whose next step has no finite value and gradient. The iterate is the last finite one.
+start, or whose next step has no finite iterate, value and gradient. The iterate is the last finite one.
 """
 const NONFINITE = GeometricSolvers.NONFINITE
 

@@ -505,30 +505,56 @@ function _section_valid(pt::GlobalSection{T}, d::T) where {T}
     isfinite(orth) && orth ≤ tol
 end
 
-# Refresh any `Lift` complement `pt.λ` when an external write to `state.x` invalidated it
-# (e.g. before `evaluate!!` in `solve!(solver)` or `step!!(solver, p)`). No-op when `pt.λ` is
-# already a valid orthogonal complement of `pt.Y`, or on vector and `Ambient` leaves.
-_refresh_point!!(pt::AbstractArray, ::EuclideanGeometry, ::AbstractRNG) = pt
-function _refresh_point!!(pt::Union{StiefelManifold, GrassmannManifold}, ::AmbientGeometry,
-        ::AbstractRNG)
-    pt
+# Refresh any `Lift` complement `pt.λ` invalidated by an external write to `state.x` and report
+# per leaf whether the frame changed relative to `ref` (either a point change `!(pt == ref)` on
+# manifold leaves or a replacement/invalidation of `pt.λ`). Passing `ref = nothing` refreshes
+# without comparing against a previous point.
+function _refresh_point_changed!!(
+        pt::AbstractArray, ::EuclideanGeometry, ::AbstractRNG, ref)
+    false
 end
-function _refresh_point!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T},
-        rng::AbstractRNG) where {MT, T}
+function _refresh_point_changed!!(pt::Union{StiefelManifold, GrassmannManifold},
+        ::AmbientGeometry, ::AbstractRNG, ref)
+    ref === nothing && return false
+    !(pt.A == ref.A)
+end
+function _refresh_point_changed!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T},
+        rng::AbstractRNG, ref) where {MT, T}
+    λ_changed = false
     if !isempty(pt.λ)
         d = all(isfinite, pt.Y.A) ? _orthonormality_drift(geo.S, pt.Y.A) : T(NaN)
         if isfinite(d)
-            _section_valid(pt, d) || copyto!(pt.λ, global_section(rng, pt.Y))
+            if !_section_valid(pt, d)
+                copyto!(pt.λ, global_section(rng, pt.Y))
+                λ_changed = true
+            end
         else
             fill!(pt.λ, T(NaN))
+            λ_changed = true
         end
     end
-    pt
+    ref === nothing && return λ_changed
+    !(pt.Y.A == ref.Y.A) || λ_changed
 end
-function _refresh_point!!(pt::NamedTuple, geo::TreeGeometry{T, <:NamedTuple{K}},
-        rng::AbstractRNG) where {T, K}
+function _refresh_point_changed!!(pt::NamedTuple, geo::TreeGeometry{T, <:NamedTuple{K}},
+        rng::AbstractRNG, ref) where {T, K}
     pt_nt = _align_nt(Val(K), pt)
-    _tree_foreach((pᵢ, gᵢ) -> _refresh_point!!(pᵢ, gᵢ, rng), Val(K), pt_nt, geo.leaves)
+    if ref === nothing
+        return _tree_map(
+            (pᵢ, gᵢ) -> _refresh_point_changed!!(pᵢ, gᵢ, rng, nothing),
+            Val(K), pt_nt, geo.leaves)
+    end
+    ref_nt = _align_nt(Val(K), ref)
+    _tree_map(
+        (pᵢ, gᵢ, rᵢ) -> _refresh_point_changed!!(pᵢ, gᵢ, rng, rᵢ),
+        Val(K), pt_nt, geo.leaves, ref_nt)
+end
+
+# Refresh any `Lift` complement `pt.λ` when an external write to `state.x` invalidated it
+# (e.g. inside `_reset_point!!`). No-op when `pt.λ` is already a valid orthogonal complement of
+# `pt.Y`, or on vector and `Ambient` leaves.
+function _refresh_point!!(pt, geo, rng::AbstractRNG)
+    _refresh_point_changed!!(pt, geo, rng, nothing)
     pt
 end
 

@@ -164,6 +164,54 @@ end
 
 LBFGS(; memory::Integer = 10, initial::Symbol = :scaled) = LBFGS(memory, initial)
 
+# The range checks of method coefficients on `given` converted to `T`. Where the conversion takes
+# `given` out of its range, the message says so.
+function _check_not_bool(name, given)
+    given isa Bool && throw(ArgumentError(
+        "$(name) must be a real number, not a Bool ($(given))"))
+    nothing
+end
+function _check_unit_interval(name, ::Type{T}, given) where {T}
+    _check_not_bool(name, given)
+    x = T(given)
+    0 ≤ x < 1 ||
+        throw(ArgumentError(_range_message(
+            "$(name) must satisfy 0 ≤ $(name) < 1", name, x, given)))
+    nothing
+end
+function _check_positive(name, ::Type{T}, given) where {T}
+    _check_not_bool(name, given)
+    x = T(given)
+    x > 0 ||
+        throw(ArgumentError(_range_message("$(name) must be positive", name, x, given)))
+    nothing
+end
+function _check_nonnegative(name, ::Type{T}, given) where {T}
+    _check_not_bool(name, given)
+    x = T(given)
+    isfinite(x) && x ≥ 0 ||
+        throw(ArgumentError(_range_message(
+            "$(name) must be finite and nonnegative", name, x, given)))
+    nothing
+end
+function _range_message(text, name, x, given)
+    isequal(x, given) ? text : "$(name) = $(given) is $(x) in $(typeof(x)), and $(text)"
+end
+
+function _check_core_linesearch(linesearch)
+    linesearch isa Union{Nothing, GeometricSolvers.LineSearch} || throw(ArgumentError(
+        "`linesearch` is a line search of GeometricSolvers, such as " *
+        "`GeometricSolvers.Backtracking()`, not a $(typeof(linesearch))"))
+    nothing
+end
+
+function _check_core_representation(representation)
+    representation isa Union{Nothing, Representation} || throw(ArgumentError(
+        "`representation` is a `Representation` (`Lift()` or `Ambient()`), not a " *
+        "$(typeof(representation))"))
+    nothing
+end
+
 @doc raw"""
     GradientMethod(; linesearch = nothing, representation = nothing)
 
@@ -202,46 +250,66 @@ struct GradientMethod{
     linesearch::L
     representation::R
     function GradientMethod(; linesearch = nothing, representation = nothing)
-        linesearch isa Union{Nothing, GeometricSolvers.LineSearch} || throw(ArgumentError(
-            "`linesearch` is a line search of GeometricSolvers, such as " *
-            "`GeometricSolvers.Backtracking()`, not a $(typeof(linesearch))"))
-        representation isa Union{Nothing, Representation} || throw(ArgumentError(
-            "`representation` is a `Representation` (`Lift()` or `Ambient()`), not a " *
-            "$(typeof(representation))"))
+        _check_core_linesearch(linesearch)
+        _check_core_representation(representation)
         new{typeof(linesearch), typeof(representation)}(linesearch, representation)
     end
 end
 
 @doc raw"""
-    MomentumMethod(; α)
+    MomentumMethod(; α = DEFAULT_MOMENTUM_α, linesearch = nothing, representation = nothing)
 
 The gradient descent algorithm with momentum, i.e. the *heavy ball* method. It holds the gradient
 of [`GradientMethod`](@ref).
 
-Stores the *momentum coefficient* `α`. The momentum is accumulated as
+Stores the *momentum coefficient* `α` (`0 ≤ α < 1`). The momentum is accumulated as
 ```math
     p \gets \alpha{}p + \nabla{}L
 ```
 and the direction is ``-p``.
 
-`α` carries no element type of the parameters: [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)
-convert it once, with `change_precision`, to the element type of the parameters they are given.
+`linesearch` is the line search of a solve of an [`OptimizationProblem`](@ref): `Static`,
+`Backtracking`, `Bisection` or `StrongWolfe` of GeometricSolvers, whose numbers the solve converts to
+the element type of its iterate. `nothing` stands for `GeometricSolvers.Backtracking(; expand = true)`.
+When a searching line search rejects a momentum direction, the solve retries with steepest descent. A
+step taken there restarts the momentum from `p = 0`, and a failed retry keeps `p` as it was.
 
-!!! info "The step size is not stored here"
-    Like every [`OptimizerMethod`](@ref), `MomentumMethod` only produces a direction; how far
-    the optimizer goes along it is the line search's business. A fixed learning rate ``\eta``
-    is therefore expressed as `linesearch = η`, or `linesearch = Static(η)`.
+`representation` is the [`GeometricOptimizers.Representation`](@ref) of a manifold solve of an
+[`OptimizationProblem`](@ref): [`GeometricOptimizers.Lift`](@ref) or
+[`GeometricOptimizers.Ambient`](@ref). `nothing` stands for `Lift()`. On [`StiefelManifold`](@ref)
+and [`GrassmannManifold`](@ref), the iterates of `MomentumMethod` do not depend on the section
+chosen for `Lift` in exact arithmetic, and `Lift(; retraction = Cayley())` agrees with
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`.
+
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) take a line search of their own and do not accept
+a `representation`, so they refuse a `MomentumMethod` that holds either.
 """
-struct MomentumMethod{T} <: OptimizerMethod
+struct MomentumMethod{
+    T,
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    R <: Union{Nothing, Representation}
+} <: OptimizerMethod
     α::T
+    linesearch::L
+    representation::R
 
-    MomentumMethod{T}(α) where {T} = new{T}(α)
+    function MomentumMethod{T}(α, linesearch = nothing, representation = nothing) where {T}
+        _check_unit_interval("α", T, α)
+        _check_core_linesearch(linesearch)
+        _check_core_representation(representation)
+        new{T, typeof(linesearch), typeof(representation)}(T(α), linesearch, representation)
+    end
 end
 
-MomentumMethod(; α = DEFAULT_MOMENTUM_α) = MomentumMethod{typeof(float(α))}(float(α))
+function MomentumMethod(;
+        α = DEFAULT_MOMENTUM_α, linesearch = nothing, representation = nothing)
+    _check_not_bool("α", α)
+    αf = float(α)
+    MomentumMethod{typeof(αf)}(αf, linesearch, representation)
+end
 
 @doc raw"""
-    Adam(; β₁, β₂, δ)
+    Adam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, linesearch = nothing, representation = nothing)
 
 The Adam optimizer, with the defaults of the experiments in [Brantner:2023](@cite).
 [kingma2014adam](@cite) and [goodfellow2016deep; Algorithm 8.7](@cite) suggest ``\beta_2 = 0.999``.
@@ -300,26 +368,52 @@ parameters they are given. `Adam()` optimizes `Float32` and `Float64` parameters
     (issue #230). Euclidean parameters are not affected. Which
     section `Adam` should take is open; [Weights on Manifolds](@ref) has the measurement on the
     Stiefel manifold.
+
+In a solve of an [`OptimizationProblem`](@ref), `linesearch = nothing` stands for
+`GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
+[`GeometricOptimizers.Lift`](@ref)`()`. [`GeometricOptimizers.Ambient`](@ref) is refused on
+manifolds with an `ArgumentError`, because entrywise second moments require lift coordinates.
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse an `Adam` with non-`nothing`
+`linesearch` or `representation`.
 """
-struct Adam{T} <: OptimizerMethod
+struct Adam{
+    T,
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    R <: Union{Nothing, Representation}
+} <: OptimizerMethod
     β₁::T
     β₂::T
     δ::T
+    linesearch::L
+    representation::R
 
-    Adam{T}(β₁, β₂, δ) where {T} = new{T}(β₁, β₂, δ)
+    function Adam{T}(β₁, β₂, δ, linesearch = nothing, representation = nothing) where {T}
+        _check_unit_interval("β₁", T, β₁)
+        _check_unit_interval("β₂", T, β₂)
+        _check_nonnegative("δ", T, δ)
+        _check_core_linesearch(linesearch)
+        _check_core_representation(representation)
+        new{T, typeof(linesearch), typeof(representation)}(
+            T(β₁), T(β₂), T(δ), linesearch, representation)
+    end
 end
 
 # The defaults are `Float64` literals, so that `change_precision(Float32, Adam())` holds `0.9f0` and
 # not a `Float32` rounded from a `Float32` literal.
-function Adam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8)
+function Adam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8,
+        linesearch = nothing, representation = nothing)
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
     β₁, β₂, δ = promote(float(β₁), float(β₂), float(δ))
-    Adam{typeof(δ)}(β₁, β₂, δ)
+    Adam{typeof(δ)}(β₁, β₂, δ, linesearch, representation)
 end
 
 @doc raw"""
-    ScalarMomentAdam(; β₁, β₂, δ, ambient_norm)
+    ScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, ambient_norm = false,
+        α_max = nothing, linesearch = nothing, representation = nothing)
 
-*Cayley ADAM*, [li2020efficient; Algorithm 2](@cite), as an experimental Stiefel-only baseline for
+*Cayley ADAM*, [li2020efficient; Algorithm 2](@cite), as an experimental baseline for
 [`Adam`](@ref).
 
 The moments are stored in *bias-corrected* form, as [`Adam`](@ref)'s are, but the second one is a
@@ -341,9 +435,10 @@ whole matrix instead of one per coordinate. That is a reproduction of a publishe
 which of it and [`Adam`](@ref) reaches a lower loss depends on the objective, the step size and the
 number of steps.
 
-Only a single `StiefelManifold{T}` solution is supported; ordinary arrays, `NamedTuple`s, Grassmann
-solutions and mixed parameter trees throw a `MethodError`. As for [`Adam`](@ref), the
-coefficients carry no element type of the parameters, and [`Optimizer`](@ref) converts them.
+Under [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref), only a single `StiefelManifold{T}`
+solution is supported; ordinary arrays, `NamedTuple`s, Grassmann solutions and mixed parameter trees
+throw a `MethodError`. As for [`Adam`](@ref), the coefficients carry no element type of the
+parameters, and [`Optimizer`](@ref) converts them.
 
 !!! info "The Cayley transform is the retraction here, and it is exact"
     The source's lines 12–14 approximate the Cayley transform with two fixed-point iterations, and
@@ -404,28 +499,80 @@ which are not departures of this port:
     they count is the approximation of the Cayley transform that the admonition above says is not
     ported — [`Cayley`](@ref) is evaluated exactly. It is recorded because a reader comparing this
     port against the authors' code will meet it.
+
+# Solve core (`OptimizationProblem`)
+
+In a solve of an [`OptimizationProblem`](@ref), `ScalarMomentAdam` runs on plain `AbstractArray`s,
+[`StiefelManifold`](@ref), [`GrassmannManifold`](@ref), and
+[`NeuralNetworkParameters.NetworkParameters`](@extref) trees. `linesearch = nothing` stands for
+`GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
+`Ambient(; transport = RotationTransport())`, which holds no ``N \times N`` [`GlobalSection`](@ref).
+`α_max` is a finite positive number, which additionally caps the step length by
+`α_max / (riemannian_norm(geo, pt, ξ) + δ)`, or `nothing`, the default, for no cap. On
+[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), the iterates do not depend on the section
+chosen for `Lift` in exact arithmetic, and
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees with
+`Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse a
+`ScalarMomentAdam` with non-`nothing` `α_max`, `linesearch` or `representation`.
 """
-struct ScalarMomentAdam{T} <: OptimizerMethod
+struct ScalarMomentAdam{
+    T,
+    A <: Union{Nothing, T},
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    R <: Union{Nothing, Representation}
+} <: OptimizerMethod
     β₁::T
     β₂::T
     δ::T
     ambient_norm::Bool
+    α_max::A
+    linesearch::L
+    representation::R
 
-    function ScalarMomentAdam{T}(β₁, β₂, δ, ambient_norm::Bool) where {T <: AbstractFloat}
-        0 ≤ β₁ < 1 || throw(ArgumentError("β₁ must satisfy 0 ≤ β₁ < 1"))
-        0 ≤ β₂ < 1 || throw(ArgumentError("β₂ must satisfy 0 ≤ β₂ < 1"))
-        δ ≥ 0 || throw(ArgumentError("δ must be nonnegative"))
-        new{T}(β₁, β₂, δ, ambient_norm)
+    function ScalarMomentAdam{T}(β₁, β₂, δ, ambient_norm::Bool, α_max = nothing,
+            linesearch = nothing, representation = nothing) where {T <: AbstractFloat}
+        _check_unit_interval("β₁", T, β₁)
+        _check_unit_interval("β₂", T, β₂)
+        _check_nonnegative("δ", T, δ)
+        α_max_T = if α_max === nothing
+            nothing
+        else
+            (α_max isa Real && !(α_max isa Bool)) || throw(ArgumentError(
+                "`α_max` must be a finite positive real number or `nothing`, got a $(typeof(α_max))"))
+            _check_positive("α_max", T, α_max)
+            isfinite(T(α_max)) || throw(ArgumentError(_range_message(
+                "α_max must be finite", "α_max", T(α_max), α_max)))
+            T(α_max)
+        end
+        _check_core_linesearch(linesearch)
+        _check_core_representation(representation)
+        new{T, typeof(α_max_T), typeof(linesearch), typeof(representation)}(
+            T(β₁), T(β₂), T(δ), ambient_norm, α_max_T, linesearch, representation)
     end
 end
 
-function ScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, ambient_norm::Bool = false)
-    β₁, β₂, δ = promote(float(β₁), float(β₂), float(δ))
-    ScalarMomentAdam{typeof(δ)}(β₁, β₂, δ, ambient_norm)
+function ScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8,
+        ambient_norm::Bool = false, α_max = nothing,
+        linesearch = nothing, representation = nothing)
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
+    if α_max === nothing
+        β₁, β₂, δ = promote(float(β₁), float(β₂), float(δ))
+        ScalarMomentAdam{typeof(δ)}(
+            β₁, β₂, δ, ambient_norm, nothing, linesearch, representation)
+    else
+        (α_max isa Real && !(α_max isa Bool)) || throw(ArgumentError(
+            "`α_max` must be a finite positive real number or `nothing`, got a $(typeof(α_max))"))
+        β₁, β₂, δ, α_max_f = promote(float(β₁), float(β₂), float(δ), float(α_max))
+        ScalarMomentAdam{typeof(δ)}(
+            β₁, β₂, δ, ambient_norm, α_max_f, linesearch, representation)
+    end
 end
 
 @doc raw"""
-    AdamWithEuclideanDecay(; β₁, β₂, δ, λ)
+    AdamWithEuclideanDecay(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, λ = DEFAULT_WEIGHT_DECAY,
+        linesearch = nothing, representation = nothing)
 
 [`Adam`](@ref) with the *decoupled* weight decay of [loshchilov2019decoupled](@cite), which is
 the **Euclidean** ``\lambda{}x`` and therefore acts on the unconstrained weights only.
@@ -481,40 +628,49 @@ the decay is still scaled by the schedule.
     [loshchilov2019decoupled](@cite) says it means. [`DecayingStatic`](@ref) is also well defined
     and is the analogue of AdamW's schedule: it shrinks the decay along with the step, so
     ``\lambda`` keeps its interpretation relative to ``\eta`` while both go to zero.
+
+In a solve of an [`OptimizationProblem`](@ref), `linesearch = nothing` stands for
+`GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
+[`GeometricOptimizers.Lift`](@ref)`()`. [`GeometricOptimizers.Ambient`](@ref) is refused on
+manifolds with an `ArgumentError`, and the iterates on manifolds depend on the section as in
+[`Adam`](@ref). [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse an
+`AdamWithEuclideanDecay` with non-`nothing` `linesearch` or `representation`.
 """
-struct AdamWithEuclideanDecay{T} <: OptimizerMethod
+struct AdamWithEuclideanDecay{
+    T,
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    R <: Union{Nothing, Representation}
+} <: OptimizerMethod
     β₁::T
     β₂::T
     δ::T
     λ::T
+    linesearch::L
+    representation::R
 
-    AdamWithEuclideanDecay{T}(β₁, β₂, δ, λ) where {T} = new{T}(β₁, β₂, δ, λ)
+    function AdamWithEuclideanDecay{T}(β₁, β₂, δ, λ, linesearch = nothing,
+            representation = nothing) where {T}
+        _check_unit_interval("β₁", T, β₁)
+        _check_unit_interval("β₂", T, β₂)
+        _check_nonnegative("δ", T, δ)
+        _check_nonnegative("λ", T, λ)
+        _check_core_linesearch(linesearch)
+        _check_core_representation(representation)
+        new{T, typeof(linesearch), typeof(representation)}(
+            T(β₁), T(β₂), T(δ), T(λ), linesearch, representation)
+    end
 end
 
 # see the remark on the `Float64` literals in `Adam`
 function AdamWithEuclideanDecay(;
-        β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, λ = DEFAULT_WEIGHT_DECAY)
+        β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, λ = DEFAULT_WEIGHT_DECAY,
+        linesearch = nothing, representation = nothing)
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
+    _check_not_bool("λ", λ)
     β₁, β₂, δ, λ = promote(float(β₁), float(β₂), float(δ), float(λ))
-    AdamWithEuclideanDecay{typeof(δ)}(β₁, β₂, δ, λ)
-end
-
-# The range checks of the coefficients of the direct Stiefel methods below, on the coefficient
-# `given` converted to `T`. Where the conversion takes `given` out of its range, the message says
-# so.
-function _check_unit_interval(name, ::Type{T}, given) where {T}
-    x = T(given)
-    0 ≤ x < 1 ||
-        throw(ArgumentError(_range_message("$(name) must satisfy 0 ≤ $(name) < 1", name, x, given)))
-    nothing
-end
-function _check_positive(name, ::Type{T}, given) where {T}
-    x = T(given)
-    x > 0 ||
-        throw(ArgumentError(_range_message("$(name) must be positive", name, x, given)))
-    nothing
-end
-function _range_message(text, name, x, given)
-    isequal(x, given) ? text : "$(name) = $(given) is $(x) in $(typeof(x)), and $(text)"
+    AdamWithEuclideanDecay{typeof(δ)}(β₁, β₂, δ, λ, linesearch, representation)
 end
 
 # The checks of the coefficients that `DirectScalarMomentAdam` and `FactoredStiefelAdam` share.
@@ -577,9 +733,10 @@ end
     DirectScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, α_max = 1.0, metric = CanonicalMetric(), transport = ProjectionTransport())
 
 *Cayley ADAM* of [li2020efficient](@cite), with a scalar second moment, in the tangent space
-``T_Y\mathrm{St}(k, M)`` of a [`StiefelManifold`](@ref) itself. Where [`ScalarMomentAdam`](@ref)
-steps in ``\mathfrak{g}^\mathrm{hor}`` through a [`GlobalSection`](@ref), this method needs no
-``M\times{}M`` matrix and no orthogonal complement of ``Y``.
+``T_Y\mathrm{St}(k, M)`` of a [`StiefelManifold`](@ref) itself. Where [`ScalarMomentAdam`](@ref) in
+an [`Optimizer`](@ref) or a [`TrainingOptimizer`](@ref) steps in ``\mathfrak{g}^\mathrm{hor}`` through
+a [`GlobalSection`](@ref), this method needs no ``M\times{}M`` matrix and no orthogonal complement of
+``Y``.
 
 With ``G_\mathcal{R} = \mathtt{rgrad}(Y, G, \mathtt{metric})``, the step size ``\alpha`` of the line
 search and the iteration ``t``, the moments are stored in bias-corrected form, as [`Adam`](@ref)'s are:
@@ -597,7 +754,7 @@ Y \gets \mathtt{cayley\_direct}(Y, \Delta).
 ``\mathcal{T}`` is the vector transport `transport` that carries ``B_1`` from the previous point.
 The ``\delta`` is outside the square root, as in [`Adam`](@ref) and [`FactoredStiefelAdam`](@ref);
 [`ScalarMomentAdam`](@ref) puts it inside. The cap ``\alpha_\mathrm{max}`` bounds the Frobenius norm
-of the step.
+of the step, and `α_max = Inf` switches it off.
 
 ``0 \le \beta_1, \beta_2 < 1``, ``\delta > 0`` and ``\alpha_\mathrm{max} > 0``; another value is an
 `ArgumentError`, also where the conversion of a coefficient to the element type of the parameters
@@ -640,7 +797,8 @@ function DirectScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, �
 end
 
 @doc raw"""
-    FactoredStiefelAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, α_max = 1.0, metric = CanonicalMetric(), transport = ProjectionTransport())
+    FactoredStiefelAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, α_max = 1.0,
+        metric = CanonicalMetric(), transport = ProjectionTransport(), linesearch = nothing)
 
 Adam on a [`StiefelManifold`](@ref) with one adaptive learning rate per mode, in the tangent space
 ``T_Y\mathrm{St}(k, M)`` itself: no [`GlobalSection`](@ref), no ``M\times{}M`` matrix and no
@@ -692,8 +850,8 @@ For ``G = 0``, ``\varepsilon = 0``. Every operation commutes with ``Y \mapsto QY
 for ``Q \in O(M)``, so the iterates are left ``O(M)``-equivariant.
 
 The constraints on the coefficients, their element type and the learning rate are those of
-[`DirectScalarMomentAdam`](@ref). Only a single `StiefelManifold` is a leaf of this method, and only
-[`TrainingOptimizer`](@ref) steps it.
+[`DirectScalarMomentAdam`](@ref). Only a single `StiefelManifold` is a leaf of this method; outside
+[`OptimizationProblem`](@ref), only [`TrainingOptimizer`](@ref) steps it.
 
 Each off-diagonal entry of ``\tilde{A}`` and each column of ``\tilde{K}`` has a magnitude of about
 ``1``, so ``\lVert{}D\rVert_F \approx k``. At the step size of [`Adam`](@ref), whose direction has
@@ -706,29 +864,48 @@ denominator with it. For ``\beta_2 > 0`` it stays infinite, so that step and eve
 zero. A gradient whose norm is above that limit while every entry of ``A`` and every column norm of
 ``K`` is below it does not stop the method: ``\varepsilon`` is infinite at most while the sum of the
 second moments overflows.
+
+In a solve of an [`OptimizationProblem`](@ref), `FactoredStiefelAdam` runs on
+[`StiefelManifold`](@ref) only (in its ambient tangent space with `metric` and `transport`,
+supporting [`ProjectionTransport`](@ref), [`DifferentiatedCayleyTransport`](@ref), and
+[`RotationTransport`](@ref)), with `linesearch = nothing` standing for
+`GeometricSolvers.Static(1e-3)`. It holds no [`GlobalSection`](@ref), so its iterates are
+section-free and left ``O(M)``-equivariant. [`TrainingOptimizer`](@ref) refuses a
+`FactoredStiefelAdam` with non-`nothing` `linesearch`.
 """
-struct FactoredStiefelAdam{T, MT <: StiefelMetric, TT <: AbstractVectorTransport} <:
-       OptimizerMethod
+struct FactoredStiefelAdam{
+    T,
+    MT <: StiefelMetric,
+    TT <: AbstractVectorTransport,
+    L <: Union{Nothing, GeometricSolvers.LineSearch}
+} <: OptimizerMethod
     β₁::T
     β₂::T
     δ::T
     α_max::T
     metric::MT
     transport::TT
+    linesearch::L
 
     function FactoredStiefelAdam{T}(β₁, β₂, δ, α_max, metric::StiefelMetric,
-            transport::AbstractVectorTransport) where {T}
+            transport::AbstractVectorTransport, linesearch = nothing) where {T}
         _check_adam_coefficients(T, β₁, β₂, δ, α_max)
-        new{T, typeof(metric), typeof(transport)}(
-            T(β₁), T(β₂), T(δ), T(α_max), metric, transport)
+        _check_core_linesearch(linesearch)
+        new{T, typeof(metric), typeof(transport), typeof(linesearch)}(
+            T(β₁), T(β₂), T(δ), T(α_max), metric, transport, linesearch)
     end
 end
 
 function FactoredStiefelAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, α_max = 1.0,
         metric::StiefelMetric = CanonicalMetric(),
-        transport::AbstractVectorTransport = ProjectionTransport())
+        transport::AbstractVectorTransport = ProjectionTransport(),
+        linesearch = nothing)
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
+    _check_not_bool("α_max", α_max)
     β₁, β₂, δ, α_max = promote(float(β₁), float(β₂), float(δ), float(α_max))
-    FactoredStiefelAdam{typeof(δ)}(β₁, β₂, δ, α_max, metric, transport)
+    FactoredStiefelAdam{typeof(δ)}(β₁, β₂, δ, α_max, metric, transport, linesearch)
 end
 
 """
@@ -935,25 +1112,44 @@ function default_step_size(method::CompositeMethod)
     η
 end
 
+function _check_old_core_fields(m)
+    name = nameof(typeof(m))
+    m.linesearch === nothing || throw(ArgumentError(
+        "the line search in a `$(name)` belongs to the solve of an `OptimizationProblem`; " *
+        "`Optimizer` and `TrainingOptimizer` take theirs as the keyword `linesearch`"))
+    if hasfield(typeof(m), :representation) && m.representation !== nothing
+        throw(ArgumentError(
+            "the representation in a `$(name)` belongs to the solve of an " *
+            "`OptimizationProblem`; `Optimizer` and `TrainingOptimizer` do not accept a `Representation`"))
+    end
+    nothing
+end
+
 # The conversion `Optimizer` and `TrainingOptimizer` apply once, to the element type of the
 # parameters. A method without coefficients is returned as it is.
 change_precision(::Type, method::OptimizerMethod) = method
 function change_precision(::Type, method::GradientMethod)
-    method.linesearch === nothing || throw(ArgumentError(
-        "the line search in a `GradientMethod` belongs to the solve of an `OptimizationProblem`; " *
-        "`Optimizer` and `TrainingOptimizer` take theirs as the keyword `linesearch`"))
-    method.representation === nothing || throw(ArgumentError(
-        "the representation in a `GradientMethod` belongs to the solve of an " *
-        "`OptimizationProblem`; `Optimizer` and `TrainingOptimizer` do not accept a `Representation`"))
+    _check_old_core_fields(method)
     method
 end
-change_precision(::Type{T}, m::MomentumMethod) where {T} = MomentumMethod{T}(T(m.α))
-change_precision(::Type{T}, m::Adam) where {T} = Adam{T}(T(m.β₁), T(m.β₂), T(m.δ))
+function change_precision(::Type{T}, m::MomentumMethod) where {T}
+    _check_old_core_fields(m)
+    MomentumMethod{T}(m.α)
+end
+function change_precision(::Type{T}, m::Adam) where {T}
+    _check_old_core_fields(m)
+    Adam{T}(m.β₁, m.β₂, m.δ)
+end
 function change_precision(::Type{T}, m::ScalarMomentAdam) where {T}
-    ScalarMomentAdam{T}(T(m.β₁), T(m.β₂), T(m.δ), m.ambient_norm)
+    _check_old_core_fields(m)
+    m.α_max === nothing || throw(ArgumentError(
+        "`α_max` in a `ScalarMomentAdam` belongs to the solve of an `OptimizationProblem`; " *
+        "`Optimizer` and `TrainingOptimizer` do not accept `α_max` on `ScalarMomentAdam`"))
+    ScalarMomentAdam{T}(m.β₁, m.β₂, m.δ, m.ambient_norm)
 end
 function change_precision(::Type{T}, m::AdamWithEuclideanDecay) where {T}
-    AdamWithEuclideanDecay{T}(T(m.β₁), T(m.β₂), T(m.δ), T(m.λ))
+    _check_old_core_fields(m)
+    AdamWithEuclideanDecay{T}(m.β₁, m.β₂, m.δ, m.λ)
 end
 # The inner constructors of the direct Stiefel methods convert their coefficients to `T`.
 function change_precision(::Type{T}, m::DirectMomentum) where {T}
@@ -963,17 +1159,52 @@ function change_precision(::Type{T}, m::DirectScalarMomentAdam) where {T}
     DirectScalarMomentAdam{T}(m.β₁, m.β₂, m.δ, m.α_max, m.metric, m.transport)
 end
 function change_precision(::Type{T}, m::FactoredStiefelAdam) where {T}
+    _check_old_core_fields(m)
     FactoredStiefelAdam{T}(m.β₁, m.β₂, m.δ, m.α_max, m.metric, m.transport)
 end
 function change_precision(::Type{T}, m::CompositeMethod) where {T}
     CompositeMethod(change_precision(T, m.manifold), change_precision(T, m.array))
 end
 
-function Base.show(io::IO, alg::GradientMethod)
-    parts = String[]
+function _show_core_options!(parts::Vector{String}, alg)
     alg.linesearch === nothing || push!(parts, "linesearch = $(alg.linesearch)")
-    alg.representation === nothing || push!(parts, "representation = $(alg.representation)")
+    if hasfield(typeof(alg), :representation) && alg.representation !== nothing
+        push!(parts, "representation = $(alg.representation)")
+    end
+    parts
+end
+
+function Base.show(io::IO, alg::GradientMethod)
+    parts = _show_core_options!(String[], alg)
     print(io, "GradientMethod(", isempty(parts) ? "" : "; " * join(parts, ", "), ")")
+end
+function Base.show(io::IO, alg::MomentumMethod)
+    parts = ["α = $(alg.α)"]
+    _show_core_options!(parts, alg)
+    print(io, "MomentumMethod(; ", join(parts, ", "), ")")
+end
+function Base.show(io::IO, alg::Adam)
+    parts = ["β₁ = $(alg.β₁)", "β₂ = $(alg.β₂)", "δ = $(alg.δ)"]
+    _show_core_options!(parts, alg)
+    print(io, "Adam(; ", join(parts, ", "), ")")
+end
+function Base.show(io::IO, alg::ScalarMomentAdam)
+    parts = ["β₁ = $(alg.β₁)", "β₂ = $(alg.β₂)", "δ = $(alg.δ)"]
+    alg.ambient_norm && push!(parts, "ambient_norm = true")
+    alg.α_max === nothing || push!(parts, "α_max = $(alg.α_max)")
+    _show_core_options!(parts, alg)
+    print(io, "ScalarMomentAdam(; ", join(parts, ", "), ")")
+end
+function Base.show(io::IO, alg::AdamWithEuclideanDecay)
+    parts = ["β₁ = $(alg.β₁)", "β₂ = $(alg.β₂)", "δ = $(alg.δ)", "λ = $(alg.λ)"]
+    _show_core_options!(parts, alg)
+    print(io, "AdamWithEuclideanDecay(; ", join(parts, ", "), ")")
+end
+function Base.show(io::IO, alg::FactoredStiefelAdam)
+    parts = ["β₁ = $(alg.β₁)", "β₂ = $(alg.β₂)", "δ = $(alg.δ)", "α_max = $(alg.α_max)",
+        "metric = $(alg.metric)", "transport = $(alg.transport)"]
+    _show_core_options!(parts, alg)
+    print(io, "FactoredStiefelAdam(; ", join(parts, ", "), ")")
 end
 Base.show(io::IO, alg::Newton) = print(io, "Newton")
 Base.show(io::IO, alg::DFP) = print(io, "DFP")
