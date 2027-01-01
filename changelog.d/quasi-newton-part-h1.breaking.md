@@ -1,0 +1,2 @@
+- **`LBFGS(memory, initial)` with positional arguments is gone.** Write `LBFGS(; memory, initial)`. `method.initial` still returns the `Symbol`, which is now a type parameter.
+- **`BFGS`, `DFP` and `LBFGS` have type parameters.** The names alone are no longer concrete types. A dispatch on them still works, and a struct field takes the type of the method as a parameter of its own.

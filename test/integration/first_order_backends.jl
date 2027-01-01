@@ -1,10 +1,11 @@
-# `JLArray` backend tests for first-order methods on the solve core under `allowscalar(false)`.
+# `JLArray` backend tests for the first-order and the quasi-Newton methods on the solve core under
+# `allowscalar(false)`.
 
 using GeometricOptimizers
-using GeometricOptimizers: GeometricSolvers, Lift, LiftVector, step!!
+using GeometricOptimizers: Ambient, GeometricSolvers, Lift, LiftVector, step!!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using LinearAlgebra: norm, tr
+using LinearAlgebra: Symmetric, eigvecs, norm, qr, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Xoshiro
 using Test
@@ -31,6 +32,14 @@ function _assert_value_backend(v::NamedTuple, ::Type{AT}, ::Type{T}) where {AT, 
     end
 end
 _assert_value_backend(_, ::Type, ::Type) = nothing
+# the pairs of `LBFGS` are on the device, and their scalars on the host
+function _assert_method_state_backend(
+        ms::GeometricOptimizers.LimitedMethodState, ::Type{AT}, ::Type{T}) where {AT, T}
+    for v in [ms.S; ms.Y]
+        _assert_value_backend(v, AT, T)
+    end
+    @test ms.ρ isa Vector{T} && ms.a isa Vector{T}
+end
 
 @testset "JLArray vector backend keeps method state on device, $T" for T in REAL_ELTYPES
     prob = OptimizationProblem(
@@ -45,7 +54,9 @@ _assert_value_backend(_, ::Type, ::Type) = nothing
         ScalarMomentAdam(; linesearch = ls),
         ScalarMomentAdam(; δ = zero(T), ambient_norm = true, linesearch = ls),
         AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls),
-        AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls))
+        AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls),
+        BFGS(; linesearch = ls), DFP(; linesearch = ls), LBFGS(; linesearch = ls),
+        LBFGS(; memory = 2, linesearch = ls, representation = Ambient()))
         s_h = init(prob, x0, m, d)
         s_d = init(prob, JLArray(copy(x0)), m, JLArray(copy(d)))
         _assert_method_state_backend(s_d.state.method_state, JLArray, T)
@@ -77,14 +88,17 @@ _assert_value_backend(_, ::Type, ::Type) = nothing
     end
 end
 
-@testset "First-order methods on JLArray manifolds and trees, $T" for T in REAL_ELTYPES
+@testset "The methods on JLArray manifolds and trees, $T" for T in REAL_ELTYPES
     rng = Xoshiro(701)
     N, n = 6, 3
     C_h = T.(randn(rng, N, n))
     M_h = T.(randn(rng, N, N))
     M_h = (M_h + M_h') / 2
     Y_h = rand(rng, StiefelManifold{T}, N, n)
-    Z_h = rand(rng, GrassmannManifold{T}, N, n)
+    # near the minimiser of `gr_f`, where its Hessian is positive definite: a secant pair of a small
+    # curvature would enlarge the round-off of the two backends
+    top = eigvecs(Symmetric(M_h))[:, (N - n + 1):N]
+    Z_h = GrassmannManifold(Matrix(qr(top + rand(rng, GrassmannManifold{T}, N, n).A / 4).Q))
     v_h = T[1, -2, 3]
 
     C_d = JLArray(copy(C_h))
@@ -122,7 +136,10 @@ end
         ("ScalarMomentAdam ambient_norm",
             ScalarMomentAdam(; ambient_norm = true, linesearch = ls, representation = rep)),
         ("AdamWithEuclideanDecay",
-            AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls, representation = rep))
+            AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls, representation = rep)),
+        ("BFGS", BFGS(; linesearch = ls, representation = rep)),
+        ("DFP", DFP(; linesearch = ls, representation = rep)),
+        ("LBFGS", LBFGS(; linesearch = ls, representation = rep))
     )
 
     @testset "$name" for (name, method) in methods
