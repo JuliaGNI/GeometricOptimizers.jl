@@ -1,0 +1,495 @@
+# Checkers of what a caller supplies to the solve core: a gradient, a retraction and a
+# Hessian-vector product. Each compares the supplied quantity with a difference quotient over a range
+# of steps and reads the order of the error. `docs/src/checkers.md` derives the orders and the floor.
+
+"""
+    OrderCheck{T}
+
+The reading of one order test, in the element type `T` of the iterate:
+
+- `steps`: the steps `1, 1/2, 1/4, …, eps(T)`;
+- `errors`: the error at each step, and `NaN` where a value there is not finite;
+- `window`: the indices of the three smallest consecutive steps whose errors lie above the rounding
+  error, or an empty range;
+- `order`: the order of the error over the window, or `NaN` without a window;
+- `expected`: the order of a right input;
+- `passed`: the verdict.
+
+Without a window, the check passes where every error is 0, or where no error lies above the rounding
+error and the reading can resolve the quantity. The display in the REPL marks the steps of the window
+with a `*`.
+"""
+struct OrderCheck{T <: AbstractFloat}
+    steps::Vector{T}
+    errors::Vector{T}
+    window::UnitRange{Int}
+    order::T
+    expected::T
+    passed::Bool
+end
+
+"""
+    RetractionCheck{T}
+
+The result of [`GeometricOptimizers.check_retraction`](@ref): the
+[`GeometricOptimizers.OrderCheck`](@ref)s `retraction` and `slope`, and `passed`, which is `true`
+where both pass.
+"""
+struct RetractionCheck{T <: AbstractFloat}
+    retraction::OrderCheck{T}
+    slope::OrderCheck{T}
+    passed::Bool
+    function RetractionCheck(retraction::OrderCheck{T}, slope::OrderCheck{T}) where {T}
+        new{T}(retraction, slope, retraction.passed && slope.passed)
+    end
+end
+
+"""
+    HVPCheck{T}
+
+The result of [`GeometricOptimizers.check_hvp`](@ref): the
+[`GeometricOptimizers.OrderCheck`](@ref) `product`, the relative asymmetry `symmetry`, and `passed`,
+which is `true` where `product` passes and `symmetry` is at most `√eps(T)`.
+"""
+struct HVPCheck{T <: AbstractFloat}
+    product::OrderCheck{T}
+    symmetry::T
+    passed::Bool
+    function HVPCheck(product::OrderCheck{T}, symmetry::T) where {T}
+        new{T}(product, symmetry, product.passed && symmetry ≤ sqrt(eps(T)))
+    end
+end
+
+_verdict(check) = check.passed ? "passed" : "failed"
+
+function Base.show(io::IO, ::MIME"text/plain", check::OrderCheck{T}) where {T}
+    println(io, "OrderCheck{", T, "}: ", _verdict(check))
+    @printf(io, "  order %.3f, expected %.3f\n", check.order, check.expected)
+    @printf(io, "  %10s  %10s", "step", "error")
+    for (k, (h, e)) in enumerate(zip(check.steps, check.errors))
+        @printf(io, "\n %s%10.3e  %10.3e", k in check.window ? "*" : " ", h, e)
+    end
+end
+
+function Base.show(io::IO, mime::MIME"text/plain", check::RetractionCheck{T}) where {T}
+    print(io, "RetractionCheck{", T, "}: ", _verdict(check), "\nretraction: ")
+    show(io, mime, check.retraction)
+    print(io, "\nslope: ")
+    show(io, mime, check.slope)
+end
+
+function Base.show(io::IO, mime::MIME"text/plain", check::HVPCheck{T}) where {T}
+    println(io, "HVPCheck{", T, "}: ", _verdict(check))
+    @printf(io, "symmetry %.3e, at most %.3e\nproduct: ", check.symmetry, sqrt(eps(T)))
+    show(io, mime, check.product)
+end
+
+## The order test
+
+_check_steps(::Type{T}) where {T} = [ldexp(one(T), -k) for k in 0:(-exponent(eps(T)))]
+
+# The number of steps in `Float32`. An element type with fewer steps never passes.
+const MIN_CHECK_STEPS = 24
+
+# The order test of a quantity of the size `exact`. `measure(h)` returns the error at the step `h` and
+# the size of the terms in it, whose rounding error is `rtol * size`.
+function _order_check(
+        measure::F, exact::T, rtol::T, expected::Integer) where {F, T <: AbstractFloat}
+    steps = _check_steps(T)
+    n = length(steps)
+    errors, floors = fill(T(NaN), n), fill(T(NaN), n)
+    for (k, h) in enumerate(steps)
+        e, size = measure(h)
+        if isfinite(e) && isfinite(size)
+            errors[k], floors[k] = e, 16 * rtol * size
+        end
+    end
+    # a comparison with `NaN` is false, so a step without a finite error does not count
+    counts = steps .* errors .> floors
+    first_step = findlast(k -> counts[k] && counts[k + 1] && counts[k + 2], 1:(n - 2))
+    if first_step === nothing
+        window, order = 1:0, T(NaN)
+        j = findfirst(isfinite, errors)
+        resolved = j !== nothing && floors[j] ≤ T(0.01) * steps[j] * abs(exact)
+        passed = !any(counts) && (all(iszero, errors) || resolved)
+    else
+        window = first_step:(first_step + 2)
+        order = log2(errors[first(window)] / errors[last(window)]) / 2
+        passed = order ≥ T(expected) / 2
+    end
+    OrderCheck{T}(steps, errors, window, order, T(expected), passed && n ≥ MIN_CHECK_STEPS)
+end
+
+function _check_rtol(::Type{T}, rtol::Real) where {T}
+    r = T(rtol)
+    !(rtol isa Bool) && isfinite(r) && r > zero(T) || throw(ArgumentError(
+        "`rtol` is a finite positive number in $T, not $rtol"))
+    r
+end
+_check_rtol(::Type{T}, ::Nothing) where {T} = eps(T)
+
+## Leaf-by-leaf operations on ambient arrays: `f(geo, args...)` at each leaf of `geo`, with the
+## results in nested named tuples.
+
+_leafwise(f::F, geo, args...) where {F} = f(geo, args...)
+function _leafwise(f::F, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, args...) where {F, K}
+    _tree_map((g, a...) -> _leafwise(f, g, a...), Val(K), geo.leaves,
+        map(a -> _check_tree_container(Val(K), a), args)...)
+end
+
+_reduce_leaves(op, r::Number) = r
+_reduce_leaves(op, r::NamedTuple) = mapreduce(v -> _reduce_leaves(op, v), op, values(r))
+
+_storage(x::AbstractArray) = x
+_storage(x::Manifold) = x.A
+
+function _storage_norm(geo, x)
+    _reduce_leaves(hypot, _leafwise((_, a) -> norm(_storage(a)), geo, x))
+end
+function _storage_dot(geo, x, y)
+    _reduce_leaves(+, _leafwise((_, a, b) -> dot(_storage(a), _storage(b)), geo, x, y))
+end
+
+# The relative size below which a tangent part, a tangency defect or a drift is rounding error.
+_geometric_tolerance(::Type{T}) where {T} = cbrt(eps(T))^2
+
+function _check_on_manifold(geo, pt, x)
+    T = _geo_eltype(geo)
+    d = drift(geo, pt)
+    # a point that is not finite gives a check without a finite error
+    finite = _reduce_leaves(&, _leafwise((_, a) -> all(isfinite, _storage(a)), geo, x))
+    finite && d > _geometric_tolerance(T) &&
+        throw(ArgumentError(
+            "the point is off its manifold by a drift of $d"))
+    nothing
+end
+
+## Directions
+
+# Standard normal numbers in the shape of `x`, drawn on the host in `Float64`.
+function _draw(x, rng::AbstractRNG)
+    A = _storage(x)
+    copyto!(similar(A), convert(Array{eltype(A)}, randn(rng, size(A))))
+end
+
+# The orthogonal projection of `Z` onto the tangent space at `x`.
+_project(x::AbstractArray, Z) = Z
+function _project(Y::StiefelManifold, Z)
+    YᵀZ = Y.A' * Z
+    Z - Y.A * ((YᵀZ + YᵀZ') / 2)
+end
+_project(Y::GrassmannManifold, Z) = Z - Y.A * (Y.A' * Z)
+
+# A random tangent array at `x`, and zeros where the projection leaves rounding error alone. The second
+# draw is for a Grassmann point that was made from the first numbers of `rng`, whose first draw lies in
+# the span of the point.
+function _draw_tangent(x, rng::AbstractRNG)
+    for _ in 1:2
+        Z = _draw(x, rng)
+        Ξ = _project(x, Z)
+        norm(Ξ) > _geometric_tolerance(eltype(Z)) * norm(Z) && return Ξ
+    end
+    zero(_storage(x))
+end
+
+_tangency_defect(x::AbstractArray, Z) = zero(eltype(Z))
+_tangency_defect(Y::StiefelManifold, Z) = (YᵀZ = Y.A' * Z; norm(YᵀZ + YᵀZ'))
+_tangency_defect(Y::GrassmannManifold, Z) = norm(Y.A' * Z)
+
+_metric(::LiftGeometry) = CanonicalMetric()
+_metric(geo::AmbientGeometry) = geo.metric
+
+# The matrix whose product with a tangent matrix is the metric with `Ξ`: `(I − YYᵀ/2) Ξ` for the
+# canonical metric of a Stiefel point, and `Ξ` otherwise.
+_lower(::CanonicalMetric, Y::StiefelManifold, Ξ) = Ξ - Y.A * (Y.A' * Ξ) / 2
+_lower(::StiefelMetric, Y, Ξ) = Ξ
+
+# The ambient tangent array `Ξ` at the point `pt` with the view `x`, in the representation of `geo`.
+# The gradient that belongs to the lowered `Ξ` is `Ξ`.
+function _represent(geo::EuclideanGeometry, pt, x, Ξ)
+    gradient_rep!!(zero_vector(geo, pt), geo, pt, Ξ)
+end
+function _represent(geo::Union{LiftGeometry, AmbientGeometry}, pt, x, Ξ)
+    gradient_rep!!(zero_vector(geo, pt), geo, pt, _lower(_metric(geo), x, Ξ))
+end
+
+# The size of the tangent array `Ξ` relative to that of a direction: the norm of `x`, or 1 where that is
+# 0 or not finite, for an array, and 1 in the metric for a manifold.
+function _relative_size(::EuclideanGeometry, pt, x, Ξ)
+    n = norm(x)
+    norm(Ξ) / (zero(n) < n && isfinite(n) ? n : one(n))
+end
+function _relative_size(geo::Union{LiftGeometry, AmbientGeometry}, pt, x, Ξ)
+    riemannian_norm(geo, pt, _represent(geo, pt, x, Ξ))
+end
+
+function _check_direction_leaf(x, Z)
+    Z isa AbstractArray && eltype(Z) <: Real || throw(ArgumentError(
+        "a direction is a real array in the shape of the point, not a $(typeof(Z))"))
+    size(Z) == size(x) || throw(ArgumentError(
+        "a direction has the shape of the point, $(size(x)), not $(size(Z))"))
+    all(isfinite, Z) || throw(ArgumentError(
+        "a direction holds a value that is not finite"))
+    maximum(abs, Z; init = zero(eltype(Z)))
+end
+
+# `Z ./ m` in the storage of `x`. The division by the largest entry `m` of the direction comes before
+# the conversion, so a direction can be too long or too short for the element type of `x`.
+function _convert_direction(x, Z, m)
+    A = _storage(x)
+    copyto!(similar(A), convert(Array{eltype(A)}, Z ./ m))
+end
+
+# The direction of a check at the internal point `pt` with the view `x`, as an ambient array or a nested
+# `NamedTuple` of them. A random direction is scaled leaf by leaf, and a given one by one factor.
+_direction(geo, pt, x, ::Nothing, rng::AbstractRNG) = _random_direction(geo, pt, x, rng)
+_direction(geo, pt, x, direction, ::AbstractRNG) = _given_direction(geo, pt, x, direction)
+
+function _random_direction(geo, pt, x, rng::AbstractRNG)
+    Ξ = _leafwise((_, a) -> _draw_tangent(a, rng), geo, x)
+    sizes = _leafwise(_relative_size, geo, pt, x, Ξ)
+    iszero(_reduce_leaves(max, sizes)) &&
+        throw(ArgumentError("the point has no tangent direction"))
+    _leafwise((_, B, s) -> iszero(s) ? B : B ./ s, geo, Ξ, sizes)
+end
+
+function _given_direction(geo, pt, x, direction)
+    m = _reduce_leaves(max, _leafwise((_, a, Z) -> _check_direction_leaf(a, Z), geo, x, direction))
+    iszero(m) && throw(ArgumentError("a direction of zeros cannot be checked"))
+    Z = _leafwise((_, a, B) -> _convert_direction(a, B, m), geo, x, direction)
+    _leafwise((_, a, B) -> _check_tangent(a, B), geo, x, Z)
+    # a direction within the tolerance of `_check_tangent` has a tangent part of its own size
+    Ξ = _leafwise((_, a, B) -> _project(a, B), geo, x, Z)
+    s = _reduce_leaves(max, _leafwise(_relative_size, geo, pt, x, Ξ))
+    _leafwise((_, B) -> B ./ s, geo, Ξ)
+end
+
+function _check_tangent(x, Z::AbstractArray{T}) where {T}
+    defect = _tangency_defect(x, Z)
+    # a point that is not finite gives a check without a finite error
+    isfinite(defect) && defect > _geometric_tolerance(T) * norm(Z) &&
+        throw(ArgumentError(
+            "the direction is not tangent at the point: its relative defect is $(defect / norm(Z))"))
+    nothing
+end
+
+## The checks
+
+# A buffer for a caller's function. An entry that the function does not write stays `NaN`.
+function _nan_gradient(geo, x)
+    G = _euclidean_gradient(geo, x)
+    _leafwise((_, A) -> (fill!(A, eltype(A)(NaN)); nothing), geo, G)
+    G
+end
+
+# The gradient alone, from `value_and_gradient` where the problem has no other.
+function _checked_gradient!!(G, prob::OptimizationProblem, x, p, ad)
+    if prob.gradient === nothing
+        value_and_gradient!!(G, prob, x, p)
+        return G
+    end
+    gradient!!(G, prob, x, p, ad)
+end
+
+"""
+    check_gradient(prob::OptimizationProblem, x, p = nothing; direction = nothing,
+        representation = Lift(), rng = Random.default_rng(), rtol = eps(T))
+
+Compare the gradient of `prob` at `x` with central differences of its objective along a tangent
+direction, and return an [`GeometricOptimizers.OrderCheck`](@ref). The error of a right gradient has the
+order 2, and that of a wrong one the order 0.
+
+`x` is a start of [`init`](@ref CommonSolve.init) in `Float32` or `Float64`, and `p` holds the
+parameters. A wrong gradient gives `passed = false`, and an input that cannot be checked raises an
+`ArgumentError`.
+
+- `direction`: an array of the shape of `x`, or a tree of arrays with its keys. On a manifold it is
+  a tangent matrix. Its length does not matter. By default it is random.
+- `representation`: [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), which
+  sets the curve through a manifold point.
+- `rng`: the source of the random numbers.
+- `rtol`: the relative accuracy of the objective, `eps(T)` in the element type `T` of `x` by default.
+  An objective with an inner solve or a cancellation needs a larger value.
+
+One direction sees only the error along it, so a second direction belongs to a check in `Float32`. With
+both `gradient` and `value_and_gradient` in `prob`, the check reads `gradient`. To check the other, pass
+`OptimizationProblem(f; value_and_gradient)`.
+
+# Example
+
+```jldoctest
+julia> using GeometricOptimizers: check_gradient
+
+julia> cube = OptimizationProblem((x, p) -> x[1]^3; gradient = (g, x, p) -> (g .= 3 .* x .^ 2));
+
+julia> check_gradient(cube, [0.0f0]; direction = [1.0f0])
+OrderCheck{Float32}: passed
+  order 2.000, expected 2.000
+        step       error
+   1.000e+00   1.000e+00
+   5.000e-01   2.500e-01
+   2.500e-01   6.250e-02
+   1.250e-01   1.562e-02
+   6.250e-02   3.906e-03
+   3.125e-02   9.766e-04
+   1.562e-02   2.441e-04
+   7.812e-03   6.104e-05
+   3.906e-03   1.526e-05
+   1.953e-03   3.815e-06
+   9.766e-04   9.537e-07
+   4.883e-04   2.384e-07
+   2.441e-04   5.960e-08
+   1.221e-04   1.490e-08
+   6.104e-05   3.725e-09
+   3.052e-05   9.313e-10
+   1.526e-05   2.328e-10
+   7.629e-06   5.821e-11
+   3.815e-06   1.455e-11
+   1.907e-06   3.638e-12
+   9.537e-07   9.095e-13
+ * 4.768e-07   2.274e-13
+ * 2.384e-07   5.684e-14
+ * 1.192e-07   1.421e-14
+```
+"""
+function check_gradient(prob::OptimizationProblem, x, p = nothing; direction = nothing,
+        representation::Representation = Lift(), rng::AbstractRNG = Random.default_rng(),
+        rtol::Union{Nothing, Real} = nothing)
+    check_start(prob, x)
+    T = _leaf_eltype(x)
+    accuracy = _check_rtol(T, rtol)
+    geo = geometry(x, representation)
+    pt = point(geo, x, rng)
+    x₀ = _point_view(geo, pt)
+    _check_on_manifold(geo, pt, x₀)
+    ξ = _leafwise(_represent, geo, pt, x₀, _direction(geo, pt, x₀, direction, rng))
+
+    G = _checked_gradient!!(
+        _nan_gradient(geo, x₀), prob, x₀, p, prepare_gradient(prob, x₀, p))
+    f₀ = objective(prob, x₀, p)
+    s₀ = slope(geo, pt, ξ, zero(T), pt, G)
+    normG, normx = _storage_norm(geo, G), _storage_norm(geo, x₀)
+    normξ = riemannian_norm(geo, pt, ξ)
+    trial = _alloc_point_like(geo, pt)
+    φ(α) = objective(prob, _point_view(geo, first(retract!!(trial, geo, pt, ξ, α))), p)
+    _order_check(s₀, accuracy, 2) do h
+        φ₊, φ₋ = φ(h), φ(-h)
+        abs((φ₊ - φ₋) / (2 * h) - s₀),
+        max(abs(φ₊), abs(φ₋), abs(f₀), normG * max(normx, h * normξ))
+    end
+end
+
+# The second derivative at 0 of the geodesic along `Ξ` in the metric of `geo`.
+_geodesic_acceleration(::EuclideanGeometry, x, Ξ) = zero(Ξ)
+function _geodesic_acceleration(geo::Union{LiftGeometry, AmbientGeometry}, Y, Ξ)
+    PΞ = _lower(_metric(geo), Y, Ξ)
+    _geodesic_acceleration(_metric(geo), Y, Ξ, PΞ)
+end
+function _geodesic_acceleration(::CanonicalMetric, Y::StiefelManifold, Ξ, PΞ)
+    PΞ * (Y.A' * Ξ) - Y.A * (Ξ' * PΞ)
+end
+_geodesic_acceleration(::StiefelMetric, Y, Ξ, PΞ) = -Y.A * (Ξ' * Ξ)
+
+"""
+    check_retraction(x, ξ; representation = Lift(), rng = Random.default_rng())
+
+Check the retraction of `representation` at the point `x` along the tangent direction `ξ`, and its
+differential, and return a [`GeometricOptimizers.RetractionCheck`](@ref).
+
+- `retraction` compares the retraction with the geodesic along `ξ` in the metric of `representation`, up
+  to the term of second order. The reading is the order of the retraction, at most 2, and every
+  retraction must reach the order 1.
+- `slope` compares [`GeometricOptimizers.slope`](@ref) at the step length `1/2` with central differences
+  of a random linear function, drawn from `rng`. Its order is 2.
+
+`x` is an array, a [`StiefelManifold`](@ref) or [`GrassmannManifold`](@ref) point, or a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them, in `Float32` or `Float64`. `ξ` is an
+array of the shape of `x`, or a tree of arrays with its keys, and its length does not matter. On a plain
+array the retraction is exact, and the two readings have no order. An input that cannot be checked raises
+an `ArgumentError`.
+"""
+function check_retraction(x, ξ; representation::Representation = Lift(),
+        rng::AbstractRNG = Random.default_rng())
+    geo = geometry(x, representation)
+    T = _geo_eltype(geo)
+    pt = point(geo, x, rng)
+    x₀ = _point_view(geo, pt)
+    _check_on_manifold(geo, pt, x₀)
+    Ξ = _given_direction(geo, pt, x₀, ξ)
+    η = _leafwise(_represent, geo, pt, x₀, Ξ)
+    γ = _leafwise(_geodesic_acceleration, geo, x₀, Ξ)
+    normx = _storage_norm(geo, x₀)
+    trial = _alloc_point_like(geo, pt)
+    R(α) = _point_view(geo, first(retract!!(trial, geo, pt, η, α)))
+
+    retraction = _order_check(_storage_norm(geo, Ξ), eps(T), 1) do h
+        residuals = _leafwise(geo, R(h), x₀, Ξ, γ) do _, y, a, B, C
+            norm(_storage(y) .- _storage(a) .- h .* B .- (h^2 / 2) .* C)
+        end
+        _reduce_leaves(hypot, residuals) / h, normx
+    end
+
+    C = _leafwise((_, a) -> _draw(a, rng), geo, x₀)
+    normC = _storage_norm(geo, C)
+    α = one(T) / 2
+    s = slope(geo, pt, η, α, first(retract!!(trial, geo, pt, η, α)), C)
+    ψ(β) = _storage_dot(geo, C, R(β))
+    slope_check = _order_check(s, eps(T), 2) do h
+        ψ₊, ψ₋ = ψ(α + h), ψ(α - h)
+        abs((ψ₊ - ψ₋) / (2 * h) - s), max(abs(ψ₊), abs(ψ₋), normC * normx)
+    end
+    RetractionCheck(retraction, slope_check)
+end
+
+"""
+    check_hvp(prob::OptimizationProblem, x, p = nothing; hvp, v = nothing, w = nothing,
+        rng = Random.default_rng(), rtol = eps(T))
+
+Compare the Hessian-vector product `hvp` at `x` with central differences of the gradient of `prob`, test
+its symmetry, and return an [`GeometricOptimizers.HVPCheck`](@ref).
+
+`hvp(Hv, x, v, p)` writes the product of the Hessian at `x` with `v` into `Hv`, and its return value is
+not read. `x` is an `AbstractArray` in `Float32` or `Float64`; a manifold point or a parameter tree raises
+an `ArgumentError`. The check calls `hvp` twice and does not call the objective where the gradient is a
+function.
+
+- `v`, `w`: arrays of the shape of `x`, whose lengths do not matter. By default they are random. `product`
+  reads the product with `v`, and `symmetry` is
+  ``|⟨Hv, w⟩ - ⟨v, Hw⟩| / (‖Hv‖ ‖w‖ + ‖v‖ ‖Hw‖)``, and 0 where the denominator is 0.
+- `rng`: the source of the random numbers.
+- `rtol`: the relative accuracy of the gradient, `eps(T)` in the element type `T` of `x` by default.
+
+The check takes the gradient as right, so [`GeometricOptimizers.check_gradient`](@ref
+GeometricOptimizers.check_gradient(::OptimizationProblem, ::Any)) comes first.
+"""
+function check_hvp(
+        prob::OptimizationProblem, x, p = nothing; hvp::F, v = nothing, w = nothing,
+        rng::AbstractRNG = Random.default_rng(),
+        rtol::Union{Nothing, Real} = nothing) where {F}
+    x isa Union{Manifold, NetworkParameters} && throw(ArgumentError(
+        "`check_hvp` takes a plain `AbstractArray`, not a $(nameof(typeof(x)))"))
+    check_start(prob, x)
+    accuracy = _check_rtol(eltype(x), rtol)
+    geo = geometry(x)
+    x₀ = point(geo, x)
+    dv = _direction(geo, x₀, x₀, v, rng)
+    dw = _direction(geo, x₀, x₀, w, rng)
+
+    Hv, Hw = _nan_gradient(geo, x₀), _nan_gradient(geo, x₀)
+    hvp(Hv, x₀, dv, p)
+    hvp(Hw, x₀, dw, p)
+    normHv = norm(Hv)
+    ad = prepare_gradient(prob, x₀, p)
+    y = similar(x₀)
+    function ∇f(α)
+        _checked_gradient!!(
+            _nan_gradient(geo, x₀), prob, first(retract!!(y, geo, x₀, dv, α)), p, ad)
+    end
+    product = _order_check(normHv, accuracy, 2) do h
+        G₊, G₋ = ∇f(h), ∇f(-h)
+        norm((G₊ .- G₋) ./ (2 * h) .- Hv), max(norm(G₊), norm(G₋), normHv)
+    end
+    scale = normHv * norm(dw) + norm(dv) * norm(Hw)
+    asymmetry = abs(dot(Hv, dw) - dot(dv, Hw))
+    HVPCheck(product, iszero(scale) ? zero(scale) : asymmetry / scale)
+end
