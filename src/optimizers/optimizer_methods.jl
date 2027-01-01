@@ -176,11 +176,11 @@ coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](
 The secant pairs, the memory, the restart and the test that keeps ``Q`` follow the rules of
 [`BFGS`](@ref), and the update also needs ``\gamma^TQ\gamma > 0``. On a
 [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), ``\gamma`` is a difference of
-derivatives, ``Q`` starts from the inverse ``M^{-1}`` of the metric, and a pair that fails a test resets
-``Q``. The transport changes the inner product there, and with `Cayley` the Wolfe conditions do not imply
-``\delta^T\gamma > 0``. The path depends on the section only where round-off in ``Q`` resets it. The
-docstring of `BFGS` has the details, and the manual page [Optimization Problems](@ref) derives the
-formulas.
+derivatives, ``Q`` starts from the inverse ``M^{-1}`` of the metric, and a pair that fails the curvature
+test or the cautious test resets ``Q``. The transport changes the inner product there, and with `Cayley`
+the Wolfe conditions do not imply ``\delta^T\gamma > 0``. The path depends on the section only where
+round-off in ``Q`` resets it. The docstring of `BFGS` has the details, and the manual page
+[Optimization Problems](@ref) derives the formulas.
 
 [`Optimizer`](@ref) takes a line search of its own and no `representation`, so it refuses a `DFP` that
 holds either.

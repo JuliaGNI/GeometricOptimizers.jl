@@ -12,6 +12,10 @@ the framework of `BFGS`: the gradient [`GeometricOptimizers.gradient_rep!`](@ref
 in the flattened coordinates of the lift, the [`curvature_is_usable`](@ref) test, the line search,
 the retraction and the restart, [`restart!(::LBFGSState)`](@ref).
 
+This page describes `LBFGS` in an [`Optimizer`](@ref). [Quasi-Newton methods](@ref) describes it in a solve
+of an [`OptimizationProblem`](@ref), which takes ``M^{-1}`` from a closed form and has other rules for a
+rejected pair on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref).
+
 ## The two-loop recursion
 
 Let ``(\delta_i, \gamma_i)``, ``i = k-m, \ldots, k-1``, be the stored pairs, ``\rho_i =

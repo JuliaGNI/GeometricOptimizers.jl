@@ -479,10 +479,12 @@ conditions.
 
 ### The range of the objective
 
-The tests solve eleven problems, on vectors, manifolds and a parameter tree, in `Float32` and
-`Float64`. `LBFGS` is tested on all of them with the objective multiplied by ``3 \cdot 10^{-8}`` and by
-``3 \cdot 10^{8}``. `BFGS` is tested on all of them at ``3 \cdot 10^{8}``, and at
-``3 \cdot 10^{-8}`` on the Rosenbrock function.
+The tests solve the eleven problems of the standard test set, on vectors, the Stiefel and the Grassmann
+manifold and a parameter tree, in `Float32` and `Float64`. `LBFGS` is tested on all of them with the
+objective multiplied by ``3 \cdot 10^{-8}`` and by ``3 \cdot 10^{8}``. `BFGS` is tested on all of them at
+``3 \cdot 10^{8}``, and at ``3 \cdot 10^{-8}`` on the Rosenbrock function. On the symplectic Stiefel and
+the biorthogonal manifold, the tests solve one problem each, with `LBFGS` at both scales and with `BFGS`
+at ``3 \cdot 10^{8}``.
 
 `BFGS` has a limit at a small scale. The inverse Hessian of ``\sigma{}f`` is that of ``f`` divided by
 ``\sigma``, so for a small ``\sigma`` the first matrix ``Q_0 = I`` is much smaller than the inverse
