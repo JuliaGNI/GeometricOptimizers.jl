@@ -5,7 +5,7 @@ using CommonSolve: CommonSolve
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, GeometricSolvers, Lift, MAXITERS, NONFINITE,
                            OptimizationOptions, STALLED, SUCCESS, step!!
-using LinearAlgebra: Diagonal, I, Symmetric, dot, eigvals, norm, svdvals, tr
+using LinearAlgebra: Diagonal, I, Symmetric, det, dot, eigvals, norm, svdvals, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Random, Xoshiro
 using Test
@@ -1183,25 +1183,44 @@ end
     end
 end
 
-# On these shapes a geodesic returns to its start after the norm 2π on a Stiefel manifold and π on a
-# Grassmann manifold. A search that can take such a step ends at a point that is not a minimiser. The
-# minimum is minus the sum of the singular values of C, or of the n largest eigenvalues of S. On
-# St(3, 3) the minimum depends on the component of the start, so the test takes the gradient there.
+# On these shapes a geodesic returns to its start — or, for an even objective on a Stiefel manifold,
+# to an equivalent antipodal point — at a multiple of π. A search that can take such a step ends at
+# a point that is not a minimiser. The linear minimum is minus the sum of the singular values of C
+# (with the smallest singular value negated on St(3, 3) when det(Y0) * det(C) < 0, because exp(A)
+# stays on the component of Y0), and the Rayleigh minimum is minus the sum of the n largest
+# eigenvalues of S.
 @testset "Geodesic solves on small manifolds, $T" for T in REAL_ELTYPES
     method = GradientMethod(; representation = Lift(; retraction = Geodesic()))
     linear = OptimizationProblem((Y, C) -> -dot(C, Y.A); gradient = (g, Y, C) -> g .= .-C)
     rayleigh = OptimizationProblem((Y, S) -> -dot(Y.A, S * Y.A);
         gradient = (g, Y, S) -> g .= -2 .* (S * Y.A))
 
-    @testset "Stiefel ($N, $n)" for (N, n) in ((3, 1), (3, 2), (3, 3))
+    @testset "Stiefel linear ($N, $n)" for (N, n) in ((3, 1), (3, 2), (3, 3))
         rng = Xoshiro(1)
         for _ in 1:20
             C = T.(10 .* randn(rng, N, n))
-            Y, status = solve(linear, rand(rng, StiefelManifold{T}, N, n), method, C)
+            Y0 = rand(rng, StiefelManifold{T}, N, n)
+            Y, status = solve(linear, Y0, method, C; rng)
             @test status.code === SUCCESS
             YᵀC = Y.A' * C
             @test norm(YᵀC - YᵀC') ≤ 10 * sqrt(eps(T)) * norm(C)
-            n < N && @test dot(C, Y.A) ≈ sum(svdvals(C)) rtol=100 * eps(T)
+            σ = svdvals(C)
+            expected = n < N ? sum(σ) :
+                       σ[1] + σ[2] + (det(Y0.A) * det(C) ≥ zero(T) ? σ[3] : -σ[3])
+            @test dot(C, Y.A) ≈ expected rtol=100 * eps(T)
+        end
+    end
+
+    @testset "Stiefel Rayleigh ($N, $n)" for (N, n) in ((2, 1), (3, 1), (3, 2))
+        rng = Xoshiro(1)
+        for _ in 1:20
+            S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))
+            Y0 = rand(rng, StiefelManifold{T}, N, n)
+            Y, status = solve(rayleigh, Y0, method, S; rng)
+            @test status.code === SUCCESS
+            @test dot(Y.A, S * Y.A)≈sum(eigvals(Symmetric(S))[(end - n + 1):end]) atol=100 *
+                                                                                       eps(T) *
+                                                                                       norm(S)
         end
     end
 
@@ -1209,7 +1228,8 @@ end
         rng = Xoshiro(1)
         for _ in 1:20
             S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))
-            Y, status = solve(rayleigh, rand(rng, GrassmannManifold{T}, N, n), method, S)
+            Y0 = rand(rng, GrassmannManifold{T}, N, n)
+            Y, status = solve(rayleigh, Y0, method, S; rng)
             @test status.code === SUCCESS
             @test dot(Y.A, S * Y.A)≈sum(eigvals(Symmetric(S))[(end - n + 1):end]) atol=100 *
                                                                                        eps(T) *

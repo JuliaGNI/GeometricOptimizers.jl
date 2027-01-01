@@ -337,8 +337,7 @@ end
             end
 
             # αmax on finite, zero and non-finite directions
-            longest = rep !== Lift(; retraction = Geodesic()) ? 2π :
-                      MT === StiefelManifold ? π : π / 2
+            longest = rep isa Lift && rep.retraction isa Geodesic ? π / 2 : 2π
             @test αmax(geo, pt1, ξ_dir)≈T(longest) / riemannian_norm(geo, pt1, ξ_dir) rtol=8 *
                                                                                            eps(T)
             @test αmax(geo, pt1, zero_vector(geo, pt1)) === T(Inf)
