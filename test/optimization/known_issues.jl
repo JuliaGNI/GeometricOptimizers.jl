@@ -1,7 +1,8 @@
-# Six solves that `Optimizer` reports as converged away from the minimiser or without the gradient test,
-# on the solve of an `OptimizationProblem`. The issues are 240 (a failed line search is invisible), 225
-# (a solve that diverges downhill), 153 (a search that finds no decrease), 154 (a small fixed step),
-# 155 (the gradient tolerance under an offset) and 235 (a start near the minimiser).
+# Seven solves in which `Optimizer` reports a convergence away from the minimiser or without the
+# gradient test, or does not converge, on the solve of an `OptimizationProblem`. The issues are 240 (a
+# failed line search is invisible), 225 (a solve that diverges downhill), 153 (a search that finds no
+# decrease), 154 (a small fixed step), 155 (the gradient tolerance under an offset), 234 (a start two
+# ulps from the standard one) and 235 (a start near the minimiser).
 
 using GeometricOptimizers
 using GeometricOptimizers: GeometricSolvers, LINESEARCH_FAILED, MAXITERS, STALLED, SUCCESS
@@ -18,8 +19,8 @@ function problem(f, g)
 end
 
 # The solve, with the norm of the gradient at its result computed here.
-function run_core(f, g, x₀; linesearch = nothing, kw...)
-    x, status = solve(problem(f, g), x₀, GradientMethod(; linesearch); kw...)
+function run_core(f, g, x₀; method = GradientMethod, linesearch = nothing, kw...)
+    x, status = solve(problem(f, g), x₀, method(; linesearch); kw...)
     @test x isa typeof(x₀)
     @test status.gnorm ≈ norm(g(x))
     converged = norm(g(x)) ≤ sqrt(eps(eltype(x))) * norm(g(x₀))
@@ -83,5 +84,24 @@ end
         @test abs(x[1]) ≤ 2 * sqrt(eps(T)) * T(a)
         # `run_core` asserts that the code is `SUCCESS` only where the gradient test holds
         run_core(f, g, T[a]; linesearch = GeometricSolvers.Backtracking())
+        for method in (BFGS, DFP, LBFGS)
+            _, status = run_core(f, g, T[a]; method)
+            @test (status.code, status.iterations) == (SUCCESS, 1)
+        end
+    end
+end
+
+@testset "K26: the starts within 3 ulps, $method" for method in (BFGS, DFP, LBFGS)
+    f(x) = 100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2
+    g(x) = [-400 * x[1] * (x[2] - x[1]^2) - 2 * (1 - x[1]), 200 * (x[2] - x[1]^2)]
+    near(a) = [nextfloat(Float32(a), k) for k in -3:3]
+    rosenbrock = problem(f, g)
+    for x₁ in near(-1.2), x₂ in near(1)
+
+        x, status = solve(
+            rosenbrock, [x₁, x₂], method(); g_reltol = 1e-5, max_iterations = 300)
+        @test x isa Vector{Float32}
+        @test status.code === SUCCESS
+        @test norm(g(x)) ≤ 1.01f-5 * norm(g([x₁, x₂]))
     end
 end
