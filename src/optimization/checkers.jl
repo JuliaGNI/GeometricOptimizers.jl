@@ -255,10 +255,18 @@ function _represent(geo::Union{LiftGeometry, AmbientGeometry}, pt, x, Ξ)
     gradient_rep!!(zero_vector(geo, pt), geo, pt, _lower(_metric(geo), x, Ξ))
 end
 
-# The size of the tangent array `Ξ` relative to that of `x`, in the metric for a manifold.
-_relative_size(geo::EuclideanGeometry, pt, x, Ξ) = norm(Ξ) / _leaf_size(geo, x)
-function _relative_size(geo::Union{LiftGeometry, AmbientGeometry}, pt, x, Ξ)
+# The norm of the tangent array `Ξ` at `pt`, in the metric for a manifold.
+_tangent_norm(::EuclideanGeometry, pt, x, Ξ) = norm(Ξ)
+function _tangent_norm(geo::Union{LiftGeometry, AmbientGeometry}, pt, x, Ξ)
     riemannian_norm(geo, pt, _represent(geo, pt, x, Ξ))
+end
+
+# Scale `B` in place to the norm `c`, without forming `n / c`.
+function _scale_leaf!(B, n, c)
+    iszero(n) && return B
+    B ./= n
+    c == one(c) || (B .*= c)
+    B
 end
 
 function _check_direction_leaf(x, Z)
@@ -290,11 +298,15 @@ _direction(geo, pt, x, direction, ::AbstractRNG) = _given_direction(geo, pt, x, 
 
 function _random_direction(geo, pt, x, rng::AbstractRNG)
     Ξ = _leafwise((_, a) -> _draw_tangent(a, rng), geo, x)
-    sizes = _leafwise(_relative_size, geo, pt, x, Ξ)
-    iszero(_reduce_leaves(max, sizes)) &&
+    norms = _leafwise(_tangent_norm, geo, pt, x, Ξ)
+    iszero(_reduce_leaves(max, norms)) &&
         throw(ArgumentError("the point has no tangent direction"))
+    sizes = _leafwise(_leaf_size, geo, x)
     # in place, which keeps the storage of a 0-dimensional or a structured array
-    _leafwise((_, B, s) -> iszero(s) ? B : B ./= s, geo, Ξ, sizes)
+    _leafwise((_, B, n, c) -> _scale_leaf!(B, n, c), geo, Ξ, norms, sizes)
+    iszero(_reduce_leaves(max, _leafwise((_, B) -> norm(B), geo, Ξ))) &&
+        throw(ArgumentError("the direction underflows to zero at the scale of the point"))
+    Ξ
 end
 
 function _given_direction(geo, pt, x, direction)
@@ -302,17 +314,30 @@ function _given_direction(geo, pt, x, direction)
     iszero(m) && throw(ArgumentError("a direction of zeros cannot be checked"))
     Z = _leafwise((_, a, B) -> _convert_direction(a, B, m), geo, x, direction)
     Ξ = _leafwise((_, a, B) -> _project(a, B), geo, x, Z)
-    s = _reduce_leaves(max, _leafwise(_relative_size, geo, pt, x, Ξ))
-    # where this passes, `s` is not 0: a direction without a tangent part is not tangent
-    _leafwise((_, a, B) -> _check_tangent(a, B, s), geo, x, Z)
-    _leafwise((_, B) -> B ./= s, geo, Ξ)
+    norms = _leafwise(_tangent_norm, geo, pt, x, Ξ)
+    sizes = _leafwise(_leaf_size, geo, x)
+    # The factor `λ = min_l (c_l / n_l)` scales the largest leaf to its own size without forming
+    # `n_l / c_l`, which overflows when `c_l` is small.
+    λ = _reduce_leaves(min, _leafwise((_, n, c) -> c / n, geo, norms, sizes))
+    # where this passes, `λ` is finite (unless `x` is not finite): a direction without a tangent part
+    # is not tangent
+    _leafwise((_, a, B) -> _check_tangent(a, B, λ), geo, x, Z)
+    _leafwise((_, B) -> B .*= λ, geo, Ξ)
+    iszero(_reduce_leaves(max, _leafwise((_, B) -> norm(B), geo, Ξ))) &&
+        throw(ArgumentError("the direction underflows to zero at the scale of the point"))
+    Ξ
 end
 
-# The defect is relative to the larger of the leaf `Z` and the size `s` of the whole direction, so a leaf
-# of rounding error beside another leaf passes.
-function _check_tangent(x, Z::AbstractArray{T}, s) where {T}
+# The defect is relative to the larger of the leaf `Z` and the size `1 / λ` of the whole direction, so a
+# leaf of rounding error beside another leaf passes.
+function _check_tangent(x, Z::AbstractArray{T}, λ) where {T}
     defect = _tangency_defect(x, Z)
-    size = max(norm(Z), s)
+    if λ < one(T)
+        defect *= λ
+        size = max(λ * norm(Z), one(T))
+    else
+        size = max(norm(Z), inv(λ))
+    end
     # at a point that is not finite, `size` is not finite either, so this does not raise
     defect > _geometric_tolerance(T) * size &&
         throw(ArgumentError(
@@ -488,7 +513,16 @@ function check_retraction(x, ξ; representation::Representation = Lift(),
         relative_norm(residuals) / h, normx, h * normΞ
     end
 
-    C = _leafwise((_, a, c) -> (Z = _draw(a, rng); Z ./= c), geo, x₀, sizes)
+    # A common power-of-two factor `γ ≤ 1` keeps `Z / c` from overflowing on small leaves while
+    # preserving the relative leaf weights `1 / c`.
+    cmin, cmax = _reduce_leaves(min, sizes), _reduce_leaves(max, sizes)
+    emin = exponent(cmin)
+    e = emin < 0 ?
+        min(0, fld(emin, 2) + cld(exponent(cmax), 2), emin + exponent(floatmax(T)) ÷ 2) :
+        0
+    γ = ldexp(one(T), e)
+    C = _leafwise(
+        (_, a, c) -> (Z = _draw(a, rng); e == 0 ? (Z ./= c) : (Z .*= γ / c)), geo, x₀, sizes)
     α = one(T) / 2
     s = slope(geo, pt, η, α, first(retract!!(trial, geo, pt, η, α)), C)
     ψ(β) = _storage_dot(geo, C, R(β))
@@ -550,7 +584,21 @@ function check_hvp(
         G₊, G₋ = ∇f(h), ∇f(-h)
         norm((G₊ .- G₋) ./ (2 * h) .- Hv), max(norm(G₊), norm(G₋), normHv), h * normHv
     end
-    scale = normHv * norm(dw) + norm(dv) * norm(Hw)
-    asymmetry = abs(dot(Hv, dw) - dot(dv, Hw))
-    HVPCheck(product, iszero(scale) ? zero(scale) : asymmetry / scale)
+    HVPCheck(product, _hvp_symmetry(Hv, dv, Hw, dw, normHv))
+end
+
+# Relative asymmetry `|⟨Hv, dw⟩ - ⟨dv, Hw⟩| / (‖Hv‖ ‖dw‖ + ‖dv‖ ‖Hw‖)`, scaled so extreme vector norms
+# do not overflow or underflow.
+function _hvp_symmetry(Hv, dv, Hw, dw, normHv)
+    nHw, ndv, ndw = norm(Hw), norm(dv), norm(dw)
+    sH, sd = max(normHv, nHw), max(ndv, ndw)
+    T = typeof(sH)
+    if !(isfinite(sH) && isfinite(sd))
+        return T(NaN)
+    elseif iszero(sH) || iszero(sd)
+        return zero(T)
+    end
+    scale = (normHv / sH) * (ndw / sd) + (ndv / sd) * (nHw / sH)
+    asymmetry = abs(dot(Hv / sH, dw / sd) - dot(dv / sd, Hw / sH))
+    iszero(scale) ? zero(scale) : asymmetry / scale
 end

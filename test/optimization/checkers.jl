@@ -555,6 +555,38 @@ end
           T[-norm(x₃(T)), 0, 0]
     @test _direction(geo, x₃(T), x₃(T), Int8[-128, 64, 0], Xoshiro(1)) ≈
           _direction(geo, x₃(T), x₃(T), [-2, 1, 0], Xoshiro(1))
+
+    # extreme small scales: `norm(Ξ) / norm(x)` would overflow `floatmax(T)`
+    tiny = zeros(T, 100)
+    tiny[1] = 2 * floatmin(T)
+    geo_tiny = geometry(tiny)
+    @test norm(_direction(geo_tiny, tiny, tiny, nothing, Xoshiro(1))) ≈ norm(tiny)
+    @test norm(_direction(geo_tiny, tiny, tiny, ones(T, 100), Xoshiro(1))) ≈ norm(tiny)
+    zero_grad = OptimizationProblem(
+        (x, p) -> sum(x); gradient = (g, x, p) -> (g .= 0; nothing))
+    @test !check_gradient(zero_grad, tiny; rng = Xoshiro(1)).passed
+    @test !check_gradient(zero_grad, tiny; direction = ones(T, 100)).passed
+    @test !check_hvp(SQUARES, tiny;
+        hvp = (Hv, x, v, p) -> (Hv .= T(10) .* v; nothing), rng = Xoshiro(1)).passed
+
+    sub = T[ldexp(floatmin(T), -10)]
+    @test !check_gradient(zero_grad, sub; direction = T[1]).passed
+    @test !check_gradient(zero_grad, sub; rng = Xoshiro(1)).passed
+
+    Y = frame(StiefelManifold, T)
+    tree_sub = NetworkParameters((Y = Y, a = sub))
+    tree_zero = OptimizationProblem(
+        (x, p) -> sum(x.a); gradient = (g, x, p) -> (g.Y .= 0; g.a .= 0; nothing))
+    @test !check_gradient(tree_zero, tree_sub; direction = (Y = Y.A, a = T[1])).passed
+    @test_throws r"^ArgumentError: the direction is not tangent" check_gradient(
+        tree_zero, tree_sub; direction = (Y = Y.A, a = sub))
+
+    deep = zeros(T, 1000)
+    deep[1] = nextfloat(zero(T))
+    @test_throws r"^ArgumentError: the direction underflows to zero" check_gradient(
+        zero_grad, deep; direction = ones(T, 1000))
+    @test_throws r"^ArgumentError: the direction underflows to zero" check_gradient(
+        zero_grad, deep; rng = Xoshiro(1))
 end
 
 @testset "check_retraction, $T" for T in REAL_ELTYPES
@@ -605,6 +637,20 @@ end
         @test count(seed -> check_retraction(x, d₃(T); rng = Xoshiro(seed)).passed,
             1:200) == 200
     end
+
+    # small normal and subnormal vectors: `Z ./ c` would overflow `floatmax(T)`
+    tiny = zeros(T, 100)
+    tiny[1] = 2 * floatmin(T)
+    check = check_retraction(tiny, ones(T, 100); rng = Xoshiro(6))
+    @test check.retraction.passed && check.slope.passed && check.passed
+    sub = T[ldexp(floatmin(T), -10)]
+    check = check_retraction(sub, T[1]; rng = Xoshiro(6))
+    @test check.retraction.passed && all(isfinite, check.slope.errors)
+    check = check_retraction(
+        NetworkParameters((Y = Y, a = tiny)), (Y = tangent(Y), a = tiny); rng = Xoshiro(6))
+    test_order(check.retraction, T, 2)
+    test_order(check.slope, T, 2)
+    @test check.passed === true
 end
 
 # One `OrderCheck` with the given verdict.
@@ -679,6 +725,22 @@ end
         gradient = (g, x, p) -> (g .= (T(1024) .+ sinh.(x)) .- T(1024); nothing))
     @test !check_hvp(rough, x; hvp = right!, rng = Xoshiro(7)).passed
     @test check_hvp(rough, x; hvp = right!, rng = Xoshiro(7), rtol = 1024 * eps(T)).passed
+
+    # extreme vector scales: unscaled symmetry products underflow to 0 or overflow to NaN
+    M = T[1 0.5; 0 1]
+    s_small = T === Float32 ? 2.0f0^-75 : 2.0^-600
+    check = check_hvp(SQUARES, T[s_small, 0]; v = T[1, 0], w = T[0, 1],
+        hvp = (Hv, x, v, p) -> write_product!(Hv, M, v))
+    @test check.product.passed
+    @test check.symmetry ≈ T(0.5) / (one(T) + sqrt(T(1.25)))
+    @test check.passed === false
+
+    s_large = T === Float32 ? 1.0f25 : 1e200
+    check = check_hvp(SQUARES, T[s_large, 0]; v = T[1, 1], w = T[1, 2],
+        hvp = (Hv, x, v, p) -> (Hv .= v; nothing))
+    @test check.product.passed
+    @test check.symmetry ≤ sqrt(eps(T))
+    @test check.passed === true
 end
 
 @testset "evaluations and parameters, $T" for T in REAL_ELTYPES
