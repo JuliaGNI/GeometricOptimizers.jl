@@ -473,6 +473,62 @@ if Metal.functional()
         end
     end
 
+    @testset "Quasi-Newton methods on the solve core run on Metal under allowscalar(false)" begin
+        T = Float32
+        allowscalar(false)
+        rng = Random.Xoshiro(701)
+        N, n = 8, 3
+        C_h = T.(randn(rng, N, n))
+        Y_h = rand(rng, StiefelManifold{T}, N, n)
+        Z_h = rand(rng, GrassmannManifold{T}, N, n)
+        v_h = T[1, -2, 3, -4]
+        d_h = T[1, 2, 3, 4]
+        problem(f, g!) = OptimizationProblem(f; gradient = g!)
+        procrustes = problem((Y, p) -> sum(abs2, Y.A .- p) / 2,
+            (g, Y, p) -> (g .= Y.A .- p; nothing))
+        euclidean = problem((x, p) -> sum(p .* x .^ 2) / 2 - sum(x),
+            (g, x, p) -> (g .= p .* x .- 1; nothing))
+        starts = (
+            ("vector", euclidean, v_h, MtlArray(v_h), d_h, MtlArray(d_h)),
+            ("Stiefel", procrustes, Y_h,
+                StiefelManifold(MtlArray(Y_h.A)), C_h, MtlArray(C_h)),
+            ("Grassmann", procrustes, Z_h, GrassmannManifold(MtlArray(Z_h.A)), C_h,
+                MtlArray(C_h)))
+        fixed = GeometricOptimizers.GeometricSolvers.Static(T(1e-2))
+        storage(x) = x isa AbstractVector ? x : x.A
+        for linesearch in (fixed, nothing),
+            (name, method) in (
+                ("BFGS", BFGS(; linesearch)), ("DFP", DFP(; linesearch)),
+                ("LBFGS", LBFGS(; memory = 3, linesearch)),
+                ("LBFGS Ambient", LBFGS(; linesearch, representation = Ambient())))
+
+            # the default search reaches the round-off floor after a few steps
+            max_iterations = linesearch === nothing ? 3 : 5
+            @testset "$name, $start, $linesearch" for (start, prob, x_h, x_d, p_h, p_d) in starts
+                host = init(prob, x_h, method, p_h;
+                    rng = Random.Xoshiro(17), max_iterations, g_reltol = 0)
+                device = init(prob, x_d, method, p_d;
+                    rng = Random.Xoshiro(17), max_iterations, g_reltol = 0)
+                ms = device.state.method_state
+                if method isa LBFGS
+                    tangents = [ms.S; ms.Y]
+                    @test all(
+                        v -> (v isa GeometricOptimizers.LiftVector ? v.v : v) isa
+                             MtlArray{T},
+                        tangents)
+                else
+                    @test all(a -> a isa MtlArray{T}, (ms.Q, ms.s, ms.y, ms.Qy))
+                end
+                y_h, _ = solve!(host)
+                y_d, status = solve!(device)
+                @test storage(y_d) isa MtlArray{T}
+                @test status isa GeometricOptimizers.OptimizationStatus{T}
+                @test status.iterations == max_iterations
+                @test norm(Array(storage(y_d)) - storage(y_h)) ≤ T(1e-3)
+            end
+        end
+    end
+
     @testset "First-order methods on the solve core run on Metal under allowscalar(false)" begin
         T = Float32
         allowscalar(false)

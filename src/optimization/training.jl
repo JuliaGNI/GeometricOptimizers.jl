@@ -291,7 +291,7 @@ zero gradient, because the loop has no stop test. Where the value, the gradient 
 finite, the code is `NONFINITE`, and the iterate, the state of the method, `iterations` and the epoch stay
 as they were; the next batch continues from there. The same holds for a new point on a
 [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) whose
-[`GeometricOptimizers.drift`](@ref) is 1 or more, for a step whose
+[`GeometricOptimizers.drift`](@ref) is 1 or more, for a gradient or a step whose
 [`GeometricOptimizers.riemannian_norm`](@ref) is `NaN`, and for a search whose slope or last trial is not
 finite. They also stay where the objective throws. In a status with the code `NONFINITE`, `stepnorm`
 is that of the last step taken (or zero after [`GeometricOptimizers.import_state!!`](@ref) until the

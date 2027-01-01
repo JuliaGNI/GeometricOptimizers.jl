@@ -70,8 +70,20 @@ end
     end
 end
 
+# A retraction of a caller, which has the two methods that `AbstractRetraction` asks for and no others. It
+# is the Cayley transform under another type.
+struct OwnRetraction <: GeometricOptimizers.AbstractRetraction end
+function GeometricOptimizers.retraction(
+        ::OwnRetraction, B::GeometricOptimizers.AbstractLieAlgHorMatrix)
+    GeometricOptimizers.retraction(Cayley(), B)
+end
+function GeometricOptimizers.retraction_differential(
+        ::OwnRetraction, B::GeometricOptimizers.AbstractLieAlgHorMatrix, α)
+    GeometricOptimizers.retraction_differential(Cayley(), B, α)
+end
+
 # The group element of a lift, its inverse, and the derivatives of both, from dense matrices.
-function dense_retraction(::Cayley, X, α)
+function dense_retraction(::Union{Cayley, OwnRetraction}, X, α)
     a = α / 2
     R, S = inv(I - a * X), inv(I + a * X)
     (R * (I + a * X), S * (I - a * X), X * R^2, -X * S^2)
@@ -94,7 +106,7 @@ function dense_move(Y::BiorthogonalManifold, λ, g, g⁻¹)
 end
 
 @testset "The retraction and its slope against dense matrices, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
-    R in (Cayley(), Geodesic())
+    R in (Cayley(), Geodesic(), OwnRetraction())
 
     rng = Xoshiro(41)
     points = Iterators.flatten((

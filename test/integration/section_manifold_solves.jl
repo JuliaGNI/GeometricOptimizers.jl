@@ -389,6 +389,10 @@ const PROJECTED = Lift(; retraction = Geodesic(ProjectedSkew()))
             (ScalarMomentAdam(; representation = Ambient()), (;), "`Lift()`"),
             (AdamWithEuclideanDecay(), (;), "`Adam`"),
             (FactoredStiefelAdam(), (;), "`ScalarMomentAdam`"),
+            (BFGS(), (;), "`GradientMethod`"),
+            (DFP(), (;), "`GradientMethod`"),
+            (LBFGS(), (;), "`GradientMethod`"),
+            (LBFGS(; representation = Ambient()), (;), "`GradientMethod`"),
             (GradientMethod(), (; reorthonormalize_every = 2),
             "`reorthonormalize_every = 0`"),
             (GradientMethod(; representation = PROJECTED), (;), "`Cayley()`"))
@@ -399,8 +403,9 @@ const PROJECTED = Lift(; retraction = Geodesic(ProjectedSkew()))
                     @test occursin("`$name`", message)
                     @test occursin(hint, message)
                 end
-                # the training loop has no option `reorthonormalize_every`
-                if isempty(options)
+                # the training loop has no option `reorthonormalize_every`, and refuses a quasi-Newton
+                # method for every start
+                if isempty(options) && !(method isa Union{BFGS, DFP, LBFGS})
                     message = refusal(() -> TrainingOptimizer(prob, x, method, G))
                     @test occursin("`$name`", message)
                     @test occursin(hint, message)
