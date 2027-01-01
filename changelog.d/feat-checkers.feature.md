@@ -1,0 +1,5 @@
+- **`check_gradient`, `check_retraction` and `check_hvp` test the derivatives that a caller supplies.** Each compares the supplied quantity with central differences, or with the geodesic, over the steps from 1 to the machine epsilon, and returns the errors, their order and a verdict `passed`. A failed check raises nothing.
+  - `check_gradient(prob, x, p)` tests the gradient of an `OptimizationProblem` at an array, a `StiefelManifold` or `GrassmannManifold` point, or a `NetworkParameters` tree of them, in `Lift` or `Ambient`.
+  - `check_retraction(x, ξ)` reads the order of a retraction against the geodesic of its metric, and tests its differential.
+  - `check_hvp(prob, x, p; hvp)` tests a Hessian-vector product and its symmetry, on arrays.
+  - The functions and the result types `OrderCheck`, `RetractionCheck` and `HVPCheck` are public and not exported. The new page "Checking Derivatives and Retractions" of the manual has the options, the limits and the derivations.

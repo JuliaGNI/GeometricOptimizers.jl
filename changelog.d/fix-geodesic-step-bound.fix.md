@@ -1,0 +1,2 @@
+- **Solves with `Lift(; retraction = Geodesic())` no longer stall on small manifolds.** The longest step of `solve`, `init` and `step!!` with a geodesic retraction has norm `π/2` on both `StiefelManifold` and `GrassmannManifold`, in place of `2π`. At multiples of `π`, a geodesic on spheres, `St(3, 2)`, `St(3, 3)` and small Grassmann manifolds can return to its start or land at an antipodal point where an even objective agrees in value and slope, so the line search takes the start for its best trial point. The bound for `Cayley()` does not change (closes #333).
+
