@@ -62,7 +62,8 @@ function _check_section_method(method, name)
     nothing
 end
 
-# Method-state lifecycle hooks. `GradientMethod` is stateless and uses the no-op defaults.
+# Method-state lifecycle hooks. `GradientMethod` has no memory and uses the no-op defaults, except that
+# its state on a `SectionGeometry` is the empty `(;)`.
 """
     init_method_state(method, geo, pt)
 

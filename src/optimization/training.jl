@@ -277,7 +277,9 @@ point. `f` and `gnorm` of the status therefore belong to the iterate before the 
 and `drift` to the step. The code is `MAXITERS`, also at a zero gradient, because the loop has no stop
 test. Where the value, the gradient or the new point is not finite, the code is `NONFINITE`, and the
 iterate, the state of the method, `iterations` and the epoch stay as they were; the next batch continues
-from there. They also stay where the objective throws. In a status with the code `NONFINITE`, `stepnorm`
+from there. The same holds for a new point on a [`SymplecticStiefelManifold`](@ref) or a
+[`BiorthogonalManifold`](@ref) whose [`GeometricOptimizers.drift`](@ref) is 1 or more. They also stay
+where the objective throws. In a status with the code `NONFINITE`, `stepnorm`
 is that of the last step taken (or zero after [`GeometricOptimizers.import_state!!`](@ref) until the
 next accepted step), and `drift` that of the iterate.
 
@@ -285,7 +287,7 @@ An `epoch` below 1, a schedule that gives no finite nonnegative number, and a `p
 that of the constructor raise an `ArgumentError` before the evaluation. The caller may edit the iterate
 between two steps; the moments of an edited manifold leaf start again. The next step takes up the edit
 before it reads the batch, so these moments start again also where that step returns `NONFINITE` or the
-objective throws.
+objective throws. An edit with a drift that the constructor refuses raises an `ArgumentError` there.
 """
 function step!!(opt::TrainingSolver, p, epoch::Union{Nothing, Integer} = nothing)
     (; solver) = opt
@@ -309,8 +311,8 @@ function step!!(opt::TrainingSolver, p, epoch::Union{Nothing, Integer} = nothing
     _training_status(state, code)
 end
 
-# Move `state` by `α` along its direction, or return `NONFINITE` and leave it where the new point is not
-# finite.
+# Move `state` by `α` along its direction, or return `NONFINITE` and leave it where `_finite_point`
+# refuses the new point.
 function _move!!(state, method, α)
     (; geo, pt, prev_pt, ξ) = state
     state.y, step = retract!!(state.y, geo, pt, ξ, α)

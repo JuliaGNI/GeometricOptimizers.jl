@@ -262,8 +262,9 @@ end
 
 Move `state` to the point at the step `α` along its direction, update `state.method_state` via
 [`GeometricOptimizers.update_method!!`](@ref) when `method` carries state, and return the
-`ReturnCode`: `SUCCESS`, or `NONFINITE` where the trial point, value, or gradient there is not
-finite, which leaves both the iterate and `state.method_state` as they were.
+`ReturnCode`: `SUCCESS`, or [`NONFINITE`](@ref GeometricOptimizers.NONFINITE) where the trial point,
+value, or gradient there is not finite or the trial point is too far from its manifold, which leaves
+both the iterate and `state.method_state` as they were.
 
 The value and the gradient of the trial at `α` become those of the new iterate, and what no trial has is
 evaluated. `φα` is the value at `α` where a search returned it, and `NaN` otherwise.

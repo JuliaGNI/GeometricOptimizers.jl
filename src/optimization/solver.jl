@@ -300,7 +300,8 @@ the caller changed in place; of what the objective reads; or of the iterate `sol
 the cost of one value and one gradient. The gradient there becomes the reference of the relative gradient
 test, and the count of stalled iterations starts again, because the values of two objectives do not
 compare. A caller that changed the objective alone passes `solver.p`. A `p` of another type than that of
-[`init`](@ref CommonSolve.init) raises an `ArgumentError`.
+[`init`](@ref CommonSolve.init), and a changed iterate with a drift that `init` refuses, raise an
+`ArgumentError`.
 """
 function step!!(solver::OptimizationSolver)
     (; state, method, options, prob) = solver

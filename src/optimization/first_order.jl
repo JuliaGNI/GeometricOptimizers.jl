@@ -106,7 +106,7 @@ function _nt_has_manifold(nt::NamedTuple)
     any(v -> v isa NamedTuple ? _nt_has_manifold(v) : _start_has_manifold(v), values(nt))
 end
 
-## `core_method`, `_method_representation`, and `_check_method_start`
+## `core_method`, `_method_representation`, `_check_section_method`, and `_check_own_start`
 
 function _adapt_linesearch(::Type{T}, ls, default) where {T}
     Adapt.adapt(ToEltype{T}(), ls === nothing ? default : ls)

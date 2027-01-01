@@ -445,8 +445,8 @@ _wrap_manifold(::BiorthogonalManifold, A::AbstractMatrix) = BiorthogonalManifold
     point(geo, x, rng::AbstractRNG = Random.default_rng())
 
 Create an internal point representation for `x` under `geo`, copying storage so `x` is never
-mutated. For [`GeometricOptimizers.LiftGeometry`](@ref), `rng` is threaded into
-[`GlobalSection`](@ref) without perturbing `Random.default_rng()`.
+mutated. For [`GeometricOptimizers.LiftGeometry`](@ref) and [`GeometricOptimizers.SectionGeometry`](@ref),
+`rng` is threaded into [`GlobalSection`](@ref) without perturbing `Random.default_rng()`.
 """
 function point(::EuclideanGeometry, x::AbstractArray, ::AbstractRNG = Random.default_rng())
     c = _storage_coordinates(x)
