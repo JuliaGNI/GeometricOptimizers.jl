@@ -93,6 +93,13 @@ end
     @test !comparison_row(QUADRATIC, m, T, 1e-2).reached
 end
 
+@testset "the drift of a row is that of the returned point, $T" for T in REAL_ELTYPES
+    # the start has orthonormal columns, so twice its frame gives YᵀY − I = 3I of size 3
+    m = stand_in((x₀, args...) -> outcome(2 * flat_storage(x₀)))
+    row = comparison_row(standard_problem("rayleigh_stiefel"), m, T, 1e-2)
+    @test row.drift ≈ 3 * sqrt(3) rtol = 100 * eps(T)
+end
+
 @testset "a start with measure 0 is reached, $T" for T in REAL_ELTYPES
     p = StandardProblem("stationary", T -> ones(T, 10), identity, QUADRATIC.f, QUADRATIC.g,
         QUADRATIC.fmin)
@@ -196,6 +203,12 @@ end
         @test row.drift ≤ 100 * eps(T)
         @test isfinite(row.time)
     end
+end
+
+@testset "GeometricOptimizers stops at the target, not at its default relative tolerance" begin
+    # the factor 1e-8 is below the default `g_reltol`, `sqrt(eps(Float64))` ≈ 1.5e-8
+    lbfgs = only(filter(m -> m.name == "LBFGS", PACKAGE_METHODS))
+    @test comparison_row(standard_problem("procrustes_stiefel"), lbfgs, Float64, 1e-8).reached
 end
 
 @testset "GeometricOptimizers gets the cap, $T" for T in REAL_ELTYPES
