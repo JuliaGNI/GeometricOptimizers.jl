@@ -140,7 +140,7 @@ end
 HessianAutodiff(F::OptimizerProblem, x) = HessianAutodiff(F.F, x)
 
 @doc raw"""
-    DFP
+    DFP(; linesearch = nothing, representation = nothing)
 
 The Davidon–Fletcher–Powell method, from [nocedal2006numerical](@cite): the direction is
 ``-Q\nabla{}f(x)`` for an approximate *inverse* Hessian ``Q``, updated from the secant pair
@@ -159,13 +159,52 @@ median ``\alpha`` well above 1 and is starved by a search that cannot exceed it.
 [`default_linesearch`](@ref): `DFP` converges under the default expanding `Backtracking`, and the
 note there says which `c₂` to pass with `StrongWolfe`.
 
-Takes no parameters: like every [`OptimizerMethod`](@ref) it only produces a direction, and how far
-the optimizer travels along it is the line search's business.
+Like every [`OptimizerMethod`](@ref) it only produces a direction, and how far the optimizer travels
+along it is the line search's business.
+
+# In a solve of an [`OptimizationProblem`](@ref)
+
+`linesearch` is `Static`, `Backtracking`, `Bisection` or `StrongWolfe` of GeometricSolvers, whose
+numbers the solve converts to the element type of its iterate. `nothing` stands for
+`StrongWolfe(; c₂ = 0.1, approximate = true)`. The step ``-\nabla{}f`` and the directions of `DFP` can
+be much too short, and the small `c₂` makes the search lengthen them.
+
+`representation` is `nothing` or [`GeometricOptimizers.Lift`](@ref) on a manifold, because ``Q`` needs
+coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](@ref) raises an
+`ArgumentError`.
+
+The secant pairs, the memory, the restart and the test that keeps ``Q`` follow the rules of
+[`BFGS`](@ref), and the update also needs ``\gamma^TQ\gamma > 0``. The manual page
+[Optimization Problems](@ref) derives the formulas.
+
+[`Optimizer`](@ref) takes a line search of its own and no `representation`, so it refuses a `DFP` that
+holds either.
+
+```jldoctest; setup = :(using GeometricOptimizers)
+julia> prob = OptimizationProblem((x, p) -> (x[1] - 1)^2 + 10 * (x[2] + 2)^2);
+
+julia> x, status = solve(prob, [0.0, 0.0], DFP());
+
+julia> status.code, round.(x; digits = 4)
+(GeometricSolvers.SUCCESS, [1.0, -2.0])
+```
 """
-struct DFP <: QuasiNewtonOptimizerMethod end
+struct DFP{
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    R <: Union{Nothing, Representation}
+} <: QuasiNewtonOptimizerMethod
+    linesearch::L
+    representation::R
+
+    function DFP(; linesearch = nothing, representation = nothing)
+        _check_core_linesearch(linesearch)
+        _check_core_representation(representation)
+        new{typeof(linesearch), typeof(representation)}(linesearch, representation)
+    end
+end
 
 @doc raw"""
-    BFGS
+    BFGS(; linesearch = nothing, representation = nothing)
 
 The Broyden–Fletcher–Goldfarb–Shanno method, from [nocedal2006numerical](@cite), and the default
 `algorithm` of [`Optimizer`](@ref). The direction is ``-Q\nabla{}f(x)`` for an approximate *inverse*
@@ -187,13 +226,62 @@ a Newton step, and accepts ``\alpha = 1`` on most of them. Both run on an `Abstr
 and the secant pair is taken in the horizontal lift, so nothing in the update needs a vector-valued
 point.
 
-Takes no parameters: like every [`OptimizerMethod`](@ref) it only produces a direction, and how far
-the optimizer travels along it is the line search's business.
+Like every [`OptimizerMethod`](@ref) it only produces a direction, and how far the optimizer travels
+along it is the line search's business.
+
+# In a solve of an [`OptimizationProblem`](@ref)
+
+`linesearch` is `Static`, `Backtracking`, `Bisection` or `StrongWolfe` of GeometricSolvers, whose
+numbers the solve converts to the element type of its iterate. `nothing` stands for
+`StrongWolfe(; approximate = true)`.
+
+`representation` is `nothing` or [`GeometricOptimizers.Lift`](@ref) on a manifold, because ``Q`` needs
+coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](@ref) raises an
+`ArgumentError`. In exact arithmetic the iterates on a [`StiefelManifold`](@ref) and a
+[`GrassmannManifold`](@ref) do not depend on the section.
+
+- The first step is ``-\nabla{}f``, with ``Q = I``. The solve holds one ``d\times{}d`` matrix for ``d``
+  intrinsic coordinates.
+- A pair is used only where ``\delta^T\gamma > 10^{-8}\|\delta\|\|\gamma\|``.
+- ``Q`` stays where ``g^TQg \geq \epsilon\|Q\|_F\|g\|^2``, with ``g = \nabla{}f`` and the machine
+  precision ``\epsilon``. Below that bound round-off can decide the direction, and the step sets
+  ``Q = I`` and uses ``-\nabla{}f``. The next pair in use then updates ``\theta{}I`` in place of ``I``,
+  with ``\theta = \delta^T\gamma / \gamma^T\gamma``. A zero gradient keeps ``Q``.
+- Where a line search along another direction than ``-\nabla{}f`` fails, ``Q`` becomes ``I`` and the step
+  searches once more, along ``-\nabla{}f``.
+- A change of a manifold leaf of the iterate by the caller resets ``Q``. A change of the parameters
+  by [`GeometricOptimizers.step!!`](@ref) does not.
+
+The manual page [Optimization Problems](@ref) derives the formulas.
+
+[`Optimizer`](@ref) takes a line search of its own and no `representation`, so it refuses a `BFGS` that
+holds either.
+
+```jldoctest; setup = :(using GeometricOptimizers)
+julia> prob = OptimizationProblem((x, p) -> (x[1] - 1)^2 + 10 * (x[2] + 2)^2);
+
+julia> x, status = solve(prob, [0.0, 0.0], BFGS());
+
+julia> status.code, round.(x; digits = 4)
+(GeometricSolvers.SUCCESS, [1.0, -2.0])
+```
 """
-struct BFGS <: QuasiNewtonOptimizerMethod end
+struct BFGS{
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    R <: Union{Nothing, Representation}
+} <: QuasiNewtonOptimizerMethod
+    linesearch::L
+    representation::R
+
+    function BFGS(; linesearch = nothing, representation = nothing)
+        _check_core_linesearch(linesearch)
+        _check_core_representation(representation)
+        new{typeof(linesearch), typeof(representation)}(linesearch, representation)
+    end
+end
 
 @doc raw"""
-    LBFGS(; memory = 10, initial = :scaled)
+    LBFGS(; memory = 10, initial = :scaled, linesearch = nothing, representation = nothing)
 
 Limited-memory [`BFGS`](@ref) [nocedal2006numerical; Section 7.2](@cite). It runs in the framework
 and the coordinates of `BFGS`: the same gradient [`GeometricOptimizers.gradient_rep!`](@ref), the same
@@ -242,20 +330,79 @@ iterations with `Geodesic` and in 253 to 284 with `Cayley`, `BFGS` in 222 to 223
 A pair is pushed only where [`curvature_is_usable`](@ref) holds, as `BFGS` updates ``Q`` only there;
 the oldest pair is dropped when `memory` pairs are held. [`restart!(::LBFGSState)`](@ref) empties the
 memory, as `restart!(::BFGSState)` resets ``Q``.
-"""
-struct LBFGS <: QuasiNewtonOptimizerMethod
-    memory::Int
-    initial::Symbol
 
-    function LBFGS(memory::Integer, initial::Symbol)
+# In a solve of an [`OptimizationProblem`](@ref)
+
+The sections above describe an [`Optimizer`](@ref). In a solve of an `OptimizationProblem`,
+`linesearch` is `Static`, `Backtracking`, `Bisection` or `StrongWolfe` of GeometricSolvers, whose
+numbers the solve converts to the element type of its iterate, and `nothing` stands for
+`StrongWolfe(; approximate = true)`.
+
+`representation` is [`GeometricOptimizers.Lift`](@ref), for which `nothing` stands, or
+[`GeometricOptimizers.Ambient`](@ref), which holds no section. In exact arithmetic the iterates on a
+[`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref) do not depend on the section, and
+`Lift(; retraction = Cayley())` and
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones. On
+`StiefelManifold`, `Lift(; retraction = Geodesic())` and `Ambient(; retraction = Geodesic())` agree in
+the same way.
+
+The pairs are tangent vectors, with the metric as their inner product, and ``M = I``. The solve
+holds `memory` pairs and the buffers of one more. The curvature test, the restart and a change of the
+iterate or of the parameters follow the rules of [`BFGS`](@ref), with an empty memory in place of
+``Q = I``. Where the direction does not descend, the step uses the negative gradient and the memory
+stays. A rejected pair changes neither the memory nor ``\theta``.
+
+With `Ambient`, each accepted step transports the stored pairs to the new point. Two more rules hold
+for a transport that changes the inner product, such as [`ProjectionTransport`](@ref):
+
+- a stored pair that fails the curvature test at the new point has no effect there;
+- a new pair also needs ``\delta^T\gamma \geq 10^{-4}\|\mathrm{grad} f(x_k)\|\|\delta\|^2``, the
+  cautious test of [li2001global](@cite) in the Riemannian form of
+  [huang2018riemannian](@cite). The constant ``10^{-4}`` is a choice of this package and not of these
+  papers.
+
+The manual page [Optimization Problems](@ref) derives the formulas.
+
+`Optimizer` takes a line search of its own and no `representation`, so it refuses an `LBFGS` that
+holds either.
+
+```jldoctest; setup = :(using GeometricOptimizers)
+julia> prob = OptimizationProblem((x, p) -> (x[1] - 1)^2 + 10 * (x[2] + 2)^2);
+
+julia> x, status = solve(prob, [0.0, 0.0], LBFGS(; memory = 5));
+
+julia> status.code, round.(x; digits = 4)
+(GeometricSolvers.SUCCESS, [1.0, -2.0])
+```
+"""
+struct LBFGS{
+    I,
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    R <: Union{Nothing, Representation}
+} <: QuasiNewtonOptimizerMethod
+    memory::Int
+    linesearch::L
+    representation::R
+
+    # Constant propagation carries a literal `initial` into the type.
+    Base.@constprop :aggressive function LBFGS(;
+            memory::Integer = 10, initial::Symbol = :scaled,
+            linesearch = nothing, representation = nothing)
         memory ≥ 1 || throw(ArgumentError("LBFGS needs `memory ≥ 1`, got $(memory)."))
         initial ∈ (:scaled, :bfgs) ||
             throw(ArgumentError("LBFGS takes `initial = :scaled` or `:bfgs`, got `:$(initial)`."))
-        new(memory, initial)
+        _check_core_linesearch(linesearch)
+        _check_core_representation(representation)
+        new{initial, typeof(linesearch), typeof(representation)}(
+            memory, linesearch, representation)
     end
 end
 
-LBFGS(; memory::Integer = 10, initial::Symbol = :scaled) = LBFGS(memory, initial)
+# `initial` is a type parameter, so that the method is `isbits`.
+@inline function Base.getproperty(method::LBFGS{I}, name::Symbol) where {I}
+    name === :initial ? I : getfield(method, name)
+end
+Base.propertynames(::LBFGS) = (:memory, :initial, :linesearch, :representation)
 
 # The range checks of method coefficients on `given` converted to `T`. Where the conversion takes
 # `given` out of its range, the message says so.
@@ -333,7 +480,7 @@ them.
 [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) do not depend on the section chosen for
 `Lift`.
 
-[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) take a line search of their own and do not accept
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` take a line search of their own and do not accept
 a `representation`, so they refuse a `GradientMethod` that holds either.
 """
 struct GradientMethod{
@@ -375,7 +522,7 @@ chosen for `Lift` in exact arithmetic, and `Lift(; retraction = Cayley())` agree
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`. On `StiefelManifold`,
 `Lift(; retraction = Geodesic())` agrees with `Ambient(; retraction = Geodesic())` in the same way.
 
-[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) take a line search of their own and do not accept
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` take a line search of their own and do not accept
 a `representation`, so they refuse a `MomentumMethod` that holds either.
 """
 struct MomentumMethod{
@@ -467,7 +614,7 @@ In a solve of an [`OptimizationProblem`](@ref), `linesearch = nothing` stands fo
 `GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
 [`GeometricOptimizers.Lift`](@ref)`()`. [`GeometricOptimizers.Ambient`](@ref) is refused on
 manifolds with an `ArgumentError`, because entrywise second moments require lift coordinates.
-[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse an `Adam` with non-`nothing`
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse an `Adam` with non-`nothing`
 `linesearch` or `representation`.
 """
 struct Adam{
@@ -529,7 +676,7 @@ whole matrix instead of one per coordinate. That is a reproduction of a publishe
 which of it and [`Adam`](@ref) reaches a lower loss depends on the objective, the step size and the
 number of steps.
 
-Under [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref), only a single `StiefelManifold{T}`
+Under [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)`, only a single `StiefelManifold{T}`
 solution is supported; ordinary arrays, `NamedTuple`s, Grassmann solutions and mixed parameter trees
 throw a `MethodError`. As for [`Adam`](@ref), the coefficients carry no element type of the
 parameters, and [`Optimizer`](@ref) converts them.
@@ -608,8 +755,8 @@ chosen for `Lift` in exact arithmetic, and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees with
 `Lift(; retraction = Cayley())`. On `StiefelManifold`, `Ambient(; retraction = Geodesic())` agrees
 with `Lift(; retraction = Geodesic())` in the same way. [`Optimizer`](@ref) and
-[`TrainingOptimizer`](@ref) refuse a `ScalarMomentAdam` with non-`nothing` `α_max`, `linesearch` or
-`representation`.
+[`TrainingOptimizer`](@ref)`(x; …)` refuse a `ScalarMomentAdam` with non-`nothing` `α_max`,
+`linesearch` or `representation`.
 """
 struct ScalarMomentAdam{
     T,
@@ -729,7 +876,7 @@ In a solve of an [`OptimizationProblem`](@ref), `linesearch = nothing` stands fo
 `GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
 [`GeometricOptimizers.Lift`](@ref)`()`. [`GeometricOptimizers.Ambient`](@ref) is refused on
 manifolds with an `ArgumentError`, and the iterates on manifolds depend on the section as in
-[`Adam`](@ref). [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse an
+[`Adam`](@ref). [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse an
 `AdamWithEuclideanDecay` with non-`nothing` `linesearch` or `representation`.
 """
 struct AdamWithEuclideanDecay{
@@ -971,7 +1118,7 @@ In a solve of an [`OptimizationProblem`](@ref), `FactoredStiefelAdam` runs on
 supporting [`ProjectionTransport`](@ref), [`DifferentiatedCayleyTransport`](@ref), and
 [`RotationTransport`](@ref)), with `linesearch = nothing` standing for
 `GeometricSolvers.Static(1e-3)`. It holds no [`GlobalSection`](@ref), so its iterates are
-section-free and left ``O(M)``-equivariant. [`TrainingOptimizer`](@ref) refuses a
+section-free and left ``O(M)``-equivariant. [`TrainingOptimizer`](@ref)`(x; …)` refuses a
 `FactoredStiefelAdam` with non-`nothing` `linesearch`.
 """
 struct FactoredStiefelAdam{
@@ -1147,32 +1294,48 @@ methods whose `update!(cache, state, gradient, method, x)` takes the method rath
 """
 const FirstOrderMethod = Union{GradientMethod, FirstOrderMethodWithState}
 
+"""
+    AbstractCompositeMethod
+
+A rule that gives each leaf of a parameter tree a method of its own. A subtype adds a method of
+`leafmethod(method, leaf)`, which returns the [`GeometricOptimizers.FirstOrderMethod`](@ref) of
+`leaf`. The training loop of an [`OptimizationProblem`](@ref) calls it once per leaf, when it is built,
+and reads nothing else of the rule.
+"""
+abstract type AbstractCompositeMethod end
+
 @doc raw"""
     CompositeMethod(; manifold, array)
 
 Two [`FirstOrderMethod`](@ref)s for a parameter set whose leaves are not all of one kind: `manifold`
 steps every [`Manifold`](@ref) leaf, and `array` every other leaf.
 
-[`ScalarMomentAdam`](@ref) is the case that needs it: it steps a single [`StiefelManifold`](@ref),
-because a *scalar* second moment pooled across a set means nothing. So a network with Stiefel
-weights beside ordinary `Matrix` and `Vector` leaves has no single method that covers it:
+[`ScalarMomentAdam`](@ref) is the case that needs it: under
+[`TrainingOptimizer`](@ref)`(x; …)` it steps a single [`StiefelManifold`](@ref), and no set with a
+*scalar* second moment pooled across it. For a network with Stiefel weights beside ordinary `Matrix`
+and `Vector` leaves, a composite gives every Stiefel leaf a scalar second moment of its own:
 
 ```julia
 CompositeMethod(; manifold = ScalarMomentAdam(), array = Adam())
 ```
 
 The split is by `Manifold` and not by `StiefelManifold`, so a `GrassmannManifold` leaf under
-`ScalarMomentAdam` is a `MethodError` when its cache is built. Any other method, or a composite, in
-either place is a `MethodError` at construction.
+`ScalarMomentAdam` is a `MethodError` when `TrainingOptimizer(x; …)` builds its cache. Any other
+method, or a composite, in either place is a `MethodError` at construction.
 
-A composite is for [`TrainingOptimizer`](@ref) on a parameter set. Every leaf gets a cache and a
-state of its own method, in the element type of the set, and moves exactly as it would under a
-`TrainingOptimizer` of its own; nothing is pooled across leaves. The leaves share the step size of
-each step. A composite is not an [`OptimizerMethod`](@ref), so [`Optimizer`](@ref) and
+A composite is for a training loop on a parameter set. Under [`TrainingOptimizer`](@ref)`(x; …)` every
+leaf gets a cache and a state of its own method, in the element type of the set, and moves exactly as
+it would under a `TrainingOptimizer` of its own; nothing is pooled across leaves. The leaves share the
+step size of each step. A composite is not an [`OptimizerMethod`](@ref), so [`Optimizer`](@ref) and
 [`solve!`](@ref), whose line search finds one step length for the direction of the whole set, do
 not take it.
+
+The training loop of an [`OptimizationProblem`](@ref), `TrainingOptimizer(prob, x₀, method, p)`, takes
+a composite as well. There a [`GrassmannManifold`](@ref) leaf under [`ScalarMomentAdam`](@ref) is
+stepped, and the start that a method refuses raises an `ArgumentError` that names the leaf.
 """
-struct CompositeMethod{M <: FirstOrderMethod, A <: FirstOrderMethod}
+struct CompositeMethod{M <: FirstOrderMethod, A <: FirstOrderMethod} <:
+       AbstractCompositeMethod
     manifold::M
     array::A
 end
@@ -1186,9 +1349,9 @@ leafmethod(method::CompositeMethod, ::AbstractArray) = method.array
 """
     default_step_size(method)
 
-The fixed step size a [`TrainingOptimizer`](@ref) takes for `method` if its `linesearch` keyword is
-not given: `1e-2` for [`GradientMethod`](@ref), [`MomentumMethod`](@ref) and
-[`DirectMomentum`](@ref), and
+The fixed step size a [`TrainingOptimizer`](@ref) takes for `method` if its keyword `linesearch`, or
+`step_size` for an [`OptimizationProblem`](@ref), is not given: `1e-2` for
+[`GradientMethod`](@ref), [`MomentumMethod`](@ref) and [`DirectMomentum`](@ref), and
 `DEFAULT_LEARNING_RATE = 1e-3` for the [`AdamFamily`](@ref), whose direction has a magnitude
 that does not depend on the gradient. That magnitude differs between the members: ``\\approx{}1``
 per component for [`Adam`](@ref), ``\\approx{}1`` in total for [`ScalarMomentAdam`](@ref) and
@@ -1198,7 +1361,8 @@ and per column of the horizontal part for [`FactoredStiefelAdam`](@ref), ``\\app
 therefore shorter than [`Adam`](@ref)'s.
 
 A [`CompositeMethod`](@ref) steps all of its leaves at one step size, so its default is the one its
-two methods agree on, and an `ArgumentError` asking for `linesearch` where they disagree.
+two methods agree on, and an `ArgumentError` asking for the keyword where they disagree. A method that
+is none of these has no default and raises an `ArgumentError`.
 """
 default_step_size(::Union{GradientMethod, MomentumMethod, DirectMomentum}) = 1.0e-2
 default_step_size(::AdamFamily) = DEFAULT_LEARNING_RATE
@@ -1209,8 +1373,12 @@ function default_step_size(method::CompositeMethod)
     η == η′ || throw(ArgumentError(
         "the two methods of a CompositeMethod, $(nameof(typeof(manifold))) and " *
         "$(nameof(typeof(array))), have different default step sizes, $(η) and $(η′); " *
-        "pass `linesearch`"))
+        "pass `linesearch`, or `step_size` to the training loop of an `OptimizationProblem`"))
     η
+end
+function default_step_size(method)
+    throw(ArgumentError(
+        "$(typeof(method)) has no default step size; pass one with the keyword `step_size`"))
 end
 
 function _check_old_core_fields(m)
@@ -1229,7 +1397,7 @@ end
 # The conversion `Optimizer` and `TrainingOptimizer` apply once, to the element type of the
 # parameters. A method without coefficients is returned as it is.
 change_precision(::Type, method::OptimizerMethod) = method
-function change_precision(::Type, method::GradientMethod)
+function change_precision(::Type, method::Union{GradientMethod, QuasiNewtonOptimizerMethod})
     _check_old_core_fields(method)
     method
 end
@@ -1337,8 +1505,15 @@ function Base.show(io::IO, alg::Newton)
     end
     print(io, ")")
 end
-Base.show(io::IO, alg::DFP) = print(io, "DFP")
-Base.show(io::IO, alg::BFGS) = print(io, "BFGS")
+function Base.show(io::IO, alg::Union{BFGS, DFP})
+    print(io, nameof(typeof(alg)))
+    alg.linesearch === nothing && alg.representation === nothing && return nothing
+    print(io, "(")
+    _show_core_options(io, alg, false)
+    print(io, ")")
+end
 function Base.show(io::IO, alg::LBFGS)
-    print(io, "LBFGS(memory = ", alg.memory, ", initial = :", alg.initial, ")")
+    print(io, "LBFGS(memory = ", alg.memory, ", initial = :", alg.initial)
+    _show_core_options(io, alg, true)
+    print(io, ")")
 end

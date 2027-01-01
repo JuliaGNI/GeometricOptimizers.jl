@@ -3,8 +3,8 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, AugmentedPade, Lift, NativePade, ProjectedSkew,
-                           Representation, ScaledSquaring, TaylorSeries, axpby!!,
-                           check_gradient, copy!!, copy_point!!, drift, geometry,
+                           Representation, ScaledSquaring, TaylorSeries,
+                           axpby!!, check_gradient, copy!!, copy_point!!, drift, geometry,
                            global_rep, gradient_rep!!, inner, keeps_inner, point,
                            reorthonormalize!!, retract!!, riemannian_norm, scale!!, slope,
                            solution!!, transport, transport!!, zero_vector, αmax,
@@ -1016,6 +1016,100 @@ end
         retract!!(y_bf_g, geo_bf_g, pt_bf_g, ξ_bf_g, BigFloat(0.1))
         sl_bf_g = slope(geo_bf_g, pt_bf_g, ξ_bf_g, BigFloat(0.1), y_bf_g, copy(Y_bf_g.A))
         @test sl_bf_g isa BigFloat && isfinite(sl_bf_g)
+    end
+end
+
+# A retraction and an exponential with no checks of their own, whose overflow reaches one column only.
+struct _SquaringRetraction <: GeometricOptimizers.AbstractRetraction end
+function GeometricOptimizers.retraction(
+        ::_SquaringRetraction, B::GeometricOptimizers.AbstractLieAlgHorMatrix)
+    Y = GeometricOptimizers.geodesic(zero(B))
+    Y.A[1, 1] += sum(abs2, B.B)
+    Y
+end
+struct _HugeExponential <: GeometricOptimizers.AbstractExponentialAlgorithm end
+function GeometricOptimizers.𝔄(X::AbstractMatrix, ::_HugeExponential)
+    W = zero(X)
+    W[1, 1] = iszero(X[end, 1]) ? 0 : floatmax(eltype(X))
+    W
+end
+
+@testset "Geodesic retract!! gives NaN where the exponential overflows, $T" for T in REAL_ELTYPES
+    algorithms = (ScaledSquaring(), NativePade(), AugmentedPade(), TaylorSeries(),
+        ProjectedSkew())
+    decades = T === Float32 ? (-4:2:38) : (-32:16:304)
+    # with the scales around `floatmax` and its square root, where a linear and a quadratic argument have
+    # finite entries whose sums overflow
+    scales = (T(10) .^ decades..., (T.(2.0 .^ (-4:4)) .* sqrt(floatmax(T)))...,
+        (floatmax(T) ./ (16, 8, 6, 5, 4, 2, 1))...)
+    for MT in (StiefelManifold, GrassmannManifold), n in (3, 6), algorithm in algorithms
+        Y = rand(Xoshiro(121), MT{T}, 7, n)
+        geo = geometry(Y, Lift(; retraction = Geodesic(algorithm)))
+        pt = point(geo, Y, Xoshiro(122))
+        ξ = zero_vector(geo, pt)
+        # entries of modulus 1, so that the scale is that of every entry of the lift
+        ξ.v .= ifelse.(isodd.(eachindex(ξ.v)), one(T), -one(T))
+        y = point(geo, Y, Xoshiro(122))
+        for s in scales
+            @test retract!!(y, geo, pt, ξ, s) === (y, nothing)
+            bad = all(isnan, y.Y.A) && all(isnan, y.λ)
+            @test bad || (all(isfinite, y.Y.A) && all(isfinite, y.λ))
+            # the argument of `ProjectedSkew` is linear in the lift, that of the others quadratic
+            if algorithm isa ProjectedSkew
+                s ≤ floatmax(T) / 1024 && @test !bad
+            else
+                s ≥ 4 * sqrt(floatmax(T)) && @test bad
+            end
+        end
+        for bad in (T(NaN), T(Inf), -T(Inf))
+            retract!!(y, geo, pt, ξ, bad)
+            @test all(isnan, y.Y.A) && all(isnan, y.λ)
+        end
+        # one entry of the point or of its complement that is not finite
+        for entries in (pt.Y.A, pt.λ)
+            kept = entries[1, 1]
+            entries[1, 1] = T(NaN)
+            retract!!(y, geo, pt, ξ, one(T))
+            @test all(isnan, y.Y.A) && all(isnan, y.λ)
+            entries[1, 1] = kept
+        end
+    end
+    Y = rand(Xoshiro(121), StiefelManifold{T}, 7, 3)
+    geo = geometry(Y, Lift(; retraction = Geodesic()))
+    pt = point(geo, Y, Xoshiro(122))
+    ξ = gradient_rep!!(zero_vector(geo, pt), geo, pt, T.(randn(Xoshiro(123), 7, 3)))
+    @test min_allocated(retract!!, point(geo, Y, Xoshiro(122)), geo, pt, ξ, T(0.25)) == 0
+end
+
+@testset "Lift retract!! gives NaN for a matrix that is finite in part, $T" for T in REAL_ELTYPES
+    Y = rand(Xoshiro(121), StiefelManifold{T}, 7, 3)
+    for (retraction, α) in ((_SquaringRetraction(), sqrt(floatmax(T))),
+        (Geodesic(_HugeExponential()), one(T)))
+        geo = geometry(Y, Lift(; retraction))
+        pt = point(geo, Y, Xoshiro(122))
+        y = point(geo, Y, Xoshiro(122))
+        ξ = zero_vector(geo, pt)
+        retract!!(y, geo, pt, ξ, one(T))
+        @test y.Y.A == pt.Y.A && y.λ == pt.λ
+        ξ.D.B .= 2
+        retract!!(y, geo, pt, ξ, α)
+        @test all(isnan, y.Y.A) && all(isnan, y.λ)
+        # the matrix of `_SquaringRetraction` does not show this entry
+        fill!(ξ.v, zero(T))
+        ξ.D.A.S[1] = T(NaN)
+        retract!!(y, geo, pt, ξ, one(T))
+        @test all(isnan, y.Y.A) && all(isnan, y.λ)
+    end
+    # a lift without coordinates
+    for retraction in (Cayley(), Geodesic())
+        Y₁ = StiefelManifold(T[1;;])
+        geo = geometry(Y₁, Lift(; retraction))
+        pt = point(geo, Y₁, Xoshiro(122))
+        y = point(geo, Y₁, Xoshiro(122))
+        retract!!(y, geo, pt, zero_vector(geo, pt), one(T))
+        @test y.Y.A == T[1;;]
+        retract!!(y, geo, pt, zero_vector(geo, pt), T(NaN))
+        @test all(isnan, y.Y.A)
     end
 end
 

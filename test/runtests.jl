@@ -69,10 +69,14 @@ const TESTS = [
         "Core: gradient method        " => "optimization/gradient.jl",
         "Core: first-order methods    " => "optimization/first_order.jl",
         "Core: first-order oracles    " => "optimization/first_order_oracles.jl",
+        "Core: quasi-Newton methods   " => "optimization/quasi_newton.jl",
         "Core: Newton                 " => "optimization/newton.jl",
         "Core: solver                 " => "optimization/solver.jl",
         "Core: known issues           " => "optimization/known_issues.jl",
-        "Core: held-out stopping      " => "optimization/heldout.jl"
+        "Core: held-out stopping      " => "optimization/heldout.jl",
+        "Core: schedules              " => "optimization/schedules.jl",
+        "Core: training loop          " => "optimization/training.jl",
+        "Core: training state         " => "optimization/training_state.jl"
     ],
     "quality" => [
         "Aqua: piracy and compat      " => "quality/aqua.jl",
@@ -95,7 +99,8 @@ const TESTS = [
         "device solve!                " => "integration/device_solve.jl",
         "device least squares         " => "integration/device_least_squares.jl",
         "first-order backends         " => "integration/first_order_backends.jl",
-        "Core: solver backends        " => "integration/solver_backends.jl"
+        "Core: solver backends        " => "integration/solver_backends.jl",
+        "Core: training backends      " => "integration/training_backends.jl"
     ],
     "optimizers" => [
         "Optimizers                   " => "integration/optimizer_tests.jl",
