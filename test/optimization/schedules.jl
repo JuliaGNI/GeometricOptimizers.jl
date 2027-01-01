@@ -39,6 +39,9 @@ end
     for t in (0, 6, 100)
         @test_throws r"^ArgumentError: the schedule index .* is outside 1:5" s(t)
     end
+    for t in (false, true)
+        @test_throws r"^ArgumentError: t must be a real number, not a Bool" s(t)
+    end
 end
 
 @testset "what LinearDecay refuses" begin
@@ -52,7 +55,8 @@ end
     @test_throws r"^ArgumentError: warmup must be a real number, not a Bool" LinearDecay(;
         η = 1, n = 2, warmup = true)
     for n in (0, -3, typemax(Int))
-        @test_throws r"^ArgumentError: n must be at least 1" LinearDecay(; η = 1, n)
+        @test_throws r"^ArgumentError: n must satisfy 1 ≤ n < typemax\(Int\)" LinearDecay(;
+            η = 1, n)
     end
     for warmup in (-1, 3)
         @test_throws r"^ArgumentError: warmup must satisfy" LinearDecay(; η = 1, n = 2, warmup)

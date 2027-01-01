@@ -54,7 +54,8 @@ struct LinearDecay{T <: AbstractFloat}
         _check_not_bool("n", n)
         _check_not_bool("warmup", warmup)
         # `n + 1` is formed in `Int`
-        1 ≤ n < typemax(Int) || throw(ArgumentError("n must be at least 1, got $(n)"))
+        1 ≤ n < typemax(Int) ||
+            throw(ArgumentError("n must satisfy 1 ≤ n < typemax(Int), got $(n)"))
         0 ≤ warmup ≤ n ||
             throw(ArgumentError("warmup must satisfy 0 ≤ warmup ≤ n = $(n), got $(warmup)"))
         new{T}(T(η), Int(n), Int(warmup))
@@ -66,6 +67,7 @@ function LinearDecay(; η::Real, n::Integer, warmup::Integer = 0)
 end
 
 function (s::LinearDecay{T})(t::Integer) where {T}
+    _check_not_bool("t", t)
     (; η, n, warmup) = s
     1 ≤ t ≤ n || throw(ArgumentError(
         "the schedule index $(t) is outside 1:$(n), the horizon of this `LinearDecay`"))
