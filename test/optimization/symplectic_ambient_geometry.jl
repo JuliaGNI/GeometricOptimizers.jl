@@ -11,22 +11,15 @@ using GeometricOptimizers: Ambient, AmbientGeometry, Lift, MAXITERS, NONFINITE, 
                            zero_vector, αmax, _alloc_point_like, _checked_step_factor!,
                            _finite_point
 using GeometricOptimizers.GeometricSolvers: Static
-using GPUArraysCore: allowscalar
-using JLArrays: JLArray
 using LinearAlgebra: I, dot, eigvals, norm, opnorm
-using NeuralNetworkParameters: NetworkParameters, params
+using NeuralNetworkParameters: NetworkParameters
 using Test
 
 include("../helpers/allocations.jl")
 include("../helpers/eltypes.jl")
-include("../helpers/jlarray_lu.jl")
 include("../helpers/symplectic_points.jl")
 include("../helpers/section_fixtures.jl")
-
-const RETRACTIONS = (Cayley(), Geodesic())
-# The transports that go with a retraction.
-transports(::Geodesic) = (RotationTransport(), ProjectionTransport())
-transports(::Cayley) = (transports(Geodesic())..., DifferentiatedCayleyTransport())
+include("../helpers/symplectic_ambient_fixtures.jl")
 
 # The geometry of `U`, its point, and the gradient there of the loss `⟨G, U⟩`.
 function at(U, G; kwargs...)
@@ -321,14 +314,6 @@ end
     @test status.code === NONFINITE && status.iterations == 0 && x.A == U.A
 end
 
-# The three methods with the step length 1/50.
-function methods_with(representation, T)
-    linesearch = Static(T(1 / 50))
-    (GradientMethod(; linesearch, representation),
-        MomentumMethod(; α = T(1 / 2), linesearch, representation),
-        ScalarMomentAdam(; linesearch, representation))
-end
-
 @testset "20 steps of `Ambient` and `Lift`, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
     R in RETRACTIONS
 
@@ -473,19 +458,6 @@ end
     @test status.f isa Float16 && status.code === MAXITERS
 end
 
-# A Stiefel leaf, a symplectic leaf and a vector, each with the loss of its distance to a target.
-array(x::Manifold) = x.A
-array(x) = x
-tree_loss(x, p) = sum(k -> sum(abs2, array(x[k]) .- p[k]) / 2, keys(p))
-tree_gradient!(g, x, p) = foreach(k -> g[k] .= array(x[k]) .- p[k], keys(p))
-const TREE = OptimizationProblem(tree_loss; gradient = tree_gradient!)
-function tree_start(::Type{T}; seed = 46) where {T}
-    rng = Xoshiro(seed)
-    St = StiefelManifold(T.(rand(rng, StiefelManifold{Float64}, 6, 2).A))
-    x = NetworkParameters((; St, Sp = symplectic_draw(rng, T, 8, 2), w = T.(randn(rng, 3))))
-    (x, (; St = T.(randn(rng, 6, 2)), Sp = T.(randn(rng, 8, 2)), w = T.(randn(rng, 3))))
-end
-
 @testset "A tree and its training loop, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
     R in RETRACTIONS
 
@@ -513,40 +485,6 @@ end
         by_lift = make(Lift(; retraction = R))
         run!(by_lift, 1:20)
         @test near(whole.solver.state.x.Sp.A, by_lift.solver.state.x.Sp.A)
-    end
-end
-
-# The stand-in has an `lu!` and no Cholesky factorisation, so that one has to be taken on the host.
-allowscalar(false)
-on_device(x::Manifold) = typeof(x).name.wrapper(JLArray(x.A))
-on_device(x::NetworkParameters) = NetworkParameters(map(on_device, params(x)))
-on_device(x::NamedTuple) = map(on_device, x)
-on_device(x::AbstractArray) = JLArray(x)
-
-@testset "A `JLArray` and the host, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
-    R in RETRACTIONS
-
-    x, p = tree_start(T)
-    # the first method has the default search, which evaluates the slope at trials
-    for transport in transports(R),
-        method in (GradientMethod(; representation = Ambient(; retraction = R, transport)),
-            methods_with(Ambient(; retraction = R, transport), T)...)
-
-        # the tree calls the same kernels, so one transport covers it
-        cases = ((DISTANCE, x.Sp, p.Sp), (TREE, x, p))
-        for (prob, start, q) in (transport isa RotationTransport ? cases : cases[1:1])
-            point(s) = s.state.x isa Manifold ? s.state.x.A : s.state.x.Sp.A
-            host = init(prob, start, method, q)
-            device = init(prob, on_device(start), method, on_device(q))
-            for _ in 1:5
-                a, b = step!!(host), step!!(device)
-                @test a.code === b.code && near(b.gnorm, a.gnorm) &&
-                      near(b.stepnorm, a.stepnorm)
-            end
-            @test point(device) isa JLArray{T, 2}
-            @test near(Array(point(device)), point(host))
-            @test norm(point(host) - x.Sp.A) > 1e-3
-        end
     end
 end
 

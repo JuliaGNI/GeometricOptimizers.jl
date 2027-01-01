@@ -102,7 +102,8 @@ const TESTS = [
         "device least squares         " => "integration/device_least_squares.jl",
         "first-order backends         " => "integration/first_order_backends.jl",
         "Core: solver backends        " => "integration/solver_backends.jl",
-        "Core: training backends      " => "integration/training_backends.jl"
+        "Core: training backends      " => "integration/training_backends.jl",
+        "Core: symplectic backends    " => "integration/symplectic_ambient_backends.jl"
     ],
     "optimizers" => [
         "Optimizers                   " => "integration/optimizer_tests.jl",

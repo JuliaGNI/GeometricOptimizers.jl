@@ -751,8 +751,8 @@ if Metal.functional()
         end
     end
 
-    # A symplectic point and a tree with one in `Ambient`, as in the `JLArray` case of
-    # `optimization/symplectic_ambient_geometry.jl`. Its Cholesky factor and its eigenvalues are
+    # A symplectic point and a tree with one in `Ambient`, as with `JLArray` in
+    # `integration/symplectic_ambient_backends.jl`. Its Cholesky factor and its eigenvalues are
     # computed on the host.
     @testset "A symplectic point in `Ambient` runs on Metal, $(nameof(typeof(retraction))), $N × $n" for retraction in (
             Cayley(), Geodesic()),
