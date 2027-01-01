@@ -8,8 +8,9 @@ functions and an automatic-differentiation backend, and no array, parameter or c
 
 - `f(x, p)` returns the value, which is converted to the element type of `x`.
 - `gradient(g, x, p)` writes the Euclidean gradient at `x` into `g`. Its return value is not read.
-  On a manifold, `g` is a plain matrix of the shape of `x.A`; on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree, `g` is a `NetworkParameters` of plain arrays with
-  the same keys. `gradient` can also be a backend of `ADTypes`, which differentiates `f` through
+  On a manifold, `g` is a plain matrix of the shape of `x.A`; on a
+  [`NeuralNetworkParameters.NetworkParameters`](@extref) tree, `g` is a `NetworkParameters` of plain
+  arrays with the same keys. `gradient` can also be a backend of `ADTypes`, which differentiates `f` through
   `DifferentiationInterface`.
 - `value_and_gradient(g, x, p)` writes the Euclidean gradient into `g` and returns the value, for an
   objective whose value and gradient share their work, such as one with a reverse-mode gradient.
@@ -20,9 +21,11 @@ functions and an automatic-differentiation backend, and no array, parameter or c
   `ArgumentError`. A method that needs no Hessian ignores `hessian`.
 
 With neither `gradient` nor `value_and_gradient` the gradient comes from `AutoForwardDiff()`, which
-supports starts on the host, arrays and points of the four manifolds alike. A start on a device needs a
-device-compatible gradient, and a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree has no
-automatic gradient and needs `gradient` or `value_and_gradient` as a function.
+supports starts on the host: arrays, and points of a [`StiefelManifold`](@ref), a
+[`GrassmannManifold`](@ref), a [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref). A
+start on a device needs a device-compatible gradient, and a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree has no automatic gradient and needs
+`gradient` or `value_and_gradient` as a function.
 
 `f`, `gradient`, `value_and_gradient` and `hessian` are functions of their arguments. A solve keeps the
 value and the gradient at its iterate and does not evaluate them again there, so a caller that changes
