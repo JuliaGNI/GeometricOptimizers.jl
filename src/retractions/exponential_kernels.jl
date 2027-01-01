@@ -47,8 +47,8 @@ The ``[6/6]`` Padé approximant with the denominator applied by one LAPACK LU fa
     `getrf!` and `getrs!` take a host `StridedMatrix` of a `LinearAlgebra.BlasFloat` element type,
     that is `Float32`, `Float64`, `ComplexF32` or `ComplexF64`. A `Float16` or a `BigFloat`
     argument has no method. A device array is no host array either: on a `JLArray` with scalar
-    indexing forbidden, `getrf!` fails in the entry-by-entry finiteness check it makes before the
-    call to LAPACK.
+    indexing forbidden, `getrf!` fails in its finiteness check where that check reads entry by
+    entry, and otherwise at the pointer that LAPACK takes.
     [`TaylorKernel`](@ref) and
     [`PadeNewtonSchulz`](@ref) are the portable two.
 
