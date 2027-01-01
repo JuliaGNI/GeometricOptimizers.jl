@@ -160,11 +160,12 @@ descends for every ``g \neq 0``, whatever the signs of the ``\lambda_i``:
 g^T s = -\sum_i \frac{(v_i^T g)^2}{d_i} \leq -\frac{\|g\|^2}{\max_j |\lambda_j|} < 0 .
 ```
 
-Along an eigenvector of negative curvature the step has the length of the Newton step and the opposite
-sign, so it leads away from a saddle point. The lower bound on ``d_i`` is relative, so the step does not
-change when `f` is scaled. A zero Hessian gives ``s = -g``. Where all ``\lambda_i`` are at least
-``\sqrt{\varepsilon} \max_j |\lambda_j|``, the step is the Newton step, with its local convergence. Each
-step needs an eigenvalue decomposition of an ``n \times n`` matrix for ``n`` unknowns.
+Along an eigenvector of negative curvature the step has the opposite sign of the Newton step, so it
+leads away from a saddle point, and the same length where the lower bound on ``d_i`` is not active. That
+bound is relative, so the step does not change when `f` is scaled. A zero Hessian gives ``s = -g``. Where
+all ``\lambda_i`` are at least ``\sqrt{\varepsilon} \max_j |\lambda_j|``, the step is the Newton step,
+with its local convergence. Each step needs an eigenvalue decomposition of an ``n \times n`` matrix for
+``n`` unknowns.
 
 The Hessian of this objective is indefinite at the start, near the saddle point ``(0, 0)``. The
 minimisers are ``(0, \pm 1)``:

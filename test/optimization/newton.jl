@@ -387,6 +387,9 @@ end
             @test_throws r"^ArgumentError: Newton optimizes an AbstractVector only" init(
                 square, x₀, method)
         end
+        # the message names the type of the start
+        @test_throws Regex("^ArgumentError: Newton optimizes .*, not a Matrix\\{$T\\}\$") init(
+            square, ones(T, 2, 2), method)
         @test_throws r"^ArgumentError: Newton runs on the host" init(
             square, JLArray(ones(T, 2)), method)
         # a start that is no `Vector`

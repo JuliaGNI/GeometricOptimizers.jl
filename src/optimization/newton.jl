@@ -16,7 +16,7 @@ end
 function _check_method_start(method::Newton, x₀)
     x₀ isa AbstractVector || throw(ArgumentError(
         "Newton optimizes an AbstractVector only, because it builds the Hessian with respect to " *
-        "the entries of a vector, not a $(nameof(typeof(x₀)))"))
+        "the entries of a vector, not a $(typeof(x₀))"))
     _geo_backend(similar(x₀, 0)) isa CPU || throw(ArgumentError(
         "Newton runs on the host, where `AutoForwardDiff` builds its Hessian, and the start is a " *
         "$(nameof(typeof(x₀)))"))

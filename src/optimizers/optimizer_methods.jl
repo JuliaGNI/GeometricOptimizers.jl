@@ -94,9 +94,10 @@ Hessian that is not finite ends the solve with [`GeometricOptimizers.NONFINITE`]
   not hold; the solve then ends with [`GeometricOptimizers.LINESEARCH_FAILED`](@ref) at the iterate.
 
 For a strongly convex `f` with a Lipschitz continuous Hessian, the first two converge locally
-quadratically where the line search accepts the unit step, and the third one superlinearly with the order
-3/2. For a convex `f` with bounded sublevel sets whose Hessian has the Lipschitz constant ``2H``, the
-third one converges globally with ``f(x_k) - \min f = O(1/k^2)`` [mishchenko2023regularized](@cite).
+quadratically where the line search accepts the unit step, the second one only where no eigenvalue is
+raised to its lower bound, and the third one superlinearly with the order 3/2. For a convex `f` with
+bounded sublevel sets whose Hessian has the Lipschitz constant ``2H``, the third one converges globally
+with ``f(x_k) - \min f = O(1/k^2)`` [mishchenko2023regularized](@cite).
 
 `linesearch` is a line search of GeometricSolvers, whose numbers the solve converts to the element type of
 its iterate, and `nothing` stands for `StrongWolfe(; approximate = true)`. Any other object raises an
