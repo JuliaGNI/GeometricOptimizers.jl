@@ -798,9 +798,10 @@ if Metal.functional()
     # which magnifies their rounding. Over 10 steps from six starts, the largest relative difference of a
     # loss, a step or a leaf is `1.2e-6` with `StochasticArmijo` and `2e-7` with `StochasticPolyak`. The
     # bound `1e-5` leaves a margin for another device.
+    isdefined(@__MODULE__, :MIXED) ||
+        include(joinpath(@__DIR__, "..", "helpers", "training_fixtures.jl"))
     @testset "a mixed composite tree trains on Metal with $(nameof(typeof(rule))) and matches the host" for rule in (
         StochasticPolyak(; α_max = 1e-1), StochasticArmijo(; α_max = 1))
-        include(joinpath(@__DIR__, "..", "helpers", "training_fixtures.jl"))
         T = Float32
         allowscalar(false)
         build(place) = TrainingOptimizer(MIXED, mixed_tree(T; place),

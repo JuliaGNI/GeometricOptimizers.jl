@@ -432,10 +432,10 @@ The test holds where ``1 - L\alpha/2 \geq c``. So every ``\alpha \leq 2(1 - c)/L
 assume **interpolation**, here that ``\nabla f(w_*) = 0`` implies ``\nabla f_i(w_*) = 0`` for every ``i``, and
 that each ``f_i`` is convex and ``L_i``-smooth.
 
-- Theorem 1: for a ``\mu``-strongly convex ``f`` and ``c = 1/2``,
+- Theorem 1: where each ``f_i`` is ``\mu_i``-strongly convex with ``\mu_i \geq 0``, mean
+  ``\bar\mu = \frac1n\sum_i \mu_i > 0``, and ``c = 1/2``,
   ``\mathbb{E}\lVert w_T - w_* \rVert^2 \leq \max(1 - \bar\mu/L_{\max},\, 1 - \bar\mu\,\eta_{\max})^T
-  \lVert w_0 - w_* \rVert^2``, where ``\bar\mu`` is the mean of the strong-convexity constants of the
-  ``f_i``.
+  \lVert w_0 - w_* \rVert^2``.
 - Theorem 2: for ``c > 1/2`` and the mean ``\bar w_T`` of ``w_1, \ldots, w_T``,
   ``\mathbb{E}[f(\bar w_T) - f(w_*)] \leq \frac{c\,\max(L_{\max}/(2(1 - c)),\, 1/\eta_{\max})}{(2c - 1)\,T}
   \lVert w_0 - w_* \rVert^2``.

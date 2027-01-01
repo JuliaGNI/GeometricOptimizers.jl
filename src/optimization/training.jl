@@ -260,6 +260,13 @@ function _method_αmax(state, m::LeafMethods)
     cap[]
 end
 
+# The largest cap of all leaves: a finite upper bound where every leaf has a cap.
+function _max_method_αmax(state, m::LeafMethods)
+    cap = Ref(zero(state.f))
+    _foreach_leaf((s, mᵢ) -> (cap[] = max(cap[], _method_αmax(s, mᵢ))), state, m)
+    cap[]
+end
+
 # Shorten the direction of each method whose step `α` is above its cap.
 function _cap_direction!!(state, method, α)
     cap = _method_αmax(state, method)
@@ -268,6 +275,16 @@ function _cap_direction!!(state, method, α)
 end
 function _cap_direction!!(state, m::LeafMethods, α)
     _foreach_leaf((s, mᵢ) -> _cap_direction!!(s, mᵢ, α), state, m)
+end
+
+# Move `state` by `α`, capping a single method directly and scaling only leaves below the tree's bound.
+function _take_capped_step!!(state, method, α)
+    _move!!(state, method, min(α, _method_αmax(state, method)))
+end
+function _take_capped_step!!(state, method::LeafMethods, α)
+    α_eff = min(α, _max_method_αmax(state, method))
+    _cap_direction!!(state, method, α_eff)
+    _move!!(state, method, α_eff)
 end
 
 ## The step

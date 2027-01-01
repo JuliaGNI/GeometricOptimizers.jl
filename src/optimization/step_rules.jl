@@ -161,8 +161,7 @@ Move the iterate of the training loop `opt` along the direction that its state h
 """
 function _take_step!!(opt, α::AbstractFloat, _)
     (; state, method) = opt.solver
-    _cap_direction!!(state, method, α)
-    _move!!(state, method, α)
+    _take_capped_step!!(state, method, α)
 end
 
 function _take_step!!(opt, rule::StochasticPolyak, p)

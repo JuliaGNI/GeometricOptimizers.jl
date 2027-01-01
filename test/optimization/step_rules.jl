@@ -132,6 +132,45 @@ end
     @test status.f_calls == 2
 end
 
+@testset "a capped method with an unbounded or overflowing Polyak step, $T" for T in REAL_ELTYPES
+    Y = StiefelManifold(T[1 0; 0 1; 0 0; 0 0])
+    prob = OptimizationProblem((M, p) -> one(T) + p * M.A[3, 1];
+        gradient = (g, M, p) -> (g .= 0; g[3, 1] = p; nothing))
+    p_inf = T === Float32 ? T(1.0f-20) : T(1e-160)
+    # `_polyak_step` overflows to `Inf`; a single capped method takes its capped step instead of `NONFINITE`
+    for method in (FactoredStiefelAdam(), ScalarMomentAdam(; α_max = one(T)))
+        opt = build(prob, Y, p_inf, SP(; α_max = Inf); method)
+        status = step!!(opt, p_inf)
+        @test status.code === MAXITERS && status.iterations == 1
+        @test status.stepnorm > zero(T) && iterate(opt).A != Y.A
+        cap = _method_αmax(opt.solver.state, opt.solver.method)
+        @test isfinite(cap)
+        @test status.stepnorm ≈ cap * norm(opt.solver.state.ξ) rtol = 8 * eps(T)
+    end
+    # a finite Polyak step large enough that `cap / α` underflows to `0` still takes the capped step
+    f_big, p_small, α_cap = T === Float32 ? (1.0f13, 1.0f-12, 1.0f-10) :
+                            (1e100, 1e-100, 1e-50)
+    prob_big = OptimizationProblem((M, p) -> f_big + p * M.A[3, 1];
+        gradient = (g, M, p) -> (g .= 0; g[3, 1] = p; nothing))
+    opt_uf = build(prob_big, Y, p_small, SP(; α_max = Inf);
+        method = ScalarMomentAdam(; α_max = α_cap))
+    status_uf = step!!(opt_uf, p_small)
+    @test status_uf.code === MAXITERS && status_uf.iterations == 1
+    @test status_uf.stepnorm > zero(T) && iterate(opt_uf).A != Y.A
+    cap_uf = _method_αmax(opt_uf.solver.state, opt_uf.solver.method)
+    @test status_uf.stepnorm ≈ cap_uf * norm(opt_uf.solver.state.ξ) rtol = 8 * eps(T)
+    # a composite tree where every leaf carries a finite cap also takes its capped step when `α == Inf`
+    x₀ = NetworkParameters((Y = Y, v = zeros(T, 2)))
+    prob_comp = OptimizationProblem((x, p) -> one(T) + p * x.Y.A[3, 1] + p * x.v[1];
+        gradient = (g, x, p) -> (g.Y .= 0; g.Y[3, 1] = p; g.v .= 0; g.v[1] = p; nothing))
+    opt_comp = build(prob_comp, x₀, p_inf, SP(; α_max = Inf);
+        method = CompositeMethod(FactoredStiefelAdam(), ScalarMomentAdam(; α_max = one(T))))
+    status_comp = step!!(opt_comp, p_inf)
+    @test status_comp.code === MAXITERS && status_comp.iterations == 1
+    @test status_comp.stepnorm > zero(T)
+    @test iterate(opt_comp).Y.A != Y.A && iterate(opt_comp).v != zeros(T, 2)
+end
+
 @testset "the start of a search of StochasticArmijo and its growth, $T" for T in REAL_ELTYPES
     opt = build(CURV, zeros(T, 1), T[4, 2], SA(; α_max = 1))
     for (k, (p, x, values)) in enumerate((
