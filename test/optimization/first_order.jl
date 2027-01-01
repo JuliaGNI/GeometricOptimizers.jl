@@ -333,6 +333,47 @@ end
         Float32, ScalarMomentAdam(; α_max = 1e-50))
 end
 
+@testset "The printed form of a method evaluates to an equal method, $T" for T in REAL_ELTYPES
+    roundtrip(x) = Core.eval(@__MODULE__, Meta.parse(repr(x)))
+
+    retractions = (
+        Cayley(), Geodesic(), Geodesic(GeometricOptimizers.ScaledSquaring(T(0.25))),
+        Geodesic(GeometricOptimizers.NativePade(T(0.25))),
+        Geodesic(GeometricOptimizers.TaylorSeries()))
+    transports = (
+        RotationTransport(), ProjectionTransport(), DifferentiatedCayleyTransport())
+    metrics = (CanonicalMetric(), EuclideanMetric())
+    representations = (nothing, map(r -> Lift(; retraction = r), retractions)...,
+        (Ambient(; metric, transport) for metric in metrics, transport in transports)...)
+    searches = (
+        GeometricSolvers.Static(0.1), GeometricSolvers.Backtracking(; expand = true),
+        GeometricSolvers.Bisection(), GeometricSolvers.StrongWolfe(; approximate = true))
+    linesearches = (nothing,
+        map(ls -> GeometricOptimizers._adapt_linesearch(T, ls, nothing), searches)...)
+
+    # Each option prints on its own, so every representation goes with one line search and every line
+    # search with one representation.
+    for (linesearch, representation) in (
+        map(rep -> (last(linesearches), rep), representations)...,
+        map(ls -> (ls, Lift()), linesearches)...)
+        @test roundtrip(representation) === representation
+        for m in (GradientMethod(; linesearch, representation),
+            MomentumMethod{T}(0.3, linesearch, representation),
+            Adam{T}(0.8, 0.95, 1e-6, linesearch, representation),
+            ScalarMomentAdam{T}(
+            0.8, 0.95, 1e-6, false, nothing, linesearch, representation),
+            ScalarMomentAdam{T}(0.8, 0.95, 1e-6, true, 0.3, linesearch, representation),
+            AdamWithEuclideanDecay{T}(0.8, 0.95, 1e-6, 0.03, linesearch, representation))
+            @test roundtrip(m) === m
+        end
+    end
+    for metric in metrics, transport in transports, α_max in (0.3, Inf)
+        m = FactoredStiefelAdam{T}(
+            0.8, 0.95, 1e-6, α_max, metric, transport, last(linesearches))
+        @test roundtrip(m) === m
+    end
+end
+
 @testset "Method-state lifecycle, AmbientStep retention, rollback, and frame invalidation, $T" for T in REAL_ELTYPES
     fx = _make_manifold_fixtures(T, 6, 3, 101)
     p_st = (fx.M, fx.W)
