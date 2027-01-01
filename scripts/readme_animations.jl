@@ -12,8 +12,6 @@ using GeometricOptimizers
 using LinearAlgebra
 using Random
 
-const IMG2WEBP = something(Sys.which("img2webp"), "/opt/homebrew/bin/img2webp")
-
 struct ThemeSpec
     name::String
     bg::String
@@ -24,8 +22,6 @@ struct ThemeSpec
     subtext::String
     geo::String
     std::String
-    accent::String
-    emerald::String
     gold::String
 end
 
@@ -39,8 +35,6 @@ const DARK_THEME = ThemeSpec(
     "#94A2B6",
     "#38BDF8",
     "#FB923C",
-    "#A78BFA",
-    "#34D399",
     "#FEE047"
 )
 
@@ -54,17 +48,24 @@ const LIGHT_THEME = ThemeSpec(
     "#54647B",
     "#0284C7",
     "#EA580C",
-    "#7C3AED",
-    "#059669",
     "#CA8A04"
 )
+
+function find_img2webp()
+    path = Sys.which("img2webp")
+    path === nothing &&
+        error("img2webp not found on PATH; install webp or pass --keyframes-only.")
+    return path
+end
 
 function parse_args(args)
     results_dir = nothing
     keyframes_only = false
     i = 1
     while i <= length(args)
-        if args[i] == "--results-dir" && i < length(args)
+        if args[i] == "--results-dir"
+            i < length(args) ||
+                error("Missing value for --results-dir.")
             results_dir = String(args[i + 1])
             i += 2
         elseif startswith(args[i], "--results-dir=")
@@ -79,6 +80,8 @@ function parse_args(args)
     end
     results_dir === nothing &&
         error("Pass --results-dir <dir> to specify the output directory.")
+    isempty(results_dir) &&
+        error("Pass a non-empty directory for --results-dir.")
     return (; results_dir, keyframes_only)
 end
 
@@ -145,6 +148,7 @@ function build_header!(
 end
 
 function encode_webp(frames::Vector{String}, outpath::String, fps::Int)
+    img2webp = find_img2webp()
     ms = round(Int, 1000 / fps)
     cmd_args = String["-loop", "0"]
     for (idx, f) in enumerate(frames)
@@ -152,7 +156,7 @@ function encode_webp(frames::Vector{String}, outpath::String, fps::Int)
         push!(cmd_args, "-d", string(d), "-mixed", "-q", "82", "-m", "4", f)
     end
     push!(cmd_args, "-o", outpath)
-    run(`$IMG2WEBP $cmd_args`)
+    run(`$img2webp $cmd_args`)
     return outpath
 end
 
@@ -509,6 +513,7 @@ end
 
 function main(args = ARGS)
     opts = parse_args(args)
+    opts.keyframes_only || find_img2webp()
     data = compute_stiefel_data()
     for th in (DARK_THEME, LIGHT_THEME)
         out = render_stiefel(data, th, opts.results_dir; keyframes_only = opts.keyframes_only)
