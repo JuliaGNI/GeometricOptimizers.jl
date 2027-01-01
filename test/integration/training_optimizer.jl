@@ -64,7 +64,10 @@ const SHAPES = (:vector, :stiefel, :network)
         @test eltype(x) === T
         @test minimum(result) isa T
         @test all(getfield(opt.algorithm, f) isa T
-        for f in fieldnames(typeof(opt.algorithm)))
+        for f in fieldnames(typeof(opt.algorithm))
+        if getfield(opt.algorithm, f) isa AbstractFloat)
+        @test opt.algorithm.linesearch === nothing
+        @test opt.algorithm.representation === nothing
     end
     Y = rand(Random.Xoshiro(3), StiefelManifold{T}, 5, 2)
     G(Y) = sum(abs2, Y.A .- 1)

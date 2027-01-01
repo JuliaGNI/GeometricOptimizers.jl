@@ -12,7 +12,10 @@ its defaults filled in. Every method of the core has a method of this function, 
 `ArgumentError`.
 """
 function core_method(::Type{T}, method) where {T}
-    throw(ArgumentError("a solve of an `OptimizationProblem` runs `GradientMethod`, not $method"))
+    throw(ArgumentError(
+        "a solve of an `OptimizationProblem` runs a first-order method " *
+        "(`GradientMethod`, `MomentumMethod`, `Adam`, `ScalarMomentAdam`, " *
+        "`AdamWithEuclideanDecay`, or `FactoredStiefelAdam`), not $method"))
 end
 function core_method(::Type{T}, method::GradientMethod) where {T}
     GradientMethod(;
@@ -30,6 +33,41 @@ _representation(rep::Representation) = rep
 
 _method_representation(method::GradientMethod) = _representation(method.representation)
 _method_representation(_) = Lift()
+
+_check_method_start(_, _) = nothing
+
+# Method-state lifecycle hooks. Stateless methods (`GradientMethod`) use `nothing` with zero-overhead
+# no-op defaults.
+"""
+    init_method_state(method, geo, pt)
+
+Allocate and initialise the per-solve state of `method` on `geo` at `pt`, or return `nothing` for
+stateless methods.
+"""
+init_method_state(_, geo, pt) = nothing
+
+"""
+    reset_method!!(state, method)
+
+Reset `state.method_state` to its initial values at the start of a new `solve!`. A `step!!(solver, p)`
+that changes the parameters alone does not reset it, so minibatch training preserves moments across
+steps.
+"""
+reset_method!!(state, _) = state
+
+"""
+    update_method!!(state, method, α, step, prev_pt, prev_g)
+
+Update `state.method_state` after an accepted step of length `α` from `prev_pt` (with Euclidean
+gradient `prev_g`) to `state.pt` along retraction factors `step`.
+"""
+update_method!!(state, _, α, step, prev_pt, prev_g) = state
+
+_alloc_method_state_like(::Nothing) = nothing
+_copy_method_state!!(::Nothing, ::Nothing) = nothing
+_invalidate_method_frame!!(state, _, changed) = state
+
+_method_αmax(state, _) = typemax(state.f)
 
 """
     direction!!(state, method)
@@ -58,8 +96,9 @@ direction `state.ξ` after a trial calls `clear_trials!!(state)` before the next
 """
 function accept!!(state, method, prob, p)
     (; geo, pt, ξ, g, f) = state
+    α_bound = min(αmax(geo, pt, ξ), _method_αmax(state, method))
     result = GeometricSolvers.linesearch(method.linesearch, ObjectiveLine(state, prob, p),
-        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), αmax(geo, pt, ξ))
+        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), α_bound)
     if result.code !== SUCCESS
         state.linesearch_failures += 1
         # a search that evaluated nothing refused the slope, and its code says why
@@ -67,7 +106,7 @@ function accept!!(state, method, prob, p)
         isfinite(result.φ) || return NONFINITE
         result.φ ≤ f || return result.code
     end
-    take_step!!(state, prob, p, result.α, result.φ)
+    take_step!!(state, method, prob, p, result.α, result.φ)
 end
 
 """

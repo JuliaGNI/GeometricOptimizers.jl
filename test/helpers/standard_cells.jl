@@ -50,11 +50,13 @@ standard_fixed_step(T) = Static(T(1e-3))
 """
     STANDARD_COLUMNS
 
-The twelve columns of the standard test set, all with the default retraction. `Newton` runs on the
-problems on a `Vector` only. The two columns `GradientMethod core` solve an `OptimizationProblem`
-across all eleven problems (in the default `Lift()` representation on manifolds and parameter
-trees); the first has the default line search of `GradientMethod`. `LevenbergMarquardt` runs on
-problems with a residual (`residual_only = true`) through `ParameterLeastSquaresProblem`.
+The fourteen columns of the standard test set, all with the default retraction. `Newton` runs on the
+problems on a `Vector` only. The four `core` columns (`GradientMethod core`,
+`GradientMethod core Backtracking`, `MomentumMethod core Static`, and `Adam core Static`) solve an
+`OptimizationProblem` across all eleven problems (in the default `Lift()` representation on
+manifolds and parameter trees); `GradientMethod core` has the default line search of
+`GradientMethod`. `LevenbergMarquardt` runs on problems with a residual (`residual_only = true`)
+through `ParameterLeastSquaresProblem`.
 """
 const STANDARD_COLUMNS = (
     StandardColumn(
@@ -73,6 +75,12 @@ const STANDARD_COLUMNS = (
     StandardColumn("GradientMethod core Backtracking",
         GradientMethod(; linesearch = GeometricSolvers.Backtracking(; expand = true)),
         T -> nothing, 200, false),
+    StandardColumn("MomentumMethod core Static",
+        MomentumMethod(; linesearch = GeometricSolvers.Static(1e-3)),
+        T -> nothing, 1000, false),
+    StandardColumn("Adam core Static",
+        Adam(; linesearch = GeometricSolvers.Static(1e-3)),
+        T -> nothing, 1000, false),
     StandardColumn("LevenbergMarquardt",
         GeometricSolvers.GaussNewton(;
             globalization = GeometricSolvers.LevenbergMarquardt()),
@@ -213,6 +221,18 @@ cell_key(c::StandardCell) = (c.problem, c.column, c.eltype)
 
 is_converged_code(code) = code in ("G", "F", "X")
 
+# `solve_cell` for an `algorithm` that holds a line search of GeometricSolvers.
+function _solve_cell_core(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) where {T}
+    prob = OptimizationProblem((v, p) -> F(v);
+        gradient = (h, v, p) -> begin
+            G.calls += 1
+            _write_flat_gradient!(h, G.g(flat_storage(v)))
+        end)
+    x, s = solve(prob, x, algorithm; max_iterations = column.max_iterations)
+    code = s.code === GeometricOptimizers.SUCCESS ? "G" : string(s.code)
+    (; x, code, s.iterations, s.gnorm)
+end
+
 """
     solve_cell(algorithm, column, T, x, F, G)
     solve_cell(algorithm::GeometricSolvers.NonlinearMethod, column, T, x, R, m, g_exact)
@@ -222,6 +242,10 @@ counted residual `R` of length `m` and exact gradient `g_exact` for a least-squa
 the solution, and the code, the iterations and the norm of the gradient of the cell.
 """
 function solve_cell(algorithm::OptimizerMethod, column, ::Type{T}, x, F, G) where {T}
+    if hasfield(typeof(algorithm), :linesearch) &&
+       algorithm.linesearch isa GeometricSolvers.LineSearch
+        return _solve_cell_core(algorithm, column, T, x, F, G)
+    end
     opt = Optimizer(x, F; ∇F! = G, algorithm,
         linesearch = column.linesearch(T), max_iterations = column.max_iterations,
         warn_iterations = 0, verbosity = 0)
@@ -238,18 +262,6 @@ _write_flat_gradient!(h::AbstractArray, g_flat) = (copyto!(h, g_flat); nothing)
 function _write_flat_gradient!(h::NetworkParameters, g_flat)
     unflatten!(h, parameterlayout(h), g_flat)
     nothing
-end
-
-function solve_cell(algorithm::GradientMethod{<:GeometricSolvers.LineSearch}, column,
-        ::Type{T}, x, F, G) where {T}
-    prob = OptimizationProblem((v, p) -> F(v);
-        gradient = (h, v, p) -> begin
-            G.calls += 1
-            _write_flat_gradient!(h, G.g(flat_storage(v)))
-        end)
-    x, s = solve(prob, x, algorithm; max_iterations = column.max_iterations)
-    code = s.code === GeometricOptimizers.SUCCESS ? "G" : string(s.code)
-    (; x, code, s.iterations, s.gnorm)
 end
 function solve_cell(algorithm::GeometricSolvers.NonlinearMethod, column,
         ::Type{T}, x, R::CountedResidual, m::Int, g_exact) where {T}
