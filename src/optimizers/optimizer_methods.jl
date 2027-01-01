@@ -1172,7 +1172,8 @@ function change_precision(::Type{T}, m::CompositeMethod) where {T}
 end
 
 # The first-order methods below print as a call of their keyword constructor that gives an
-# equal method. `repr` keeps the element type of a number: `0.9f0`, not `0.9`.
+# equal method. `repr` keeps the element type of a `Float16` or `Float32` number: `0.9f0`, not `0.9`.
+# A `BigFloat` number prints as its digits, which evaluate to a `Float64`.
 function _show_core_options!(parts::Vector{String}, alg)
     alg.linesearch === nothing || push!(parts, "linesearch = $(alg.linesearch)")
     if hasfield(typeof(alg), :representation) && alg.representation !== nothing

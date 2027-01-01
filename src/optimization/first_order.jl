@@ -68,9 +68,9 @@ function _similar_tangent(v::NamedTuple{K}) where {K}
     _tree_map(_similar_tangent, Val(K), v)
 end
 
-# The storage copy of a tangent vector. `copy!!` calls it on each leaf after its check against the
-# geometry, and `_copy_method_state!!`, which has no geometry, calls it on a buffer that
-# `_similar_tangent` built from the source.
+# The storage copy of a tangent vector. `copy!!` calls it on each leaf that dispatch has matched with
+# its geometry, and `_copy_method_state!!`, which has no geometry, calls it between a tangent vector
+# and the buffer that `_similar_tangent` built from it, in either direction.
 _copy_tangent!!(dest::AbstractArray, src::AbstractArray) = (copyto!(dest, src); dest)
 _copy_tangent!!(dest::LiftVector, src::LiftVector) = (copyto!(dest.v, src.v); dest)
 function _copy_tangent!!(dest::NamedTuple{K}, src::NamedTuple{K}) where {K}
