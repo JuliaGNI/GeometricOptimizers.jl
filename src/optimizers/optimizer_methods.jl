@@ -764,10 +764,10 @@ In a solve of an [`OptimizationProblem`](@ref), `ScalarMomentAdam` runs on plain
 `Ambient(; transport = RotationTransport())`, which holds no ``N \times N`` [`GlobalSection`](@ref).
 It also runs on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), where
 `nothing` stands for `Lift()`. A `BiorthogonalManifold` refuses `Ambient`. On a tree, `nothing` is
-resolved for each leaf, and a given representation holds for all leaves. `α_max` is a finite positive number, which
-additionally caps the step length by `α_max / (riemannian_norm(geo, pt, ξ) + δ)`, or `nothing`, the
-default, for no cap. The iterates do not depend on the section chosen for `Lift` in exact arithmetic, on
-any of the four manifolds. On [`StiefelManifold`](@ref), [`GrassmannManifold`](@ref) and
+resolved for each leaf, and a given representation holds for all leaves. `α_max` is a finite positive
+number, which additionally caps the step length by `α_max / (riemannian_norm(geo, pt, ξ) + δ)`, or
+`nothing`, the default, for no cap. The iterates do not depend on the section chosen for `Lift` in exact
+arithmetic, on any of the four manifolds. On [`StiefelManifold`](@ref), [`GrassmannManifold`](@ref) and
 `SymplecticStiefelManifold`, `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`
 agrees with `Lift(; retraction = Cayley())`. On `StiefelManifold` and `SymplecticStiefelManifold`,
 `Ambient(; retraction = Geodesic())` agrees with `Lift(; retraction = Geodesic())` in the same way.

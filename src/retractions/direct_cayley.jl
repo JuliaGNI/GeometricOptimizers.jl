@@ -1,5 +1,5 @@
-# The manifolds with an `Ambient` representation: a step at `Y` has a generator `W = UV` of the rank `2k`
-# for a point with `k` columns, whose factors `_cayley_factors!` writes.
+# The manifolds with an `Ambient` representation. For a point with `k` columns, the generator of a step is
+# `W = UV` with `2k` columns in `U`, and `_cayley_factors!` writes both factors.
 const AmbientManifold{T} = Union{
     StiefelManifold{T}, GrassmannManifold{T}, SymplecticStiefelManifold{T}}
 

@@ -418,7 +418,7 @@ On the Stiefel and the Grassmann manifold the bound is ``c/\|\xi\|``, with ``c =
 A = U^+\Delta = -A^+, \qquad H = \Delta - UA, \qquad U^+H = \mathbb{O}, \qquad H^+U = (U^+H)^+ = \mathbb{O}.
 ```
 
-The generator is the product of two factors of the rank ``4n``:
+The generator has a rank of at most ``4n``. It is the product of a ``2N\times4n`` and a ``4n\times2N`` factor:
 
 ```math
 W = \begin{bmatrix} U & H \end{bmatrix}\begin{bmatrix} AU^+ - H^+ \\ U^+ \end{bmatrix} = UAU^+ - UH^+ + HU^+.

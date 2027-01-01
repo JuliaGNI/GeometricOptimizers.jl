@@ -8,7 +8,8 @@ using GeometricOptimizers: Ambient, AmbientGeometry, Lift, MAXITERS, NONFINITE, 
                            NativePade, SectionGeometry, drift, export_state, geometry,
                            gradient_rep!!, import_state!!, inner, keeps_inner, point,
                            retract!!, riemannian_norm, slope, step!!, transport!!,
-                           zero_vector, αmax, _alloc_point_like, _finite_point
+                           zero_vector, αmax, _alloc_point_like, _checked_step_factor!,
+                           _finite_point
 using GeometricOptimizers.GeometricSolvers: Static
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
@@ -34,6 +35,10 @@ function at(U, G; kwargs...)
     (geo, pt, gradient_rep!!(zero_vector(geo, pt), geo, pt, G))
 end
 moved(geo, pt, ξ, α) = retract!!(_alloc_point_like(geo, pt), geo, pt, ξ, α)
+# The small matrix of the step `Δ`, or `nothing` where the step has no finite result.
+function factor(geo, pt, Δ)
+    _checked_step_factor!(geo.retraction, geo.ws, geo.step_scratch, pt, Δ)
+end
 # The message of the `ArgumentError` of `f`, or "accepted".
 function refusal(f)
     try
@@ -61,7 +66,7 @@ end
         @test αmax(geo, pt, -ξ) isa T && near(αmax(geo, pt, -ξ), bound)
         @test riemannian_norm(geo, pt, zero(ξ)) === zero(T)
         # the metric and the bound do not square their argument
-        for σ in T.((3.0e-8, 3.0e8))
+        for σ in T.((1.0e-30, 3.0e-8, 3.0e8, 1.0e30))
             ξσ = gradient_rep!!(zero_vector(geo, pt), geo, pt, σ .* G)
             @test near(riemannian_norm(geo, pt, ξσ) / σ, sqrt(square))
             @test near(σ * αmax(geo, pt, -ξσ), bound)
@@ -188,6 +193,8 @@ end
         @test all(isnan, y.A)
         @test all(isnan, transport!!(copy(ξ), geo, pt, step, y))
         @test isnan(slope(geo, pt, ξ, one(T), pt, G))
+        # the singular factor is not used, whatever its solve would give
+        @test factor(geo, pt, ξ) === nothing
         # half of the step to the pole is regular
         @test near(first(moved(geo, pt, ξ, T(1 / 2))).A, [3 0; 0 1 / 3])
     end
@@ -202,6 +209,7 @@ end
             @test !_finite_point(geo, y)
             @test all(isnan, transport!!(copy(ξ), geo, pt, step, y))
             @test isnan(slope(geo, pt, η, α, pt, G))
+            @test factor(geo, pt, α .* η) === nothing
             isfinite(α) && @test αmax(geo, pt, η) === T(Inf)
             isfinite(α) && @test isnan(riemannian_norm(geo, pt, η))
         end

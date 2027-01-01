@@ -1,7 +1,8 @@
 # The `Ambient` geometry of `SymplecticStiefelManifold`. A tangent vector is a `2N × 2n` matrix, and the
-# generator of a step has the rank `4n`. Its factors take the place of those of the Stiefel generator in
-# `DirectCayleyWorkspace`, so the step, the rotation and the differential of the Cayley transform are the
-# kernels of `direct_cayley.jl` and `vector_transport.jl`. `M⁺ = 𝕁ᵀMᵀ𝕁` takes the place of `Mᵀ`.
+# generator of a step has a rank of at most `4n`. Its factors take the place of those of the Stiefel
+# generator in `DirectCayleyWorkspace`, so the step, the rotation and the differential of the Cayley
+# transform are the kernels of `direct_cayley.jl` and `vector_transport.jl`. `M⁺ = 𝕁ᵀMᵀ𝕁` takes the place
+# of `Mᵀ`.
 
 # `𝕁ᵀM𝕁`, whose transpose is `M⁺`, into `D`.
 function _symplectic_dual!(D::AbstractMatrix, M::AbstractMatrix)
@@ -63,13 +64,13 @@ function point(geo::SymplecticAmbientGeometry{T}, Y::SymplecticStiefelManifold{T
     pt
 end
 
-# A method without a state has no `ref`. Its iterate is then checked at each call, as an edit may have
-# changed it.
+# A method without a state has no `ref` and nothing to clear. Its iterate is then checked at each call, as
+# an edit may have changed it.
 function _refresh_point_changed!!(pt::SymplecticStiefelManifold,
         geo::SymplecticAmbientGeometry, ::AbstractRNG, ref)
     ref !== nothing && pt.A == ref.A && return false
     _check_point(geo, pt)
-    ref !== nothing
+    true
 end
 
 # The caller checks `x`, before any leaf of a tree changes.
@@ -164,11 +165,11 @@ function slope(geo::SymplecticAmbientGeometry{T}, x::SymplecticStiefelManifold,
 end
 
 # `1/ρ(W)` for the spectral radius `ρ` of the generator, which is similar to the lift of `ξ`. Its nonzero
-# eigenvalues are those of the small matrix `VU`.
+# eigenvalues are those of the small matrix `VU`. The division by the largest entry `m` keeps `VU` from an
+# overflow. It makes `VU` non-finite for a `ξ` that is zero or not finite, which has no bound.
 function αmax(geo::SymplecticAmbientGeometry{T}, x::SymplecticStiefelManifold,
         ξ::AbstractMatrix) where {T}
     m = T(maximum(abs, ξ))
-    (isfinite(m) && m > 0) || return T(Inf)
     (; U, Vᵗ, YᵀX, A) = geo.slope_ws
     geo.slope_scaled .= ξ ./ m
     _cayley_factors!(U, Vᵗ, YᵀX, A, x, geo.slope_scaled)

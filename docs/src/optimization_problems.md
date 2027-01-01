@@ -242,9 +242,9 @@ Y_ambient, status = solve(distance, Y₀, method, C.A)
 status.code, status.f, status.drift
 ```
 
-A step follows a curve of the generator ``W``, which has the rank ``4n`` and satisfies ``WU = \xi`` for a
-tangent ``\xi``. With the symplectic adjoint ``M^+ = \mathbb{J}^T M^T \mathbb{J}``, ``A = U^+ \xi`` and
-``H = \xi - UA``,
+A step follows a curve of the generator ``W``, which has a rank of at most ``4n`` and satisfies
+``WU = \xi`` for a tangent ``\xi``. With the symplectic adjoint
+``M^+ = \mathbb{J}^T M^T \mathbb{J}``, ``A = U^+ \xi`` and ``H = \xi - UA``,
 
 ```math
 W = \begin{bmatrix} U & H \end{bmatrix} \begin{bmatrix} A U^+ - H^+ \\ U^+ \end{bmatrix}.
