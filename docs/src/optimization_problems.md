@@ -249,15 +249,16 @@ The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
   for another reason, the next pair updates ``I``.
 
   The bound is there because a relative error ``\epsilon`` in the entries of ``Q`` can change
-  ``g^TQg`` by as much as ``\epsilon\|Q\|_F\|g\|^2``, and below it round-off can hide
-  the sign. Where the eigenvalues of ``Q`` differ by more than the precision, round-off can make one
-  negative, and later updates can keep it. A direction that still descends can therefore be replaced. Both sides of the bound scale
-  alike with ``f``, so it does not depend on the scale of ``f``. A zero gradient meets it, and keeps
-  the memory of all three methods.
+  ``g^TQg`` by as much as ``\epsilon\|Q\|_F\|g\|^2``, and below it round-off can hide the sign. Where
+  the eigenvalues of ``Q`` differ by more than the precision, round-off can make one negative, and
+  later updates can keep it. A direction that still descends can therefore be replaced. Both sides of
+  the bound scale alike with ``f``, so it does not depend on the scale of ``f``. A zero gradient meets
+  it, and keeps the memory of all three methods.
 - **Restart.** Where the line search along a direction other than ``-\nabla{}f`` does not return
   `SUCCESS`, the step empties the memory and searches once more, along ``-\nabla{}f``. Each failed
   search adds 1 to `status.linesearch_failures`. A search along ``-\nabla{}f`` that returns `STALLED`
-  ends the solve with that code.
+  ends the solve with that code. Where the gradient is zero, no search except `Static` returns
+  `SUCCESS`, so a `step!!` there also adds 1, although the gradient test holds and its code is `SUCCESS`.
 - **Changes by the caller.** Where the caller changes a manifold leaf of `solver.state.x`, the whole
   memory empties, because a pair couples all leaves. A change of an array leaf and a change of the
   parameters by `step!!(solver, p)` keep it. The step evaluates the gradient again first, so both

@@ -287,7 +287,7 @@ end
 @testset "The cautious guard, $T" for T in REAL_ELTYPES
     for (θ₀, θ₂) in ((0.8320419696442912, 0.584407), (0.8315609600901278, -1.81800))
         Y = iterate_after(circle_f, circle_g, circle_point(T, θ₀), projecting(0.25), 2)
-        # the second angle is 1800 times as sensitive as the step to the rounding of the start
+        # the angles with and without the pair of the first step differ by 2.4, far above the bound
         @test isapprox(angle_of(Y), T(θ₂); atol = T === Float32 ? 1e-2 : 1e-5)
     end
 end
