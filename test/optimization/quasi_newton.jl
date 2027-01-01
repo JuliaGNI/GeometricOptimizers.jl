@@ -18,7 +18,14 @@ include("../helpers/allocations.jl")
 # One problem type for every objective of this file: `p` holds the objective and its gradient on the
 # flat storage of the iterate, so that each solve compiles once per method and element type.
 _called_f(x, p) = p[1](flat_storage(x))::eltype(flat_storage(x))
-_called_g!(g, x, p) = (copyto!(g, p[2](flat_storage(x))); nothing)
+_called_g!(g, x, p) = (store_gradient!(g, p[2](flat_storage(x))); nothing)
+store_gradient!(g::AbstractArray, v) = copyto!(g, v)
+function store_gradient!(g, v)
+    Y, W, u = tree_blocks(v)
+    g.Y .= Y
+    g.W .= W
+    g.v .= u
+end
 const CALLED = OptimizationProblem(_called_f; gradient = _called_g!)
 start(f, g, x₀, method; kw...) = init(CALLED, x₀, method, Function[f, g]; kw...)
 run_solve(f, g, x₀, method; kw...) = solve(CALLED, x₀, method, Function[f, g]; kw...)
@@ -43,7 +50,10 @@ end
 
 # Whether a method state holds no curvature, and whether two of them hold the same.
 memory_empty(ms) = hasfield(typeof(ms), :Q) ? ms.Q == I : ms.npairs == 0
-same_memory(a, b) = hasfield(typeof(a), :Q) ? a.Q == b.Q : same_pairs(a, b)
+function same_memory(a, b)
+    hasfield(typeof(a), :Q) || return same_pairs(a, b)
+    a.Q == b.Q && a.scale_due == b.scale_due
+end
 tangent_values(v::NamedTuple) = map(tangent_values, values(v))
 tangent_values(v::AbstractArray) = v
 tangent_values(v::GeometricOptimizers.LiftVector) = v.v
@@ -161,17 +171,19 @@ end
 const RAYLEIGH = (rayleigh_stiefel, rayleigh_grassmann)
 const RAYLEIGH_GRADIENT = (rayleigh_stiefel_gradient, rayleigh_grassmann_gradient)
 
-# The quotient over 20, so that the eigenvalues of its matrix are in `[1/20, 1]`. With the eigenvalues
-# 1 to 20, a step of `-g/4` turns the frame by several revolutions, and the round-off of that rotation
-# is above the bound.
-@testset "Ten steps on a manifold, $T" for T in REAL_ELTYPES
+# The bound holds for these fixtures and is no property of the methods: the round-off of ten steps from
+# `Q = I` depends on the scale of `f`. With the quotient as it is, whose matrix has the eigenvalues 1 to
+# 20, `BFGS` and `DFP` can exceed it; with the quotient over 20 all three methods meet it.
+@testset "Ten steps on a manifold, f / $c, $T" for T in REAL_ELTYPES,
+    (c, methods) in ((20, ALL), (1, (LBFGS,)))
+
     bound = 256 * eps(T)
     for (i, name) in enumerate(("rayleigh_stiefel", "rayleigh_grassmann"))
         x₀ = standard_problem(name).x₀(T)
         quotient, quotient_gradient = RAYLEIGH[i](T), RAYLEIGH_GRADIENT[i](T)
-        f(v) = quotient(v) / 20
-        g(v) = quotient_gradient(v) ./ 20
-        for M in ALL
+        f(v) = quotient(v) / c
+        g(v) = quotient_gradient(v) ./ c
+        for M in methods
             method = M(; linesearch = fixed(0.25))
             solver = start(f, g, x₀, method; g_reltol = 0, rng = Xoshiro(1))
             old = old_iterate(f, g, x₀, M(), 0.25, 10; frame = copy(solver.state.pt.λ))
@@ -212,13 +224,7 @@ end
     f, g = tree(T), tree_gradient(T)
     function tree_solver(x, method)
         prob = OptimizationProblem((x, p) -> f(flat_storage(x));
-            gradient = function (h, x, p)
-                Y, W, v = tree_blocks(g(flat_storage(x)))
-                h.Y .= Y
-                h.W .= W
-                h.v .= v
-                nothing
-            end)
+            gradient = (h, x, p) -> (store_gradient!(h, g(flat_storage(x))); nothing))
         init(prob, x, method; g_reltol = 0, rng = Xoshiro(3))
     end
     x₀ = standard_problem("tree").x₀(T)
@@ -286,9 +292,55 @@ end
     end
 end
 
+@testset "The cautious guard reads the gradient at the start of the step, $T" for T in REAL_ELTYPES
+    # the pair has `⟨s, y⟩/‖s‖²` near 2e-4, between `1e-4 ‖grad f‖` at the start and at the end
+    c = T(3.056e-4)
+    f(v) = v[2] + c * v[2]^2 / 2 + 20 * v[2] * v[3]
+    g(v) = [zero(T), 1 + c * v[2] + 20 * v[3], 20 * v[2]]
+    solver = start(
+        f, g, StiefelManifold(reshape(T[1, 0, 0], 3, 1)), projecting(0.25); g_reltol = 0)
+    step!!(solver)
+    @test solver.state.method_state.npairs == 1
+end
+
 sphere_f(v) = -(v[1]^2 + v[2]^2 / 2) / 2
 sphere_g(v) = [-v[1], -v[2] / 2, zero(v[1])]
 sphere_start(::Type{T}) where {T} = StiefelManifold(reshape(T[1, 2, 2] ./ 3, 3, 1))
+
+@testset "Isometric paths run neither rule, $T" for T in REAL_ELTYPES
+    # `⟨s, y⟩/‖s‖² = 1` and `1e-4 ‖grad f‖ = 2`, so the cautious test would refuse the pair
+    f(x) = sum(abs2, x) / 2
+    for representation in (Lift(), Ambient())
+        solver = start(
+            f, copy, T[2e4, 0], LBFGS(; linesearch = fixed(0.25), representation);
+            g_reltol = 0)
+        step!!(solver)
+        @test solver.state.method_state.npairs == 1
+    end
+    # the same for the iterates, against the old core
+    steep(x) = T(1e5) * x[1] + (x[1]^2 + 3 * x[2]^2) / 2
+    steep_g(x) = [T(1e5) + x[1], 3 * x[2]]
+    x = iterate_after(steep, steep_g, T[1, 1], LBFGS(; linesearch = fixed(0.25)), 3)
+    old = old_iterate(steep, steep_g, T[1, 1], LBFGS(), 0.25, 3)
+    @test x isa Vector{T}
+    @test isapprox(x[2], old[2]; rtol = 64 * eps(T))
+    @test isapprox(x[2], T(-1.10937); atol = 1e-5)
+    # a stored pair keeps its `ρ`, whatever its curvature at the new point
+    Y₀ = sphere_start(T)
+    for transport in (RotationTransport(), ProjectionTransport())
+        solver = start(sphere_f, sphere_g, Y₀,
+            LBFGS(; linesearch = fixed(1.0), representation = Ambient(; transport));
+            g_reltol = 0)
+        foreach(_ -> step!!(solver), 1:2)
+        ms = solver.state.method_state
+        @test ms.npairs == 2
+        oldest = mod1(ms.newest - 1, length(ms.S))
+        ρ = ms.ρ[oldest]
+        ms.S[oldest] .= .-ms.Y[oldest]
+        step!!(solver)
+        @test ms.ρ[oldest] == (transport isa RotationTransport ? ρ : 0)
+    end
+end
 
 @testset "ρ after a transport that changes the inner product, $T" for T in REAL_ELTYPES
     Y = iterate_after(sphere_f, sphere_g, sphere_start(T), projecting(1.0), 3)
@@ -352,21 +404,15 @@ end
 
 @testset "A direction that does not descend, $T" for T in REAL_ELTYPES
     f(x) = sum(abs2, x) / 2
-    solver = start(f, copy, T[1, 2], BFGS(; linesearch = fixed(0.5)); g_reltol = 0)
-    step!!(solver)
-    solver.state.method_state.Q .*= -1
-    step!!(solver)
-    @test agrees(solver.state.x, [0.25, 0.5])
-    # `yᵀQy < 0`, so the pair of this step updates the identity, and `y = s` leaves it
-    @test norm(solver.state.method_state.Q - I) ≤ 64 * eps(T)
-    # `DFP` does not use that pair
-    solver = start(f, copy, T[1, 2], DFP(; linesearch = fixed(0.5)); g_reltol = 0)
-    step!!(solver)
-    solver.state.method_state.Q .*= -1
-    Q = copy(solver.state.method_state.Q)
-    step!!(solver)
-    @test agrees(solver.state.x, [0.25, 0.5])
-    @test solver.state.method_state.Q == Q
+    for M in (BFGS, DFP)
+        solver = start(f, copy, T[1, 2], M(; linesearch = fixed(0.5)); g_reltol = 0)
+        step!!(solver)
+        solver.state.method_state.Q .*= -1
+        step!!(solver)
+        @test agrees(solver.state.x, [0.25, 0.5])
+        # `Q = I`, and the pair of this step has `y = s`
+        @test norm(solver.state.method_state.Q - I) ≤ 64 * eps(T)
+    end
     # the slope `NaN`
     for M in ALL
         solver = start(f, copy, T[1, 2], M(; linesearch = fixed(0.5)); g_reltol = 0)
@@ -375,6 +421,74 @@ end
         M === LBFGS ? (ms.γ = T(NaN)) : fill!(ms.Q, T(NaN))
         step!!(solver)
         @test agrees(solver.state.x, [0.25, 0.5])
+    end
+end
+
+@testset "The next pair scales the new Q, $T" for T in REAL_ELTYPES
+    f(x) = (x[1]^2 + 3 * x[2]^2) / 2
+    g(x) = [x[1], 3 * x[2]]
+    for (M, x³) in ((BFGS, [0.2337368, 0.2560409]), (DFP, [0.2344122, 0.2560785]))
+        solver = start(f, g, T[1, 2], M(; linesearch = fixed(0.5)); g_reltol = 0)
+        step!!(solver)
+        ms = solver.state.method_state
+        ms.Q .*= -1
+        step!!(solver)
+        @test agrees(solver.state.x, [0.25, 0.5])
+        @test !ms.scale_due
+        step!!(solver)
+        @test agrees(solver.state.x, x³)
+    end
+end
+
+@testset "A rejected pair does not scale the new Q, $T" for T in REAL_ELTYPES
+    f(x) = (x[1]^2 - x[2]^2) / 2
+    g(x) = [x[1], -x[2]]
+    for M in (BFGS, DFP)
+        solver = start(f, g, T[0.5, 1], M(; linesearch = fixed(0.5)); g_reltol = 0)
+        ms = solver.state.method_state
+        ms.Q .*= -1
+        step!!(solver)
+        @test agrees(solver.state.x, [0.25, 1.5])
+        @test ms.Q == I
+        @test ms.scale_due
+    end
+end
+
+@testset "A reset clears the scale of the new Q, and a copy keeps it, $T" for T in REAL_ELTYPES
+    f(x) = (x[1]^2 + 3 * x[2]^2) / 2
+    g(x) = [x[1], 3 * x[2]]
+    for M in (BFGS, DFP)
+        method = M(; linesearch = fixed(0.25))
+        solver = start(f, g, T[1, 2], method; g_reltol = 0)
+        step!!(solver)
+        (; state) = solver
+        ms = state.method_state
+        kept = GeometricOptimizers._alloc_method_state_like(ms)
+        @test !kept.scale_due
+        ms.Q .*= -1
+        GeometricOptimizers.direction!!(state, solver.method)
+        @test ms.scale_due && ms.Q == I
+        GeometricOptimizers._copy_method_state!!(kept, ms)
+        @test kept.scale_due
+        GeometricOptimizers.reset_method!!(state, solver.method)
+        @test !ms.scale_due
+        x = copy(state.x)
+        foreach(_ -> step!!(solver), 1:3)
+        fresh = iterate_after(f, g, x, method, 3)
+        @test norm(state.x - fresh) ≤ 16 * eps(T) * norm(fresh)
+    end
+end
+
+@testset "A pair with yᵀQy < 0, $T" for T in REAL_ELTYPES
+    # `-Qg` descends, and the pair has `sᵀy > 0`
+    f(x) = (x[1]^2 + 4 * x[2]^2) / 2
+    g(x) = [x[1], 4 * x[2]]
+    Q = T[1 0; 0 -1/2]
+    for (M, Q₁) in ((BFGS, T[0.25 -0.375; -0.375 0.0625]), (DFP, Q))
+        solver = start(f, g, T[1, 1 / 4], M(; linesearch = fixed(0.5)); g_reltol = 0)
+        copyto!(solver.state.method_state.Q, Q)
+        step!!(solver)
+        @test norm(solver.state.method_state.Q - Q₁) ≤ 64 * eps(T)
     end
 end
 
@@ -565,15 +679,36 @@ end
 
 ## Range and evaluations
 
-@testset "The range of the objective, $T" for T in REAL_ELTYPES
-    f, g = rosenbrock2(T), rosenbrock2_gradient(T)
-    for M in (BFGS, LBFGS), σ in T[3e-8, 3e8]
+@testset "The range of the objective, $M, $T" for T in REAL_ELTYPES, M in (BFGS, LBFGS)
 
-        x, status = run_solve(x -> σ * f(x), x -> σ .* g(x), T[-1.2, 1], M();
+    f, g = rosenbrock2(T), rosenbrock2_gradient(T)
+    near(a) = [nextfloat(T(a), k) for k in -3:3]
+    for σ in T[3e-8, 3e8]
+        scaled_f, scaled_g = x -> σ * f(x), x -> σ .* g(x)
+        for x₁ in near(-1.2), x₂ in near(1)
+
+            x, status = run_solve(
+                scaled_f, scaled_g, [x₁, x₂], M(); g_reltol = 3e-6, max_iterations = 300)
+            @test x isa Vector{T}
+            @test status.code === SUCCESS
+            @test norm(scaled_g(x)) ≤ 1.01 * 3e-6 * norm(scaled_g([x₁, x₂]))
+            # The error follows from that bound. `‖∇f(x₀)‖ = 232.9`, the round-off of the `Float32`
+            # gradient near `(1, 1)` is below 3e-5, and the smallest eigenvalue of the Hessian there
+            # is 0.3994: `(1.01 · 3e-6 · 232.9 + 3e-5) / 0.3994 < 1.85e-3`.
+            @test norm(x .- 1) ≤ 2e-3
+        end
+    end
+end
+
+@testset "The range of the objective on $(p.name), $T" for T in REAL_ELTYPES,
+    p in STANDARD_PROBLEMS
+
+    f, g = p.f(T), p.g(T)
+    for (M, σ) in ((BFGS, T(3e8)), (LBFGS, T(3e8)), (LBFGS, T(3e-8)))
+        x, status = run_solve(v -> σ * f(v), v -> σ .* g(v), p.x₀(T), M();
             g_reltol = 1e-4, max_iterations = 300)
-        @test x isa Vector{T}
+        @test eltype(flat_storage(x)) === T
         @test status.code === SUCCESS
-        @test norm(x .- 1) ≤ 2e-3
     end
 end
 

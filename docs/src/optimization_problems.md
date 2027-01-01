@@ -240,11 +240,12 @@ The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
   has ``\delta^T\gamma \geq (1 - c_2)\alpha|\nabla{}f(x_k)^T\xi| > 0``. A step of `Static` or
   `Backtracking` can have a pair of negative curvature.
 - **Direction.** Where ``-Q\nabla{}f`` does not descend, or its slope is `NaN`, the step takes
-  ``-\nabla{}f``, and the memory stays.
-- **Round-off in `BFGS`.** Where the scale of ``f`` is far from 1, the eigenvalues of ``Q`` can differ by
-  more than the precision, and round-off can make one negative. The updates do not remove a negative
-  eigenvalue. So a pair with ``\gamma^TQ\gamma \leq 0``, which shows one, updates ``I`` in place of
-  ``Q``.
+  ``-\nabla{}f``. In `LBFGS` the memory stays. In `BFGS` and `DFP` such a direction shows that ``Q`` is
+  not positive definite: where the eigenvalues of ``Q`` differ by more than the precision, round-off
+  can make one negative, and later updates can keep it. So the step also sets ``Q = I``, and the next
+  pair that passes the tests updates ``\theta{}I`` in place of ``I``, with the
+  ``\theta = \delta^T\gamma / \gamma^T\gamma`` of `LBFGS`. At the start, and where ``Q`` becomes ``I``
+  for another reason, the next pair updates ``I``.
 - **Restart.** Where the line search along a direction other than ``-\nabla{}f`` does not return
   `SUCCESS`, the step empties the memory and searches once more, along ``-\nabla{}f``. Each failed
   search adds 1 to `status.linesearch_failures`. A search along ``-\nabla{}f`` that returns `STALLED`
@@ -294,9 +295,19 @@ conditions.
 
 ### The range of the objective
 
-`BFGS` and `LBFGS` are tested in `Float32` and `Float64` on objectives that are multiplied by
-``3 \cdot 10^{-8}`` and ``3 \cdot 10^{8}``. There is no such claim for `DFP`. No method has one for a
-scaled ``x``: the first step is ``-\nabla{}f``, whose length depends on the units of ``x`` and ``f``.
+The tests solve eleven problems, on vectors, manifolds and a parameter tree, in `Float32` and
+`Float64`. `LBFGS` is tested on all of them with the objective multiplied by ``3 \cdot 10^{-8}`` and by
+``3 \cdot 10^{8}``. `BFGS` is tested on all of them at ``3 \cdot 10^{8}``, and at
+``3 \cdot 10^{-8}`` on the Rosenbrock function.
+
+`BFGS` has a limit at a small scale. The inverse Hessian of ``\sigma{}f`` is that of ``f`` divided by
+``\sigma``, so for a small ``\sigma`` the first matrix ``Q_0 = I`` is much smaller than the inverse
+Hessian. A solve can then need several times the iterations, and in `Float32` it can end with
+`STALLED`. In `LBFGS(; initial = :scaled)` the matrix ``\theta{}I`` takes the place of ``I`` from the
+first pair on, and it has the scale of the inverse Hessian.
+
+There is no claim for `DFP`. No method has one for a scaled ``x``: the first step is ``-\nabla{}f``,
+whose length depends on the units of ``x`` and ``f``.
 
 ## Manifold drift and periodic re-orthonormalisation
 

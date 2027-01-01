@@ -80,8 +80,9 @@ be much too short, and the small `c₂` makes the search lengthen them.
 coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](@ref) raises an
 `ArgumentError`.
 
-The secant pairs, the restart and the memory are those of [`BFGS`](@ref), and the update also needs
-``\gamma^TQ\gamma > 0``. The manual page [Optimization Problems](@ref) derives the formulas.
+The secant pairs, the restart, the direction that does not descend and the memory follow the rules of
+[`BFGS`](@ref), and the update also needs ``\gamma^TQ\gamma > 0``. The manual page
+[Optimization Problems](@ref) derives the formulas.
 
 [`Optimizer`](@ref) takes a line search of its own and no `representation`, so it refuses a `DFP` that
 holds either.
@@ -148,9 +149,10 @@ coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](
 
 - The first step is ``-\nabla{}f``, with ``Q = I``. The solve holds one ``d\times{}d`` matrix for ``d``
   intrinsic coordinates.
-- A pair is used only where ``\delta^T\gamma > 10^{-8}\|\delta\|\|\gamma\|``. Where round-off has made
-  ``\gamma^TQ\gamma \leq 0``, the pair updates ``I`` in place of ``Q``.
-- Where ``-Q\nabla{}f`` does not descend, the step uses ``-\nabla{}f`` and ``Q`` stays.
+- A pair is used only where ``\delta^T\gamma > 10^{-8}\|\delta\|\|\gamma\|``.
+- Where ``-Q\nabla{}f`` does not descend, the step uses ``-\nabla{}f`` and sets ``Q = I``. The next pair
+  in use then updates ``\theta{}I`` in place of ``I``, with
+  ``\theta = \delta^T\gamma / \gamma^T\gamma``.
 - Where a line search along another direction than ``-\nabla{}f`` fails, ``Q`` becomes ``I`` and the step
   searches once more, along ``-\nabla{}f``.
 - A change of a manifold leaf of the iterate by the caller resets ``Q``. A change of the parameters
@@ -249,10 +251,10 @@ numbers the solve converts to the element type of its iterate, and `nothing` sta
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones.
 
 The pairs are tangent vectors, with the metric as their inner product, and ``M = I``. The solve
-holds `memory` pairs and the buffers of one more. The curvature test, the direction that does not
-descend, the restart and a change of the iterate or of the parameters follow the rules of
-[`BFGS`](@ref), with an empty memory in place of ``Q = I``. A rejected pair changes neither the
-memory nor ``\theta``.
+holds `memory` pairs and the buffers of one more. The curvature test, the restart and a change of the
+iterate or of the parameters follow the rules of [`BFGS`](@ref), with an empty memory in place of
+``Q = I``. Where the direction does not descend, the step uses the negative gradient and the memory
+stays. A rejected pair changes neither the memory nor ``\theta``.
 
 With `Ambient`, each accepted step transports the stored pairs to the new point. Two more rules hold
 for a transport that changes the inner product, such as [`ProjectionTransport`](@ref):

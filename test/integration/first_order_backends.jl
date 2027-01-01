@@ -5,7 +5,7 @@ using GeometricOptimizers
 using GeometricOptimizers: Ambient, GeometricSolvers, Lift, LiftVector, step!!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using LinearAlgebra: Symmetric, eigvecs, norm, qr, tr
+using LinearAlgebra: Diagonal, Symmetric, diag, eigvecs, norm, qr, svd, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Xoshiro
 using Test
@@ -95,17 +95,22 @@ end
     M_h = T.(randn(rng, N, N))
     M_h = (M_h + M_h') / 2
     Y_h = rand(rng, StiefelManifold{T}, N, n)
-    # near the minimiser of `gr_f`, where its Hessian is positive definite: a secant pair of a small
-    # curvature would enlarge the round-off of the two backends
-    top = eigvecs(Symmetric(M_h))[:, (N - n + 1):N]
-    Z_h = GrassmannManifold(Matrix(qr(top + rand(rng, GrassmannManifold{T}, N, n).A / 4).Q))
+    Z_h = rand(rng, GrassmannManifold{T}, N, n)
     v_h = T[1, -2, 3]
+    # The starts of the quasi-Newton methods are near the minimisers, where the Hessian is positive
+    # definite: a secant pair of a small curvature enlarges the round-off of the two backends.
+    top = eigvecs(Symmetric(M_h))[:, (N - n + 1):N]
+    Z_near = GrassmannManifold(Matrix(qr(top + Z_h.A / 4).Q))
+    U, _, V = svd(C_h)
+    near = qr(U * V' + Y_h.A / 4)
+    Y_near = StiefelManifold(Matrix(near.Q) * Diagonal(sign.(diag(near.R))))
 
     C_d = JLArray(copy(C_h))
     M_d = JLArray(copy(M_h))
-    Y_d = StiefelManifold(JLArray(copy(Y_h.A)))
-    Z_d = GrassmannManifold(JLArray(copy(Z_h.A)))
-    v_d = JLArray(copy(v_h))
+    on_device(x::StiefelManifold) = StiefelManifold(JLArray(copy(x.A)))
+    on_device(x::GrassmannManifold) = GrassmannManifold(JLArray(copy(x.A)))
+    on_device(x::AbstractVector) = JLArray(copy(x))
+    Y_d = on_device(Y_h)
 
     procrustes_f(Y, p) = sum(abs2, Y.A .- p) / 2
     procrustes_g!(g, Y, p) = (g .= Y.A .- p; nothing)
@@ -122,8 +127,6 @@ end
     prob_st = OptimizationProblem(procrustes_f; gradient = procrustes_g!)
     prob_gr = OptimizationProblem(gr_f; gradient = gr_g!)
     prob_tr = OptimizationProblem(tree_f; gradient = tree_g!)
-    ps_h = NetworkParameters((Y = Y_h, Z = Z_h, v = v_h))
-    ps_d = NetworkParameters((Y = Y_d, Z = Z_d, v = v_d))
 
     ls = GeometricSolvers.Static(T(1e-2))
     rep = Lift(; retraction = Geodesic())
@@ -143,6 +146,10 @@ end
     )
 
     @testset "$name" for (name, method) in methods
+        quasi_newton = method isa Union{BFGS, DFP, LBFGS}
+        Z₀ = quasi_newton ? Z_near : Z_h
+        tree₀ = (Y = quasi_newton ? Y_near : Y_h, Z = Z₀, v = v_h)
+
         # StiefelManifold
         s_st_h = init(prob_st, Y_h, method, C_h; rng = Xoshiro(71))
         s_st_d = init(prob_st, Y_d, method, C_d; rng = Xoshiro(71))
@@ -155,8 +162,8 @@ end
         @test norm(Array(s_st_d.state.x.A) - s_st_h.state.x.A) ≤ 64 * eps(T)
 
         # GrassmannManifold
-        s_gr_h = init(prob_gr, Z_h, method, M_h; rng = Xoshiro(72))
-        s_gr_d = init(prob_gr, Z_d, method, M_d; rng = Xoshiro(72))
+        s_gr_h = init(prob_gr, Z₀, method, M_h; rng = Xoshiro(72))
+        s_gr_d = init(prob_gr, on_device(Z₀), method, M_d; rng = Xoshiro(72))
         _assert_method_state_backend(s_gr_d.state.method_state, JLArray, T)
         for _ in 1:5
             step!!(s_gr_h)
@@ -166,8 +173,10 @@ end
         @test norm(Array(s_gr_d.state.x.A) - s_gr_h.state.x.A) ≤ 64 * eps(T)
 
         # NetworkParameters tree
-        s_tr_h = init(prob_tr, ps_h, method, (C = C_h, M = M_h); rng = Xoshiro(73))
-        s_tr_d = init(prob_tr, ps_d, method, (C = C_d, M = M_d); rng = Xoshiro(73))
+        s_tr_h = init(prob_tr, NetworkParameters(tree₀), method, (C = C_h, M = M_h);
+            rng = Xoshiro(73))
+        s_tr_d = init(prob_tr, NetworkParameters(map(on_device, tree₀)), method,
+            (C = C_d, M = M_d); rng = Xoshiro(73))
         _assert_method_state_backend(s_tr_d.state.method_state, JLArray, T)
         for _ in 1:5
             step!!(s_tr_h)

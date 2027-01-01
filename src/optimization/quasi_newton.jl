@@ -117,7 +117,8 @@ end
 
 Per-solve state of [`BFGS`](@ref) and [`DFP`](@ref) on the solve core: the approximate inverse Hessian
 `Q`, a `d × d` matrix in the `d` intrinsic coordinates of the iterate, and three vectors of length `d`
-for the update. `steepest` says whether the current direction is the negative gradient.
+for the update. `steepest` says whether the current direction is the negative gradient. `scale_due` says
+that `Q = I` replaced a matrix whose direction did not descend, and that the next pair in use scales it.
 """
 mutable struct DenseMethodState{MT <: AbstractMatrix, VT <: AbstractVector}
     const Q::MT
@@ -125,6 +126,7 @@ mutable struct DenseMethodState{MT <: AbstractMatrix, VT <: AbstractVector}
     const y::VT
     const Qy::VT
     steepest::Bool
+    scale_due::Bool
 end
 
 function _set_identity!(Q)
@@ -139,29 +141,39 @@ function init_method_state(::Union{BFGS, DFP}, geo, pt)
     backend = _geo_leaf_backend(geo, _point_view(geo, pt))
     flat() = _backend_zeros(backend, T, d)
     DenseMethodState(
-        _set_identity!(_backend_zeros(backend, T, d, d)), flat(), flat(), flat(), true)
+        _set_identity!(_backend_zeros(backend, T, d, d)), flat(), flat(), flat(), true, false)
 end
 
 function reset_method!!(state, ::Union{BFGS, DFP})
     _set_identity!(state.method_state.Q)
+    state.method_state.scale_due = false
     state
 end
 
 function _alloc_method_state_like(ms::DenseMethodState)
-    DenseMethodState(
-        similar(ms.Q), similar(ms.s), similar(ms.y), similar(ms.Qy), ms.steepest)
+    DenseMethodState(similar(ms.Q), similar(ms.s), similar(ms.y), similar(ms.Qy),
+        ms.steepest, ms.scale_due)
 end
 function _copy_method_state!!(dest::DenseMethodState, src::DenseMethodState)
     copyto!(dest.Q, src.Q)
     dest.steepest = src.steepest
+    dest.scale_due = src.scale_due
     dest
 end
 
+# In exact arithmetic the updates keep `Q` positive definite. Round-off can give it a negative eigenvalue
+# where its entries differ by more than the precision, and later updates can keep that eigenvalue. So a
+# direction that does not descend replaces `Q`. The matrix `I` has no relation to the scale of the
+# objective, so the next pair in use scales it.
 function direction!!(state, ::Union{BFGS, DFP})
     (; Q, y, Qy) = ms = state.method_state
     _pack!(y, 0, _grad_rep_tmp!!(state.geo, state.pt, state.g))
     mul!(Qy, Q, y)
-    dot(y, Qy) > 0 || return _steepest_direction!!(state)
+    if !(dot(y, Qy) > 0)
+        _set_identity!(Q)
+        ms.scale_due = true
+        return _steepest_direction!!(state)
+    end
     _unpack!(state.ξ, Qy, 0)
     state.ξ = scale!!(state.ξ, state.geo, -one(state.f))
     ms.steepest = y == Qy
@@ -169,7 +181,7 @@ function direction!!(state, ::Union{BFGS, DFP})
 end
 
 function update_method!!(state, method::Union{BFGS, DFP}, α, step, prev_pt, prev_g)
-    (; Q, s, y, Qy) = state.method_state
+    (; Q, s, y, Qy) = ms = state.method_state
     # The coordinates of a lift do not change along the step, so the two gradients subtract.
     _pack!(Qy, 0, _grad_rep_tmp!!(state.geo, prev_pt, prev_g))
     _pack!(y, 0, _grad_rep_tmp!!(state.geo, state.pt, state.g))
@@ -178,20 +190,18 @@ function update_method!!(state, method::Union{BFGS, DFP}, α, step, prev_pt, pre
     s .*= α
     sy = dot(s, y)
     _usable_curvature(sy, norm(s), norm(y)) || return state
+    if ms.scale_due
+        # the scale of `LBFGS`
+        Q .*= sy / dot(y, y)
+        ms.scale_due = false
+    end
     mul!(Qy, Q, y)
     _update_inverse!(method, Q, s, y, Qy, sy)
     state
 end
 
-# Each sum is symmetric in its two indices, so `Q` stays symmetric. In exact arithmetic the update of
-# `BFGS` keeps `Q` positive definite. Where the scale of the objective is far from 1, the entries of `Q`
-# differ by more than the precision, and round-off can give a negative eigenvalue, which no later update
-# removes. `yᵀQy ≤ 0` shows one, and the pair then updates the identity.
+# Each sum is symmetric in its two indices, so `Q` stays symmetric.
 function _update_inverse!(::BFGS, Q, s, y, Qy, sy)
-    if !(dot(y, Qy) > 0)
-        _set_identity!(Q)
-        copyto!(Qy, y)
-    end
     c = one(sy) + dot(y, Qy) / sy
     Q .-= (s .* Qy' .+ Qy .* s' .- c .* (s .* s')) ./ sy
     Q
@@ -298,7 +308,7 @@ function update_method!!(state, method::LBFGS, α, step, prev_pt, prev_g)
     j = _pair_index(ms, -1)
     S[j] = scale!!(copy!!(S[j], geo, state.ξ), geo, α)
     Y[j] = gradient_rep!!(Y[j], geo, prev_pt, prev_g)
-    prev_gnorm = isometric ? zero(α) : riemannian_norm(geo, prev_pt, Y[j])
+    prev_gnorm = riemannian_norm(geo, prev_pt, Y[j])
     S[j] = transport!!(S[j], geo, prev_pt, step, pt)
     Y[j] = transport!!(Y[j], geo, prev_pt, step, pt)
     Y[j] = axpby!!(Y[j], geo, one(α), _grad_rep_tmp!!(geo, pt, state.g), -one(α))
