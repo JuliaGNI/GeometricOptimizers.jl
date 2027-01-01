@@ -1318,9 +1318,14 @@ function Base.show(io::IO, alg::FactoredStiefelAdam)
     print(io, ")")
 end
 function Base.show(io::IO, alg::Newton)
-    parts = _show_core_options!(String[], alg)
-    alg.modification === nothing || push!(parts, "modification = $(alg.modification)")
-    print(io, "Newton", isempty(parts) ? "" : "(; " * join(parts, ", ") * ")")
+    print(io, "Newton")
+    alg.linesearch === nothing && alg.modification === nothing && return nothing
+    print(io, "(")
+    _show_core_options(io, alg, false)
+    if alg.modification !== nothing
+        print(io, alg.linesearch === nothing ? "; " : ", ", "modification = ", alg.modification)
+    end
+    print(io, ")")
 end
 Base.show(io::IO, alg::DFP) = print(io, "DFP")
 Base.show(io::IO, alg::BFGS) = print(io, "BFGS")
