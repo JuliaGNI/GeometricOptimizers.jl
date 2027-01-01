@@ -208,14 +208,20 @@ manifold_name(::AbstractVector) = "Euclidean"
 manifold_name(x::Manifold) = string(nameof(typeof(x)))
 manifold_name(x::NetworkParameters) = manifold_name(x.Y) * " x Euclidean"
 
+function _package_gradient!(g::AbstractArray, x, g!, ::Nothing)
+    g!(vec(g), flat_storage(x))
+    nothing
+end
+function _package_gradient!(g::NetworkParameters, x, g!, h)
+    g!(h, flat_storage(x))
+    _write_flat_gradient!(g, h)
+end
+
 function package_method(name, method)
     function run(x₀, f, g!, target, max_iterations)
-        h = similar(flat_storage(x₀))
+        h = x₀ isa NetworkParameters ? similar(flat_storage(x₀)) : nothing
         prob = OptimizationProblem((x, p) -> f(flat_storage(x));
-            gradient = (g, x, p) -> begin
-                g!(h, flat_storage(x))
-                _write_flat_gradient!(g, h)
-            end)
+            gradient = (g, x, p) -> _package_gradient!(g, x, g!, h))
         x, s = solve(prob, x₀, method; g_abstol = target, g_reltol = 0, max_iterations)
         (; v = flat_storage(x), code = string(s.code), s.iterations,
             reported = (s.f_calls, s.g_calls))
