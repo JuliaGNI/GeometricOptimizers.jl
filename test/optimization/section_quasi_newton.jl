@@ -125,7 +125,8 @@ end
         @test x.A isa Matrix{T} && stated(x.A[1], expected)
         @test status.f_calls == status.g_calls == steps + 1
     end
-    # the guard compares norms in the metric at the two ends of the step
+    # The guard decides on the first pair. The metric is nearly the same at the two ends of that step, so
+    # these rows do not show at which end the guard takes `‖s‖`.
     for (φ, used) in ((1.26057550665572, false), (1.260791875325893, true)),
         method in METHODS
 
@@ -232,29 +233,83 @@ end
     end
 end
 
+# Offer the pair of the step `s = ξ` and the derivative `y` to an empty memory. The step starts at
+# `prev_pt`, where the gradient is `prev_g`, and the gradient at its end follows from `y`.
+function offer_pair!(s, prev_pt, prev_g, y)
+    (; geo, pt) = s.state
+    c = zero_vector(geo, pt)
+    c.v .= GeometricOptimizers._derivative_rep!!(geo, prev_pt, prev_g).v .+ y
+    s.state.g .= GeometricOptimizers._euclidean_covector(pt, c.D)
+    GeometricOptimizers.reset_method!!(s.state, s.method)
+    GeometricOptimizers.update_method!!(
+        s.state, s.method, one(eltype(y)), nothing, prev_pt, prev_g)
+    s
+end
+
 @testset "The points of the norms of the cautious test, $T" for T in REAL_ELTYPES
     for (x, z, G) in (
             (
             SymplecticStiefelManifold(T[1 2; 0 1]), SymplecticStiefelManifold(T[1 5; 0 1]),
             T[1 2; 3 -1]),
             (BiorthogonalManifold(T[1 1]), BiorthogonalManifold(T[3 1/3]), T[2 1])),
-        method in (BFGS, DFP)
+        method in METHODS
 
         s = prepared(DISTANCE, x, method(), G)
         (; geo, pt) = s.state
         s.state.ξ.v .= 1
         prev_pt = point(geo, z, Xoshiro(73))
         step(pt) = GeometricOptimizers.riemannian_norm(geo, pt, s.state.ξ)
-        gradient(pt) = GeometricOptimizers._riemannian_gradient_norm(geo, pt, G)
-        # the two points give norms that differ by more than the factors of the bound below
-        @test abs(step(prev_pt) / step(pt) - 1) > 0.1
-        @test abs(gradient(prev_pt) / gradient(pt) - 1) > 0.1
-        bound = T(1e-4) * gradient(prev_pt) * step(pt)^2
+        gradient(pt, g) = GeometricOptimizers._riemannian_gradient_norm(geo, pt, g)
+        bound = T(1e-4) * gradient(prev_pt, G) * step(pt)^2
+        d = length(s.state.ξ.v)
         for (factor, used) in ((0.95, false), (1.05, true))
-            s.state.method_state.y .= T(1e-3)
+            offer_pair!(s, prev_pt, G, fill(T(factor) * bound / d, d))
+            @test is_empty(s.state.method_state) != used
+            # the two points give norms that differ by more than the factors of the bound
+            @test abs(step(prev_pt) / step(pt) - 1) > 0.1
+            @test abs(gradient(prev_pt, G) / gradient(pt, s.state.g) - 1) > 0.1
+        end
+    end
+end
+
+@testset "The curvature test alone, $T" for T in REAL_ELTYPES
+    for (x, z) in (
+            (
+            SymplecticStiefelManifold(T[1 2; 0 1]), SymplecticStiefelManifold(T[1 5; 0 1])),
+            (BiorthogonalManifold(T[1 2 1 0; 0 1 -2 1]),
+            BiorthogonalManifold(T[1 5 1 0; 0 1 -5 1]))),
+        method in METHODS
+
+        s = prepared(DISTANCE, x, method(), x.A)
+        (; geo, pt) = s.state
+        s.state.ξ.v .= 0
+        s.state.ξ.v[1] = 1
+        prev_pt = point(geo, z, Xoshiro(74))
+        # the gradient at the start is 0, so the cautious test accepts each pair with `⟨s, y⟩ ≥ 0`
+        stationary = zero(x.A)
+        y = zero(s.state.ξ.v)
+        y[2] = 1
+        for (sy, used) in ((1e-10, false), (1e-2, true))
+            y[1] = sy
+            offer_pair!(s, prev_pt, stationary, y)
+            @test is_empty(s.state.method_state) != used
+        end
+        # `⟨s, y⟩` at the bound is below the round-off of a gradient in `Float32`, so the pair goes to the
+        # update of `BFGS` and `DFP` itself
+        method in (BFGS, DFP) || continue
+        y[1] = 0
+        c = zero_vector(geo, pt)
+        c.v .= y
+        step(pt) = GeometricOptimizers.riemannian_norm(geo, pt, s.state.ξ)
+        derivative(pt) = GeometricOptimizers._derivative_norm(geo, pt, c)
+        @test abs(step(prev_pt) / step(pt) - 1) > 0.1
+        @test abs(derivative(prev_pt) / derivative(pt) - 1) > 0.1
+        bound = T(1e-8) * step(pt) * derivative(pt)
+        for (factor, used) in ((0.95, false), (1.05, true))
             GeometricOptimizers.reset_method!!(s.state, s.method)
+            s.state.method_state.y .= y
             GeometricOptimizers._update_section_method!!(
-                s.state, s.method, one(T), T(factor) * bound, prev_pt, G)
+                s.state, s.method, one(T), T(factor) * bound, prev_pt, stationary)
             @test is_empty(s.state.method_state) != used
         end
     end
