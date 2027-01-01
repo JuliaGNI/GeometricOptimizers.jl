@@ -371,7 +371,7 @@ end
         x, status = run_solve(f, g, x₀, M(); g_reltol = 0, g_abstol = 20,
             gradient_norm = g -> 3 * maximum(abs, g))
         @test status.gnorm == 3 * maximum(abs, g(x))
-        @test status.code === (status.gnorm ≤ 20 ? SUCCESS : status.code)
+        @test status.code === SUCCESS && status.gnorm ≤ 20
         @test status.iterations > 0
     end
     # a number of another type
@@ -459,6 +459,53 @@ end
     end
 end
 
+# The objective of `p`, as in `CALLED`, with each form of the gradient.
+const FORMS = (
+    "automatic" => OptimizationProblem((x, p) -> p[1](x)::eltype(x)),
+    "formula" => CALLED,
+    "combined" => OptimizationProblem((x, p) -> p[1](x)::eltype(x);
+        value_and_gradient = (g, x, p) -> (copyto!(g, p[2](x)); p[1](x)::eltype(x))))
+
+# The bracket of `Bisection` reaches the domain's end from 10, where the slope of the formula is negative
+# and the automatic one is 0.
+@testset "Bisection stays in the domain, $form, $T" for T in REAL_ELTYPES,
+    (form, prob) in FORMS
+
+    linesearch = GeometricSolvers.Bisection()
+    for c in T[1, 37], v in T[Inf, NaN, -Inf],
+        M in (BFGS, DFP, LBFGS, GradientMethod, MomentumMethod)
+        f(x) = x[1] > 0 ? c * (x[1] - log(x[1])) : oftype(x[1], v)
+        g(x) = c .* (1 .- 1 ./ x)
+        x, status = solve(prob, T[10], M(; linesearch), Function[f, g])
+        @test x isa Vector{T}
+        @test status.code === SUCCESS
+        @test abs(x[1] - 1) ≤ 1e-3
+    end
+end
+
+@testset "The calls of Bisection out of the domain, $form, $T" for T in REAL_ELTYPES,
+    (form, prob) in FORMS
+
+    linesearch = GeometricSolvers.Bisection()
+    values, gradients = T[], T[]
+    f(x) = (eltype(x) === T && push!(values, x[1]);
+        x[1] > 0 ? x[1] - log(x[1]) : oftype(x[1], Inf))
+    g(x) = (push!(gradients, x[1]); 1 .- 1 ./ x)
+    _, status = solve(prob, T[10], LBFGS(; linesearch), Function[f, g])
+    @test (status.f_calls, status.g_calls) == (form == "combined" ? (8, 8) : (8, 6))
+    @test length(values) == status.f_calls && allunique(values)
+    form == "automatic" ||
+        @test length(gradients) == status.g_calls && allunique(gradients)
+end
+
+@testset "A gradient that raises an error out of the domain, $T" for T in REAL_ELTYPES
+    x, status = run_solve(
+        x -> x[1] > 0 ? x[1] * log(x[1]) : T(Inf), x -> log.(x) .+ 1, T[10],
+        LBFGS(; linesearch = GeometricSolvers.Bisection()))
+    @test status.code === SUCCESS
+    @test x isa Vector{T} && abs(x[1] - exp(-1)) ≤ 1e-3
+end
+
 @testset "No point is evaluated twice, $T" for T in REAL_ELTYPES
     for linesearch in SEARCHES, combined in (false, true), M in (BFGS, DFP, LBFGS)
         values, gradients = Vector{T}[], Vector{T}[]
@@ -542,8 +589,10 @@ end
     end
     # `f` is finite near the start only
     f(Y) = norm(Y.A - Y₀.A) < 0.3 ? -Y.A[1] * 20 : T(Inf)
-    for representation in (GeometricOptimizers.Lift(), Ambient())
-        solver = start(f, Y -> T[-20, 0, 0], Y₀, LBFGS(; representation))
+    for representation in (GeometricOptimizers.Lift(), Ambient()),
+        linesearch in (nothing, GeometricSolvers.Bisection())
+
+        solver = start(f, Y -> T[-20, 0, 0], Y₀, LBFGS(; representation, linesearch))
         status = step!!(solver)
         @test status.iterations == 1
         @test status.f < f(Y₀) && solver.state.x isa StiefelManifold{T}

@@ -177,7 +177,7 @@ A search returns its last trial, the lower end of its bracket, or no trial. The 
 records: that of the last trial, and that of the best one before it with a gradient. For a search that
 asks for slopes alone, `slopes = true`, the best one is the last with a finite negative slope, as
 `Bisection` returns the lower end of its bracket. For every other search it is the one with the lowest
-finite value, and the later one of two equal values.
+value, and the later one of two equal values.
 
 `StrongWolfe` can go back to the lower end of its bracket after a trial whose value equals that one
 within its rounding error has replaced the record. The step then has no record and is evaluated again.
@@ -195,10 +195,10 @@ function trial!!(state, α, slopes)
 end
 
 function _is_best(last, best, slopes)
+    # a record with a gradient has a value, which is finite or `Inf`
     isnan(last.α) || !last.has_g ? false :
     slopes ? isfinite(last.slope) && last.slope < 0 :
-    last.has_f && isfinite(last.f) &&
-    (isnan(best.α) || !best.has_f || !isfinite(best.f) || last.f ≤ best.f)
+    isnan(best.α) || last.f ≤ best.f
 end
 
 # The point at the step of `trial`, returned as the user-facing iterate view `state.y_x`.
@@ -223,22 +223,23 @@ function _record_value!!(trial, f)
     trial
 end
 
+# Beside a value that is not finite the slope is recorded as `NaN`, so that no search takes such a step
+# for a descending one.
 function _record_slope!!(state, trial)
     trial.has_g = true
-    trial.slope = slope(state.geo, state.pt, state.ξ, trial.α, state.y, trial.g)
+    trial.slope = isfinite(trial.f) ?
+                  slope(state.geo, state.pt, state.ξ, trial.α, state.y, trial.g) :
+                  oftype(trial.slope, NaN)
 end
 
 # Complete `trial` with its gradient and, where it has none, its value.
 function complete!!(state, trial, prob, p)
-    if !trial.has_g
-        y = trial_point!!(state, trial)
-        f = trial.has_f ? gradient_at!!(trial.g, state, prob, y, p) :
-            both_at!!(trial.g, state, prob, y, p)
-        _record_value!!(trial, f)
-        _record_slope!!(state, trial)
-    elseif !trial.has_f
-        _record_value!!(trial, value_at(state, prob, trial_point!!(state, trial), p))
-    end
+    trial.has_g && return trial
+    y = trial_point!!(state, trial)
+    f = trial.has_f ? gradient_at!!(trial.g, state, prob, y, p) :
+        both_at!!(trial.g, state, prob, y, p)
+    _record_value!!(trial, f)
+    _record_slope!!(state, trial)
     trial
 end
 
@@ -248,7 +249,8 @@ end
 The objective of `prob` along the direction of `state`, as a line function of GeometricSolvers. It
 evaluates the value and the gradient at most once per step length, except at a step whose record
 [`GeometricOptimizers.trial!!`](@ref) has replaced, and keeps in `state` what
-[`GeometricOptimizers.take_step!!`](@ref) needs at the step that the search returns.
+[`GeometricOptimizers.take_step!!`](@ref) needs at the step that the search returns. At a step whose
+value is not finite the value is `Inf` and the slope is `NaN`.
 """
 struct ObjectiveLine{S, P, Q}
     state::S
@@ -264,15 +266,14 @@ function GeometricSolvers.φ(line::ObjectiveLine, α)
     trial.f
 end
 
+# The slope is `NaN` where the value is not finite, and `Bisection` keeps its bracket below such a step.
+# Without a combined function the value comes first, because the gradient can raise an error there.
 function GeometricSolvers.φ′(line::ObjectiveLine, α)
     (; state, prob, p) = line
     trial = trial!!(state, α, true)
-    if !trial.has_g
-        y = trial_point!!(state, trial)
-        _record_value!!(trial, gradient_at!!(trial.g, state, prob, y, p))
-        _record_slope!!(state, trial)
-    end
-    trial.slope
+    prob.value_and_gradient === nothing && GeometricSolvers.φ(line, α)
+    trial.has_f && !isfinite(trial.f) && return oftype(trial.f, NaN)
+    complete!!(state, trial, prob, p).slope
 end
 
 # Only the combined function gives a slope with the value. An automatic gradient costs a multiple of

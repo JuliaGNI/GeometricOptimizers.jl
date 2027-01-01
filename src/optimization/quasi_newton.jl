@@ -349,6 +349,9 @@ The solver calls it once per step, before it builds the direction, and never at 
 line search. The method decides whether it changes `P`. The solver ignores what it returns. `x` is the
 iterate of the solver, so the method reads it and does not change it. [`LBFGS`](@ref) keeps its secant
 pairs after a refresh, because they do not depend on `P`.
+
+`GeometricSolvers.refresh!(P, prob, x, Fx, p)` is another function, for the preconditioners of linear
+solvers. The solver of an [`OptimizationProblem`](@ref) does not call a method of it.
 """
 refresh!(P, x, p) = nothing
 

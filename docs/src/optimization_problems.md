@@ -362,9 +362,11 @@ preconditioner ``P``. After that:
   evaluations. With a step that is not shortened, this costs nothing for `StrongWolfe` and `Backtracking`,
   unless the search raises its first trial to the smallest step whose decrease the rounding error of ``f``
   does not hide. It then costs one value.
-  `Bisection` reads slopes, so without a `value_and_gradient` it costs one value per step, unless the search
-  returns the first trial. A `Static` step does not change, and ends the solve with `NONFINITE` where the value
-  is not finite.
+  `Bisection` reads slopes. At each trial it evaluates the value first, and the gradient only where the value
+  is finite. A trial without a finite value ends the growth of its bracket. So without a `value_and_gradient`
+  it costs one value per trial, and the gradient is not called out of the domain. A `value_and_gradient` is
+  called there, and its value must not be finite. A `Static` step does not change, and ends the solve with
+  `NONFINITE` where the value is not finite.
 - **Restart.** Where the line search along a direction other than ``-\nabla{}f`` does not return
   `SUCCESS`, the step empties the memory and searches once more, along ``-\nabla{}f``. Each failed
   search adds 1 to `status.linesearch_failures`. A search along ``-\nabla{}f`` that returns `STALLED`
@@ -428,7 +430,8 @@ first pair on, and it has the scale of the inverse Hessian.
 
 There is no claim for `DFP`. No method has one for a scaled ``x``: without a preconditioner the first step
 is ``-\nabla{}f``, whose length depends on the units of ``x`` and ``f``. The preconditioner ``P`` of `LBFGS`
-is tested with its scale multiplied by ``3 \cdot 10^{-8}`` and by ``3 \cdot 10^{8}``, on a quadratic.
+is tested with its scale multiplied by ``3 \cdot 10^{-8}`` and by ``3 \cdot 10^{8}``, on a quadratic and
+with `initial = :scaled`. With `initial = :bfgs` the scale of ``P`` has an effect at every step.
 
 ## Manifold drift and periodic re-orthonormalisation
 
@@ -543,7 +546,7 @@ and in what they can decide:
 - `Static` takes a fixed step and evaluates nothing before it. Its step does not adapt to the objective.
 - `Backtracking` evaluates values. Where the decrease along the direction is below the rounding error of
   the objective, as with a large constant offset, a comparison of values does not show it.
-- `Bisection` evaluates slopes, each from a gradient.
+- `Bisection` evaluates a value and, where that is finite, a slope at every trial.
 - `StrongWolfe` evaluates values, and a slope where the value passes. With `approximate = true` it also
   accepts a step by its slope where the change of the value is within its rounding error. With a
   `value_and_gradient` it takes both at every trial.
