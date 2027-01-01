@@ -319,10 +319,11 @@ full_loss(opt_a.solver.state.x), status_a.f_calls, status_a.g_calls, status_a.li
   own leaf. The ceiling of a [`StochasticArmijo`](@ref) search is the smallest of its `α_max`, of the caps of
   all leaves and of the bound of the retraction, [`GeometricOptimizers.αmax`](@ref).
 - **The start of a search.** The first search starts at `α_max`, and each later one at the last step that a
-  search accepted. An accepted first trial is lengthened by at most three more trials, each by a factor of
-  at most 10. So the step size can grow again after a batch that needed a short step.
-- **A search that accepts no step** adds 1 to `linesearch_failures` of the status, and the start of the next
-  search stays. A direction that does not descend, as a momentum after a change of the batch, gives a step of
+  search accepted with `SUCCESS`. An accepted first trial is lengthened by at most three more trials, each by
+  a factor of at most 10. So the step size can grow again after a batch that needed a short step.
+- **A search without `SUCCESS`.** `linesearch_failures` of the status counts the searches that ended without
+  `SUCCESS`, and the start of the next search stays after one. A last trial that keeps or lowers the loss is
+  still taken. A direction that does not descend, as a momentum after a change of the batch, gives a step of
   length 0, and the memory of the method is updated, so the direction can turn. A zero gradient counts as such
   a search too. So does a loss that no trial lowers by more than its rounding error.
 - **`NONFINITE`.** A trial with a loss of `NaN` or `Inf` is rejected, and the search goes on with a shorter

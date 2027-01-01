@@ -286,7 +286,7 @@ The step size is that of the schedule at the index `epoch`, or, without one, at 
 A step evaluates the value and the gradient once, at the iterate and with `p`. Only a `StochasticArmijo`
 evaluates more: the value at each trial of its search, with the same `p`. `f` and `gnorm` of the status
 therefore belong to the iterate before the step, and `stepnorm` and `drift` to the step.
-`linesearch_failures` counts the searches that did not accept a step. The code is `MAXITERS`, also at a
+`linesearch_failures` counts the searches that ended without `SUCCESS`. The code is `MAXITERS`, also at a
 zero gradient, because the loop has no stop test. Where the value, the gradient or the new point is not
 finite, the code is `NONFINITE`, and the iterate, the state of the method, `iterations` and the epoch stay
 as they were; the next batch continues from there. The same holds for a new point on a

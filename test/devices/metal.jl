@@ -794,7 +794,10 @@ if Metal.functional()
     end
 
     # The two sides can count different trials where a trial passes the test within its rounding error,
-    # so the steps are compared and not the counts.
+    # so the steps are compared and not the counts. A search takes its step from a difference of losses,
+    # which magnifies their rounding. Over 10 steps from six starts, the largest relative difference of a
+    # loss, a step or a leaf is `1.2e-6` with `StochasticArmijo` and `2e-7` with `StochasticPolyak`. The
+    # bound `1e-5` leaves a margin for another device.
     @testset "a mixed composite tree trains on Metal with $(nameof(typeof(rule))) and matches the host" for rule in (
         StochasticPolyak(; α_max = 1e-1), StochasticArmijo(; α_max = 1))
         include(joinpath(@__DIR__, "..", "helpers", "training_fixtures.jl"))
@@ -809,12 +812,12 @@ if Metal.functional()
             s_h = GeometricOptimizers.step!!(host, mixed_batch(T, k))
             s_d = GeometricOptimizers.step!!(device, mixed_batch(T, k; place = MtlArray))
             @test s_d.code === s_h.code === GeometricOptimizers.MAXITERS
-            @test s_d.f ≈ s_h.f rtol = 1e-3
-            @test s_d.stepnorm ≈ s_h.stepnorm rtol = 1e-3
+            @test s_d.f ≈ s_h.f rtol = 1e-5
+            @test s_d.stepnorm ≈ s_h.stepnorm rtol = 1e-5
         end
         d, h = host_leaves(device.solver.state.x), host_leaves(host.solver.state.x)
         for k in keys(h)
-            @test norm(d[k] - h[k]) ≤ T(1e-3) * max(1, norm(h[k]))
+            @test norm(d[k] - h[k]) ≤ T(1e-5) * max(1, norm(h[k]))
             @test norm(d[k] - start[k]) > 1e-2
         end
         @test all(x -> coordinates(x) isa MtlArray{T}, mixed_leaves(device.solver.state.x))
