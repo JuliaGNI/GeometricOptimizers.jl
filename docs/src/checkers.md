@@ -122,10 +122,10 @@ check_gradient(cancelling, [1.3]; rtol = 1024 * eps()).passed
 
 - **A right input can fail in `Float32`.** Where the error counts at one or two steps alone, the check
   fails with an empty `window` and the order `NaN`. For a right retraction this happens mostly in the
-  test `slope`. Over 1000 random points with a random tangent vector each, `check_retraction` passes at
-  991 to 998 points of size ``6 \times 3`` and at 890 to 899 of size ``40 \times 8``, depending on the
-  manifold and the representation, `Lift()` or `Ambient()`, and at all of them in `Float64`, on the same
-  machine as the table. Another `rng` or a check in `Float64` decides.
+  test `slope`. Over 8000 random points with a random tangent vector each, `check_retraction` passes at
+  about 99 % of the points of size ``6 \times 3`` and at 89 to 90 % of those of size ``40 \times 8``, on
+  both manifolds and with `Lift()` and `Ambient()`. In `Float64` it passes at all of 1000 points. The run
+  is on the same machine as the table. Another `rng` or a check in `Float64` decides.
 - **An objective that changes only by rounding errors.** Where the objective is constant along the curve
   but its values are not equal, they say nothing about the gradient, and the check fails.
 - **Structured matrices.** A start such as a `Diagonal`, a `Tridiagonal` or an `UpperTriangular` matrix
