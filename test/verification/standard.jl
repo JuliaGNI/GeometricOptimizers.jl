@@ -1,4 +1,4 @@
-# The standard test set: eleven problems with known minimum values × fourteen columns of a method
+# The standard test set: eleven problems with known minimum values × sixteen columns of a method
 # and its line search or least-squares solver × the element types of `REAL_ELTYPES`, compared with
 # the reference table `test/verification/standard_reference.csv`.
 #
@@ -428,6 +428,8 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         ("GradientMethod core Backtracking", 200, false, false),
         ("MomentumMethod core Static", 1000, false, false),
         ("Adam core Static", 1000, false, false),
+        ("Newton core", 200, true, false),
+        ("Newton core spectral", 200, true, false),
         ("LevenbergMarquardt", 200, false, true)]
     for T in REAL_ELTYPES
         for name in ("GradientMethod", "BFGS", "DFP", "LBFGS")
@@ -439,9 +441,9 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         end
     end
     for cells in (CELLS, REFERENCE)
-        @test length(cells) == (11 * 12 + 7 * 1 + 1) * 2 == 280
+        @test length(cells) == (11 * 12 + 7 * 3 + 1) * 2 == 308
         core = filter(c -> occursin(" core", c.column), cells)
-        @test length(core) == 88
+        @test length(core) == (11 * 4 + 7 * 2) * 2 == 116
         @test all(c -> c.f_repeated == 0, core)
         # a success away from the minimum value says that the gradient test holds there
         @test all(core) do c
@@ -460,7 +462,7 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
             lm)
         @test allunique(cell_key.(cells))
         @test !any(c -> c.code == "ERROR", cells)
-        @test count(c -> !ismissing(c.heldout), cells) == 28
+        @test count(c -> !ismissing(c.heldout), cells) == 32
         @test all(c -> ismissing(c.heldout) == (c.problem != "network"), cells)
         # `StrongWolfe` can try two step lengths near the round-off floor that round to one point
         @test [cell_key(c)

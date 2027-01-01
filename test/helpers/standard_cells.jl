@@ -50,13 +50,15 @@ standard_fixed_step(T) = Static(T(1e-3))
 """
     STANDARD_COLUMNS
 
-The fourteen columns of the standard test set, all with the default retraction. `Newton` runs on the
-problems on a `Vector` only. The four `core` columns (`GradientMethod core`,
-`GradientMethod core Backtracking`, `MomentumMethod core Static`, and `Adam core Static`) solve an
-`OptimizationProblem` across all eleven problems (in the default `Lift()` representation on
-manifolds and parameter trees); `GradientMethod core` has the default line search of
-`GradientMethod`. `LevenbergMarquardt` runs on problems with a residual (`residual_only = true`)
-through `ParameterLeastSquaresProblem`.
+The sixteen columns of the standard test set, all with the default retraction. The three columns of
+`Newton` run on the problems on a `Vector` only. The six `core` columns solve an
+`OptimizationProblem`: `GradientMethod core`, `GradientMethod core Backtracking`,
+`MomentumMethod core Static`, and `Adam core Static` across all eleven problems (in the default
+`Lift()` representation on manifolds and parameter trees), and `Newton core` and
+`Newton core spectral`, with a `SpectralModification`, on those on a `Vector`.
+`GradientMethod core` and the two of `Newton` have the default line search of their method.
+`LevenbergMarquardt` runs on problems with a residual (`residual_only = true`) through
+`ParameterLeastSquaresProblem`.
 """
 const STANDARD_COLUMNS = (
     StandardColumn(
@@ -81,6 +83,12 @@ const STANDARD_COLUMNS = (
     StandardColumn("Adam core Static",
         Adam(; linesearch = GeometricSolvers.Static(1e-3)),
         T -> nothing, 1000, false),
+    StandardColumn("Newton core",
+        GeometricOptimizers.core_method(Float64, Newton()), T -> nothing, 200, true),
+    StandardColumn("Newton core spectral",
+        GeometricOptimizers.core_method(
+            Float64, Newton(; modification = GeometricOptimizers.SpectralModification())),
+        T -> nothing, 200, true),
     StandardColumn("LevenbergMarquardt",
         GeometricSolvers.GaussNewton(;
             globalization = GeometricSolvers.LevenbergMarquardt()),

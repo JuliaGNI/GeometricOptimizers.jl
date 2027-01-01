@@ -70,8 +70,9 @@ using GeometricSolvers: GeometricSolvers
 using KernelAbstractions: KernelAbstractions, @index, @kernel, CPU
 using Random: Random, AbstractRNG, rand!, randn!
 using LinearAlgebra: Adjoint, Transpose, qr, norm, I, mul!, rmul!, dot
-using LinearAlgebra: cholesky, issuccess, Symmetric
-using LinearAlgebra: Hermitian, eigen
+using LinearAlgebra: cholesky, cholesky!, issuccess, Symmetric
+using LinearAlgebra: Hermitian, eigen, eigen!
+using LinearAlgebra: bunchkaufman!, diagind, ldiv!
 import LinearAlgebra
 import ChainRulesCore
 using ChainRulesCore: ProjectTo
@@ -234,6 +235,8 @@ import SimpleSolvers: solve!, solve
 # method". `DFPState` is an alias for `BFGSState`. Only the *caches* stay internal, for every method alike: they are
 # `solver_step!` scratch, and nothing outside a step should be reading one.
 export solve!, solve, Newton, BFGS, DFP, LBFGS, BFGSState, DFPState, LBFGSState
+# The two opt-in modifications of `Newton` in a solve of an `OptimizationProblem`.
+public GradientRegularization, SpectralModification
 public value, gradient
 # What `solve!` returns, and the status a caller reads off it. Its accessors `solution`, `status` and
 # `trace` stay internal.
@@ -311,6 +314,7 @@ include("optimization/options.jl")
 include("optimization/linefunction.jl")
 include("optimization/gradient.jl")
 include("optimization/first_order.jl")
+include("optimization/newton.jl")
 include("optimization/solver.jl")
 include("optimization/heldout.jl")
 include("optimization/least_squares.jl")

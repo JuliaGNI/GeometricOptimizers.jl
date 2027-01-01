@@ -69,6 +69,7 @@ const TESTS = [
         "Core: gradient method        " => "optimization/gradient.jl",
         "Core: first-order methods    " => "optimization/first_order.jl",
         "Core: first-order oracles    " => "optimization/first_order_oracles.jl",
+        "Core: Newton                 " => "optimization/newton.jl",
         "Core: solver                 " => "optimization/solver.jl",
         "Core: known issues           " => "optimization/known_issues.jl",
         "Core: held-out stopping      " => "optimization/heldout.jl",
