@@ -321,6 +321,14 @@ include("optimization/solver.jl")
 include("optimization/heldout.jl")
 include("optimization/least_squares.jl")
 
+# The training loop on the solve core: the schedules of its step size, the step, and the state that a
+# caller saves and restores.
+export LinearDecay
+public export_state, import_state!!
+include("optimization/schedules.jl")
+include("optimization/training.jl")
+include("optimization/training_state.jl")
+
 # The checks of a gradient, a retraction and a Hessian-vector product against difference quotients.
 public check_gradient, check_retraction, check_hvp
 public OrderCheck, RetractionCheck, HVPCheck

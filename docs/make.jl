@@ -188,8 +188,8 @@ makedocs(;
         "References" => "references.md",
         # The docstrings are split into six pages by topic, so that no page reaches Documenter's
         # default 200 KiB `size_threshold`; those of `src/optimization/` are on the pages
-        # "Optimization Problems", "Least-Squares Parameter Fits" and "Checking Derivatives and
-        # Retractions". Each page's `@autodocs` block lists its source files;
+        # "Optimization Problems", "Least-Squares Parameter Fits", "The Training Step" and "Checking
+        # Derivatives and Retractions". Each page's `@autodocs` block lists its source files;
         # `Pages` matches by `endswith`, so each entry starts with `/` to match at a directory
         # boundary. A docstring on no page fails the build in `checkdocs`, and one on two pages
         # fails it as a duplicate. An entry that matches no file, such as one left behind by a

@@ -700,6 +700,51 @@ if Metal.functional()
               iszero(Array(s_a_m.state.method_state.A₁)) &&
               iszero(Array(s_a_m.state.method_state.K₁))
     end
+
+    # The training loop on a tree with every leaf kind and one method per leaf, and its saved state.
+    # Each step adds rounding of the same order on both sides, and 20 of them stay below `1e-4`.
+    @testset "a mixed composite tree trains on Metal and matches the host" begin
+        include(joinpath(@__DIR__, "..", "helpers", "training_fixtures.jl"))
+        T = Float32
+        allowscalar(false)
+        build(place; seed = 11) = TrainingOptimizer(MIXED, mixed_tree(T; seed, place),
+            CompositeMethod(FactoredStiefelAdam(), Adam()), mixed_batch(T, 1; place);
+            step_size = LinearDecay(; η = 1e-2, n = 30, warmup = 3), rng = Random.Xoshiro(3))
+        on_metal(opt) = all(mixed_leaves(opt.solver.state.x)) do leaf
+            coordinates(leaf) isa MtlArray{T}
+        end
+        function compare(device, host)
+            d, h = host_leaves(device.solver.state.x), host_leaves(host.solver.state.x)
+            for k in keys(h)
+                @test norm(d[k] - h[k]) ≤ T(1e-4) * max(1, norm(h[k]))
+            end
+        end
+        host, device = build(identity), build(MtlArray)
+        start = host_leaves(host.solver.state.x)
+        for k in 1:20
+            s_h = GeometricOptimizers.step!!(host, mixed_batch(T, k))
+            s_d = GeometricOptimizers.step!!(device, mixed_batch(T, k; place = MtlArray))
+            @test s_d.code === s_h.code === GeometricOptimizers.MAXITERS
+            @test s_d.f ≈ s_h.f rtol = 1e-4
+        end
+        compare(device, host)
+        @test on_metal(device)
+        @test all(k -> norm(host_leaves(device.solver.state.x)[k] - start[k]) > 1e-2, keys(start))
+
+        saved = GeometricOptimizers.export_state(device)
+        arrays(s::NamedTuple) = mapreduce(arrays, vcat, values(s); init = Any[])
+        arrays(s::AbstractArray) = Any[s]
+        arrays(_) = Any[]
+        @test length(arrays(saved)) ≥ 15 && all(a -> a isa Array{T}, arrays(saved))
+        restored = GeometricOptimizers.import_state!!(build(MtlArray; seed = 12), saved)
+        batch = mixed_batch(T, 21; place = MtlArray)
+        GeometricOptimizers.step!!(device, batch)
+        GeometricOptimizers.step!!(restored, batch)
+        GeometricOptimizers.step!!(host, mixed_batch(T, 21))
+        @test on_metal(restored)
+        compare(device, host)
+        compare(restored, host)
+    end
 else
     @test_skip Metal.functional()
 end
