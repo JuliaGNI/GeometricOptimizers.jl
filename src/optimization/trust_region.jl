@@ -32,7 +32,7 @@ difference costs one gradient, and one value more where `value_and_gradient` is 
 keyword `hessian` is ignored, and no Hessian is assembled.
 
 The method assumes that the product is symmetric, ``u^T\nabla^2f(x)v = v^T\nabla^2f(x)u``, and does not test
-it.
+it. [`GeometricOptimizers.check_hvp`](@ref) tests an `hvp` and its symmetry.
 
 All products of one step have the same `x`, so an `hvp` can reuse work that depends on `x` alone. The last
 gradient that the solve evaluated can be one at a refused trial, so a cache of the caller compares the values
@@ -164,8 +164,8 @@ const TRUST_REGION_TRIALS = 50
 Take one step of the trust region: minimise the model inside the radius, compare the decrease of the
 objective with that of the model, and repeat with a shorter radius where the trial is refused. Returns
 `NONFINITE` where a product is not finite, and after 50 refused trials `NONFINITE` or `STALLED`. A step that
-returns one of these codes leaves the radius as it was. Where a function of the problem throws after a refused
-trial, the iterate stays and so does the shortened radius, until a new solve.
+returns one of these codes leaves the radius as it was. Where a function of the problem throws, the iterate
+stays, and the radius keeps the changes of the trials before the throw, until a new solve.
 
 A trial point that is not finite, which an overflow gives, is refused without an evaluation there.
 

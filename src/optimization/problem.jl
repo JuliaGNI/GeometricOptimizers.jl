@@ -25,6 +25,7 @@ functions and an automatic-differentiation backend, and no array, parameter or c
   [`RiemannianTrustRegion`](@ref). `Hv` and `v` are arrays like `x`, and `Hv` holds other values before
   the call. Its return value is not read. Without `hvp`, the method takes differences of the gradient. A
   backend of `ADTypes` raises an `ArgumentError`. Every other method ignores `hvp`.
+  [`GeometricOptimizers.check_hvp`](@ref) tests such a product.
 
 With neither `gradient` nor `value_and_gradient` the gradient comes from `AutoForwardDiff()`, which
 supports host arrays and host [`StiefelManifold`](@ref)/[`GrassmannManifold`](@ref) starts. A start on a
