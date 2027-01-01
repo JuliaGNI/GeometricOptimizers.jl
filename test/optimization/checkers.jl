@@ -587,6 +587,24 @@ end
         zero_grad, deep; direction = ones(T, 1000))
     @test_throws r"^ArgumentError: the direction underflows to zero" check_gradient(
         zero_grad, deep; rng = Xoshiro(1))
+
+    # widely separated leaf scales: dividing every leaf by one global maximum would underflow `a`
+    s_wide = T === Float32 ? 2.0f0^-75 : 2.0^-600
+    L_wide = T === Float32 ? 2.0f0^75 : 2.0^600
+    wide = NetworkParameters((a = T[s_wide], b = T[L_wide]))
+    wide_dir = (a = T[s_wide], b = T[L_wide])
+    wide_right = OptimizationProblem(
+        (x, p) -> x.a[1] / s_wide + x.b[1] / L_wide;
+        gradient = (g, x, p) -> (g.a .= inv(s_wide); g.b .= inv(L_wide); nothing))
+    wide_wrong = OptimizationProblem(
+        (x, p) -> x.a[1] / s_wide + x.b[1] / L_wide;
+        gradient = (g, x, p) -> (g.a .= 0; g.b .= inv(L_wide); nothing))
+    @test check_gradient(wide_right, wide; direction = wide_dir).passed
+    @test !check_gradient(wide_wrong, wide; direction = wide_dir).passed
+    # an unrepresentable direction ratio at an equal-scale point rejects instead of erasing a leaf
+    unit_tree = NetworkParameters((a = T[1], b = T[1]))
+    @test_throws r"^ArgumentError: the direction underflows to zero" check_gradient(
+        wide_wrong, unit_tree; direction = wide_dir)
 end
 
 @testset "check_retraction, $T" for T in REAL_ELTYPES

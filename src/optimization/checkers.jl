@@ -137,7 +137,7 @@ function _leafwise(f::F, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, args...) whe
         map(a -> _check_tree_container(Val(K), a), args)...)
 end
 
-_reduce_leaves(op, r::Number) = r
+_reduce_leaves(op, r) = r
 _reduce_leaves(op, r::NamedTuple) = mapreduce(v -> _reduce_leaves(op, v), op, values(r))
 
 _storage(x::AbstractArray) = x
@@ -280,15 +280,56 @@ function _check_direction_leaf(x, Z)
     maximum(abs ∘ float, Z; init = float(zero(eltype(Z))))
 end
 
-# `Z / m` in the storage of `x`. The division by the largest entry `m` of the direction comes before
-# the conversion, so a direction can be too long or too short for the element type of `x`.
+# `Z / m` in the storage of `x`. The division by the leaf's largest entry `m` comes before the
+# conversion, so a direction leaf can be too long or too short for the element type of `x` without
+# underflowing another leaf.
 function _convert_direction(x, Z, m)
     A = similar(_storage(x))
     # `/` and not `./`, which returns a number for a 0-dimensional array
-    B = convert(Array{eltype(A)}, collect(Z) / m)
+    B = convert(Array{eltype(A)}, iszero(m) ? collect(Z) : collect(Z) / m)
     _in_storage(A, B) == B || throw(ArgumentError(
         "a direction has the structure of the point, $(nameof(typeof(A)))"))
     _write!(A, B)
+end
+
+# `c / (m * u)` as a normalised `(significand, exponent)` pair, so computing the common scale across
+# leaves never overflows or underflows.
+function _scale_ratio(c, m, u)
+    P = promote_type(typeof(c), typeof(m), typeof(u))
+    isnan(u) && return (P(NaN), 0)
+    (iszero(m) || iszero(u)) && return (P(Inf), typemax(Int))
+    isinf(u) && return (zero(P), typemin(Int))
+    sc, ec = frexp(P(c))
+    sm, em = frexp(P(m))
+    su, eu = frexp(P(u))
+    sq, dq = frexp(sc / (sm * su))
+    (sq, ec - em - eu + dq)
+end
+
+function _min_scale((s1, e1)::Tuple{Any, Int}, (s2, e2)::Tuple{Any, Int})
+    P = promote_type(typeof(s1), typeof(s2))
+    a, b = P(s1), P(s2)
+    (isnan(a) || isnan(b)) && return (P(NaN), 0)
+    (isinf(a) && isinf(b)) && return (P(Inf), typemax(Int))
+    isinf(a) && return (b, e2)
+    isinf(b) && return (a, e1)
+    (e1 < e2 || (e1 == e2 && a ≤ b)) ? (a, e1) : (b, e2)
+end
+
+function _leaf_scale(::Type{T}, (sα, eα), m) where {T}
+    isnan(sα) && return T(NaN)
+    iszero(m) && return zero(T)
+    isinf(sα) && return T(Inf)
+    P = promote_type(typeof(sα), typeof(m))
+    sm, em = frexp(P(m))
+    ldexp(T(P(sα) * sm), eα + em)
+end
+
+# True when a leaf with a genuine tangent part underflowed to zero after scaling.
+function _leaf_erased(geo, Z::AbstractArray{T}, m, u, B) where {T}
+    iszero(m) && return false
+    has_tangent = geo isa EuclideanGeometry ? true : u > _geometric_tolerance(T) * norm(Z)
+    has_tangent && iszero(norm(B))
 end
 
 # The direction of a check at the internal point `pt` with the view `x`, as an ambient array or a nested
@@ -310,33 +351,37 @@ function _random_direction(geo, pt, x, rng::AbstractRNG)
 end
 
 function _given_direction(geo, pt, x, direction)
-    m = _reduce_leaves(max, _leafwise((_, a, Z) -> _check_direction_leaf(a, Z), geo, x, direction))
-    iszero(m) && throw(ArgumentError("a direction of zeros cannot be checked"))
-    Z = _leafwise((_, a, B) -> _convert_direction(a, B, m), geo, x, direction)
+    ms = _leafwise((_, a, Z) -> _check_direction_leaf(a, Z), geo, x, direction)
+    iszero(_reduce_leaves(max, ms)) &&
+        throw(ArgumentError("a direction of zeros cannot be checked"))
+    Z = _leafwise((_, a, B, m) -> _convert_direction(a, B, m), geo, x, direction, ms)
     Ξ = _leafwise((_, a, B) -> _project(a, B), geo, x, Z)
     norms = _leafwise(_tangent_norm, geo, pt, x, Ξ)
     sizes = _leafwise(_leaf_size, geo, x)
-    # The factor `λ = min_l (c_l / n_l)` scales the largest leaf to its own size without forming
-    # `n_l / c_l`, which overflows when `c_l` is small.
-    λ = _reduce_leaves(min, _leafwise((_, n, c) -> c / n, geo, norms, sizes))
-    # where this passes, `λ` is finite (unless `x` is not finite): a direction without a tangent part
-    # is not tangent
-    _leafwise((_, a, B) -> _check_tangent(a, B, λ), geo, x, Z)
-    _leafwise((_, B) -> B .*= λ, geo, Ξ)
-    iszero(_reduce_leaves(max, _leafwise((_, B) -> norm(B), geo, Ξ))) &&
+    # Common multiplier `α = min_l (c_l / (m_l * u_l))` in `(significand, exponent)` form so leaves of
+    # widely separated scales keep their exact relative sizes without intermediate underflow.
+    α = _reduce_leaves(_min_scale, _leafwise((_, c, m, u) -> _scale_ratio(c, m, u),
+        geo, sizes, ms, norms))
+    scales = _leafwise((_, c, m) -> _leaf_scale(typeof(c), α, m), geo, sizes, ms)
+    # where this passes, every nonzero leaf has a finite scale (unless `x` is not finite): a direction
+    # without a tangent part is not tangent
+    _leafwise((_, a, B, s) -> _check_tangent(a, B, s), geo, x, Z, scales)
+    _leafwise((_, B, s) -> B .*= s, geo, Ξ, scales)
+    (_reduce_leaves(|, _leafwise(_leaf_erased, geo, Z, ms, norms, Ξ)) ||
+     iszero(_reduce_leaves(max, _leafwise((_, B) -> norm(B), geo, Ξ)))) &&
         throw(ArgumentError("the direction underflows to zero at the scale of the point"))
     Ξ
 end
 
-# The defect is relative to the larger of the leaf `Z` and the size `1 / λ` of the whole direction, so a
-# leaf of rounding error beside another leaf passes.
-function _check_tangent(x, Z::AbstractArray{T}, λ) where {T}
+# The defect is relative to the larger of the scaled leaf `scale * Z` and `1` (the relative scale of
+# the whole direction), so a leaf of rounding error beside another leaf passes.
+function _check_tangent(x, Z::AbstractArray{T}, scale) where {T}
     defect = _tangency_defect(x, Z)
-    if λ < one(T)
-        defect *= λ
-        size = max(λ * norm(Z), one(T))
+    if scale < one(T)
+        defect *= scale
+        size = max(scale * norm(Z), one(T))
     else
-        size = max(norm(Z), inv(λ))
+        size = max(norm(Z), inv(scale))
     end
     # at a point that is not finite, `size` is not finite either, so this does not raise
     defect > _geometric_tolerance(T) * size &&
@@ -599,6 +644,6 @@ function _hvp_symmetry(Hv, dv, Hw, dw, normHv)
         return zero(T)
     end
     scale = (normHv / sH) * (ndw / sd) + (ndv / sd) * (nHw / sH)
-    asymmetry = abs(dot(Hv / sH, dw / sd) - dot(dv / sd, Hw / sH))
+    asymmetry = abs(dot(Hv ./ sH, dw ./ sd) - dot(dv ./ sd, Hw ./ sH))
     iszero(scale) ? zero(scale) : asymmetry / scale
 end
