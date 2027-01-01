@@ -3,10 +3,11 @@
 Every docstring in the package: the module docstring below, those of a solve of an
 `OptimizationProblem` on the page [Optimization Problems](@ref), those of
 `ParameterLeastSquaresProblem` and `HeldOutStopping` on the page
-[Least-Squares Parameter Fits](@ref), those of `check_gradient`, `check_retraction` and `check_hvp`
-on the page [Checking Derivatives and Retractions](@ref), and the rest on six pages grouped by
-topic. The chapters explain what these are *for* and link into these pages; a docstring may only be
-rendered once, which is why they link rather than repeat.
+[Least-Squares Parameter Fits](@ref), those of the training loop of an `OptimizationProblem` on the
+page [The Training Step](@ref), those of `check_gradient`, `check_retraction` and `check_hvp` on the
+page [Checking Derivatives and Retractions](@ref), and the rest on six pages grouped by topic. The
+chapters explain what these are *for* and link into these pages; a docstring may only be rendered once,
+which is why they link rather than repeat.
 
 ```@autodocs
 Modules = [GeometricOptimizers]

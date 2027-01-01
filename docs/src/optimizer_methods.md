@@ -200,7 +200,7 @@ objective, the step size and the number of steps.
 
 The source does not require a global tangent space representation: its scalar second moment is
 already independent of the choice of coordinates. In an [`Optimizer`](@ref) or a
-[`TrainingOptimizer`](@ref), this implementation nevertheless uses the same horizontal lift,
+[`TrainingOptimizer`](@ref)`(x; …)`, this implementation nevertheless uses the same horizontal lift,
 bias-correction convention, section update and line search as [`Adam`](@ref), so the two methods can
 be compared inside the same optimization framework. A solve of an [`OptimizationProblem`](@ref) runs
 the method in the ambient tangent space by default, without a section.
@@ -220,10 +220,10 @@ Stiefel manifold — as a homogeneous quotient and as an embedded matrix manifol
     [`GeometricOptimizers.step_αmax`](@ref); consequently any [`AbstractRetraction`](@ref) may be used.
 
 The source's algorithm is Stiefel-only, and so is this one in an [`Optimizer`](@ref) or a
-[`TrainingOptimizer`](@ref): the method accepts exactly one `StiefelManifold`, and ordinary arrays,
-parameter sets, Grassmann solutions and mixed trees throw a `MethodError`. A solve of an
-[`OptimizationProblem`](@ref) also runs it on these other iterates, as
-[Optimization Problems](@ref) describes.
+[`TrainingOptimizer`](@ref)`(x; …)`: the method accepts exactly one `StiefelManifold`, and ordinary arrays,
+parameter sets, Grassmann solutions and mixed trees throw a `MethodError`. A solve and a training loop
+of an [`OptimizationProblem`](@ref) also run it on these other iterates, as
+[Optimization Problems](@ref) and [The Training Step](@ref) describe.
 
 #### The source's Algorithm 2, symbol by symbol
 
@@ -353,7 +353,7 @@ typeof(GeometricOptimizers.first_moment(state).A)
 
 ## Composing methods over a mixed parameter set
 
-In a [`TrainingOptimizer`](@ref), [`ScalarMomentAdam`](@ref) steps a single
+In a [`TrainingOptimizer`](@ref)`(x; …)`, [`ScalarMomentAdam`](@ref) steps a single
 [`StiefelManifold`](@ref). It therefore does not cover a network whose attention projections are
 Stiefel and whose other weights are ordinary arrays. [`CompositeMethod`](@ref) holds two methods:
 `manifold` for every [`Manifold`](@ref) leaf, and `array` for every other leaf. A
@@ -374,7 +374,8 @@ optimization_step!(ps, opt, NetworkParameters((L1 = (weight = randn(6, 2),),
 Every leaf moves exactly as it would under a `TrainingOptimizer` of its own. The leaves share only
 the step size of each step, so a composite has a default step size only when its two methods agree
 on one. A composite is for a training loop: [`solve!`](@ref) finds one step length for the direction
-of the whole set, and [`Optimizer`](@ref) does not take one.
+of the whole set, and [`Optimizer`](@ref) does not take one. The training loop of an
+[`OptimizationProblem`](@ref) takes a composite too, as [The Training Step](@ref) describes.
 
 ## Quasi-Newton methods for an objective without noise
 

@@ -478,7 +478,7 @@ them.
 [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) do not depend on the section chosen for
 `Lift`.
 
-[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) take a line search of their own and do not accept
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` take a line search of their own and do not accept
 a `representation`, so they refuse a `GradientMethod` that holds either.
 """
 struct GradientMethod{
@@ -519,7 +519,7 @@ and [`GrassmannManifold`](@ref), the iterates of `MomentumMethod` do not depend 
 chosen for `Lift` in exact arithmetic, and `Lift(; retraction = Cayley())` agrees with
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`.
 
-[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) take a line search of their own and do not accept
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` take a line search of their own and do not accept
 a `representation`, so they refuse a `MomentumMethod` that holds either.
 """
 struct MomentumMethod{
@@ -611,7 +611,7 @@ In a solve of an [`OptimizationProblem`](@ref), `linesearch = nothing` stands fo
 `GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
 [`GeometricOptimizers.Lift`](@ref)`()`. [`GeometricOptimizers.Ambient`](@ref) is refused on
 manifolds with an `ArgumentError`, because entrywise second moments require lift coordinates.
-[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse an `Adam` with non-`nothing`
+[`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse an `Adam` with non-`nothing`
 `linesearch` or `representation`.
 """
 struct Adam{
@@ -673,7 +673,7 @@ whole matrix instead of one per coordinate. That is a reproduction of a publishe
 which of it and [`Adam`](@ref) reaches a lower loss depends on the objective, the step size and the
 number of steps.
 
-Under [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref), only a single `StiefelManifold{T}`
+Under [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)`, only a single `StiefelManifold{T}`
 solution is supported; ordinary arrays, `NamedTuple`s, Grassmann solutions and mixed parameter trees
 throw a `MethodError`. As for [`Adam`](@ref), the coefficients carry no element type of the
 parameters, and [`Optimizer`](@ref) converts them.
@@ -750,7 +750,7 @@ In a solve of an [`OptimizationProblem`](@ref), `ScalarMomentAdam` runs on plain
 [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), the iterates do not depend on the section
 chosen for `Lift` in exact arithmetic, and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees with
-`Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse a
+`Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse a
 `ScalarMomentAdam` with non-`nothing` `α_max`, `linesearch` or `representation`.
 """
 struct ScalarMomentAdam{
@@ -871,7 +871,7 @@ In a solve of an [`OptimizationProblem`](@ref), `linesearch = nothing` stands fo
 `GeometricSolvers.Static(1e-3)` and `representation = nothing` stands for
 [`GeometricOptimizers.Lift`](@ref)`()`. [`GeometricOptimizers.Ambient`](@ref) is refused on
 manifolds with an `ArgumentError`, and the iterates on manifolds depend on the section as in
-[`Adam`](@ref). [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) refuse an
+[`Adam`](@ref). [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse an
 `AdamWithEuclideanDecay` with non-`nothing` `linesearch` or `representation`.
 """
 struct AdamWithEuclideanDecay{
@@ -1113,7 +1113,7 @@ In a solve of an [`OptimizationProblem`](@ref), `FactoredStiefelAdam` runs on
 supporting [`ProjectionTransport`](@ref), [`DifferentiatedCayleyTransport`](@ref), and
 [`RotationTransport`](@ref)), with `linesearch = nothing` standing for
 `GeometricSolvers.Static(1e-3)`. It holds no [`GlobalSection`](@ref), so its iterates are
-section-free and left ``O(M)``-equivariant. [`TrainingOptimizer`](@ref) refuses a
+section-free and left ``O(M)``-equivariant. [`TrainingOptimizer`](@ref)`(x; …)` refuses a
 `FactoredStiefelAdam` with non-`nothing` `linesearch`.
 """
 struct FactoredStiefelAdam{
@@ -1289,32 +1289,48 @@ methods whose `update!(cache, state, gradient, method, x)` takes the method rath
 """
 const FirstOrderMethod = Union{GradientMethod, FirstOrderMethodWithState}
 
+"""
+    AbstractCompositeMethod
+
+A rule that gives each leaf of a parameter tree a method of its own. A subtype adds a method of
+`leafmethod(method, leaf)`, which returns the [`GeometricOptimizers.FirstOrderMethod`](@ref) of
+`leaf`. The training loop of an [`OptimizationProblem`](@ref) calls it once per leaf, when it is built,
+and reads nothing else of the rule.
+"""
+abstract type AbstractCompositeMethod end
+
 @doc raw"""
     CompositeMethod(; manifold, array)
 
 Two [`FirstOrderMethod`](@ref)s for a parameter set whose leaves are not all of one kind: `manifold`
 steps every [`Manifold`](@ref) leaf, and `array` every other leaf.
 
-[`ScalarMomentAdam`](@ref) is the case that needs it: it steps a single [`StiefelManifold`](@ref),
-because a *scalar* second moment pooled across a set means nothing. So a network with Stiefel
-weights beside ordinary `Matrix` and `Vector` leaves has no single method that covers it:
+[`ScalarMomentAdam`](@ref) is the case that needs it: under
+[`TrainingOptimizer`](@ref)`(x; …)` it steps a single [`StiefelManifold`](@ref), and no set with a
+*scalar* second moment pooled across it. For a network with Stiefel weights beside ordinary `Matrix`
+and `Vector` leaves, a composite gives every Stiefel leaf a scalar second moment of its own:
 
 ```julia
 CompositeMethod(; manifold = ScalarMomentAdam(), array = Adam())
 ```
 
 The split is by `Manifold` and not by `StiefelManifold`, so a `GrassmannManifold` leaf under
-`ScalarMomentAdam` is a `MethodError` when its cache is built. Any other method, or a composite, in
-either place is a `MethodError` at construction.
+`ScalarMomentAdam` is a `MethodError` when `TrainingOptimizer(x; …)` builds its cache. Any other
+method, or a composite, in either place is a `MethodError` at construction.
 
-A composite is for [`TrainingOptimizer`](@ref) on a parameter set. Every leaf gets a cache and a
-state of its own method, in the element type of the set, and moves exactly as it would under a
-`TrainingOptimizer` of its own; nothing is pooled across leaves. The leaves share the step size of
-each step. A composite is not an [`OptimizerMethod`](@ref), so [`Optimizer`](@ref) and
+A composite is for a training loop on a parameter set. Under [`TrainingOptimizer`](@ref)`(x; …)` every
+leaf gets a cache and a state of its own method, in the element type of the set, and moves exactly as
+it would under a `TrainingOptimizer` of its own; nothing is pooled across leaves. The leaves share the
+step size of each step. A composite is not an [`OptimizerMethod`](@ref), so [`Optimizer`](@ref) and
 [`solve!`](@ref), whose line search finds one step length for the direction of the whole set, do
 not take it.
+
+The training loop of an [`OptimizationProblem`](@ref), `TrainingOptimizer(prob, x₀, method, p)`, takes
+a composite as well. There a [`GrassmannManifold`](@ref) leaf under [`ScalarMomentAdam`](@ref) is
+stepped, and the start that a method refuses raises an `ArgumentError` that names the leaf.
 """
-struct CompositeMethod{M <: FirstOrderMethod, A <: FirstOrderMethod}
+struct CompositeMethod{M <: FirstOrderMethod, A <: FirstOrderMethod} <:
+       AbstractCompositeMethod
     manifold::M
     array::A
 end
@@ -1328,9 +1344,9 @@ leafmethod(method::CompositeMethod, ::AbstractArray) = method.array
 """
     default_step_size(method)
 
-The fixed step size a [`TrainingOptimizer`](@ref) takes for `method` if its `linesearch` keyword is
-not given: `1e-2` for [`GradientMethod`](@ref), [`MomentumMethod`](@ref) and
-[`DirectMomentum`](@ref), and
+The fixed step size a [`TrainingOptimizer`](@ref) takes for `method` if its keyword `linesearch`, or
+`step_size` for an [`OptimizationProblem`](@ref), is not given: `1e-2` for
+[`GradientMethod`](@ref), [`MomentumMethod`](@ref) and [`DirectMomentum`](@ref), and
 `DEFAULT_LEARNING_RATE = 1e-3` for the [`AdamFamily`](@ref), whose direction has a magnitude
 that does not depend on the gradient. That magnitude differs between the members: ``\\approx{}1``
 per component for [`Adam`](@ref), ``\\approx{}1`` in total for [`ScalarMomentAdam`](@ref) and
@@ -1340,7 +1356,8 @@ and per column of the horizontal part for [`FactoredStiefelAdam`](@ref), ``\\app
 therefore shorter than [`Adam`](@ref)'s.
 
 A [`CompositeMethod`](@ref) steps all of its leaves at one step size, so its default is the one its
-two methods agree on, and an `ArgumentError` asking for `linesearch` where they disagree.
+two methods agree on, and an `ArgumentError` asking for the keyword where they disagree. A method that
+is none of these has no default and raises an `ArgumentError`.
 """
 default_step_size(::Union{GradientMethod, MomentumMethod, DirectMomentum}) = 1.0e-2
 default_step_size(::AdamFamily) = DEFAULT_LEARNING_RATE
@@ -1351,8 +1368,12 @@ function default_step_size(method::CompositeMethod)
     η == η′ || throw(ArgumentError(
         "the two methods of a CompositeMethod, $(nameof(typeof(manifold))) and " *
         "$(nameof(typeof(array))), have different default step sizes, $(η) and $(η′); " *
-        "pass `linesearch`"))
+        "pass `linesearch`, or `step_size` to the training loop of an `OptimizationProblem`"))
     η
+end
+function default_step_size(method)
+    throw(ArgumentError(
+        "$(typeof(method)) has no default step size; pass one with the keyword `step_size`"))
 end
 
 function _check_old_core_fields(m)
