@@ -166,8 +166,8 @@ Each step solves a proximal subproblem in the tangent space at the iterate ``x``
 ```
 and moves to ``(x + V)R^{-1}`` with the Cholesky factor ``R`` of ``(x + V)^T(x + V)``. This map computes
 each row from the same row of ``x + V``, so a row that the proximal map sets to zero is exactly zero in the
-next iterate. A zero entry of a nonzero row stays exactly zero only in the first column, because
-``R^{-1}`` adds multiples of the earlier columns to each later one.
+next iterate. A zero entry of a nonzero row stays exactly zero where every entry to its left is zero, and in
+general only there, because ``R^{-1}`` adds multiples of the earlier columns to each later one.
 
 # The step size
 

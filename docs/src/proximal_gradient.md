@@ -310,8 +310,9 @@ trial.
 **The zeros.** Row ``i`` of ``y`` is row ``i`` of ``x + V`` times ``R^{-1}``, computed by triangular solves that do not
 mix rows. A row that the proximal map sets to zero has ``V_i = -x_i`` exactly, so ``(x + V)_i`` and ``y_i`` are exactly
 zero. A Householder QR and the Cayley transform combine rows, and leave such a row at the level of round-off or
-of ``\|V\|^2``. A zero entry of a nonzero row is kept in the first column only. In the others it returns at the order of
-``\|V\|^2``, and vanishes as the solve converges.
+of ``\|V\|^2``. A zero entry of a nonzero row stays exactly zero where every entry to its left is zero, as in the
+first column. Elsewhere ``y`` has in general an entry of the order of ``\|V\|^2`` there, which vanishes as the solve
+converges.
 
 **The basis.** Let ``h`` be invariant under ``x \mapsto xQ`` with an orthogonal ``Q``, and let ``f`` be a function of the
 subspace. At the basis ``xQ`` the projection ``H`` and the solution ``V`` become ``HQ`` and ``VQ``, because ``q`` has the
