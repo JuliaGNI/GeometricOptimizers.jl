@@ -352,7 +352,7 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold, or [`RiemannianTrustRegion`](@ref) refused the 50 trials of a step and the last value is finite |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at the iterate, or the latter refused the 50 trials of a step and the last value is not finite |
+| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite |
 | `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``

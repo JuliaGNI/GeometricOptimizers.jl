@@ -117,6 +117,9 @@ end
     linear = OptimizationProblem((x, p) -> x[1] + 2 * x[2];
         gradient = (g, x, p) -> (g .= (1, 2); nothing))
     @test is_close(one_step(linear, T[1, 1], method), T[0, -1])
+    # a subnormal maximum eigenvalue whose relative floor underflows to zero gives `-g`
+    sub = Diagonal(T[10 * nextfloat(zero(T)), zero(T)])
+    @test is_close(quadratic_step(T, sub, [1, 1], method), T[-1, -1])
 end
 
 @testset "The gradient regularization, $T" for T in REAL_ELTYPES
@@ -151,24 +154,40 @@ end
     @test x == T[1, 0.1]
 
     # a unit step that raises the value, and an `H` for which none does
-    root = OptimizationProblem((x, p) -> sqrt(1 + x[1]^2))
+    root = OptimizationProblem((x, p) -> sqrt(1 + x[1]^2);
+        gradient = (g, x, p) -> (g[1] = x[1] / sqrt(1 + x[1]^2); nothing))
     x, status = solve(root, T[2], regularized(1e-6))
     @test status.code === LINESEARCH_FAILED
     @test status.linesearch_failures == 1 && status.iterations == 0
+    @test status.f_calls == 2 && status.g_calls == 1
     @test x isa Vector{T}
     @test x == T[2]
     x, status = solve(root, T[2], regularized(0.5))
     @test status.code === SUCCESS && status.linesearch_failures == 0
     @test x isa Vector{T} && abs(x[1]) ≤ 2 * sqrt(eps(T))
 
-    # a value that is not finite is no value above that of the iterate
+    # a value that is not finite is no value above that of the iterate, and does not call `gradient`
     barrier = OptimizationProblem(
         (x, p) -> x[1] > 0 ? x[1] - log(x[1]) : oftype(x[1], Inf);
-        gradient = (g, x, p) -> (g[1] = 1 - 1 / x[1]; nothing))
+        gradient = (g, x, p) -> (
+            x[1] > 0 || error("gradient called outside domain");
+            g[1] = 1 - 1 / x[1];
+            nothing))
     x, status = solve(barrier, T[3], regularized(1e-6))
     @test status.code === NONFINITE && status.linesearch_failures == 0
+    @test status.f_calls == 2 && status.g_calls == 1
     @test x isa Vector{T}
     @test x == T[3]
+
+    # an overflowed trial point returns `NONFINITE` without calling `f` or `gradient` on it
+    big_x = (floatmax(T) / T(4)) * T(3)
+    overflow = OptimizationProblem(
+        (x, p) -> all(isfinite, x) ? big_x * (x[1] + big_x) : T(100);
+        gradient = (g, x, p) -> (g[1] = big_x; nothing))
+    x, status = solve(overflow, T[-big_x], regularized(inv(big_x)))
+    @test status.code === NONFINITE && status.linesearch_failures == 0
+    @test status.f_calls == 1 && status.g_calls == 1
+    @test x isa Vector{T} && x == T[-big_x]
 end
 
 @testset "The round-off band of the unit step, $T" for T in REAL_ELTYPES
@@ -471,16 +490,22 @@ end
     end
     @test sprint(show, Newton()) == "Newton"
     both_options = unit_step(; modification = SpectralModification())
-    for method in (methods[2:end]..., both_options)
+    for method in (methods[2:end]..., regularized(0.5f0), both_options)
         # the printed form builds the method and holds only the options that are set
         printed = sprint(show, method)
         @test Core.eval(@__MODULE__, Meta.parse(printed)) === method
         @test !occursin("nothing", printed)
+        @test !occursin("GradientRegularization{", printed)
     end
+    @test occursin("GradientRegularization(; H = 0.5)",
+        sprint(show, GradientRegularization(; H = 0.5)))
+    @test occursin("GradientRegularization(; H = 0.5f0)",
+        sprint(show, GradientRegularization(; H = 0.5f0)))
     @test change_precision(Float32, Newton()) === Newton()
 
     @test GradientRegularization(; H = 2).H === 2.0
     @test GradientRegularization(; H = 2.0f0).H === 2.0f0
+    @test_throws r"^ArgumentError: the element type of `GradientRegularization` is a concrete `AbstractFloat`" GradientRegularization{AbstractFloat}(1.0)
     for H in (0, 0.0, -1, -0.5, NaN, Inf, NaN32)
         @test_throws r"^ArgumentError: `H` of a `GradientRegularization` is positive and finite" GradientRegularization(;
             H)

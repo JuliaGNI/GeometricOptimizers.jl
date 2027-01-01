@@ -42,8 +42,10 @@ const MAXITERS = GeometricSolvers.MAXITERS
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value or gradient is not finite at the
 start, or whose next step has no finite iterate, value and gradient. With [`Newton`](@ref) it is also
-the code of a solve whose Hessian is not finite at the iterate, and with [`RiemannianTrustRegion`](@ref)
-that of a solve with a Hessian-vector product that is not finite there. The iterate is the last finite one.
+the code where the Hessian of a step is not finite, and with [`RiemannianTrustRegion`](@ref) where a
+Hessian-vector product of a step is not finite (a solve whose start meets the gradient test takes no step
+and ends with `SUCCESS`), or where the 50 trials of a step are refused and the last value is not finite. The
+iterate is the last finite one.
 """
 const NONFINITE = GeometricSolvers.NONFINITE
 

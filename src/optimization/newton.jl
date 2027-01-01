@@ -69,7 +69,7 @@ end
 # that are not finite.
 function _newton_direction!!(state, ::Nothing)
     (; ξ, g) = state
-    ldiv!(ξ, bunchkaufman(Symmetric(state.method_state.hessian); check = false), g)
+    ldiv!(ξ, bunchkaufman!(Symmetric(state.method_state.hessian); check = false), g)
     ξ .*= -1
     dφ₀ = dot(g, ξ)
     isfinite(dφ₀) && dφ₀ < 0 || (ξ .= .-g)
@@ -78,13 +78,14 @@ end
 
 function _newton_direction!!(state, ::SpectralModification)
     (; ξ, g, f) = state
-    λ, V = eigen(Symmetric(state.method_state.hessian))
+    λ, V = eigen!(Symmetric(state.method_state.hessian))
     # 0 for an empty iterate
     λmax = maximum(abs, λ)
-    if iszero(λmax)
+    λmin = sqrt(eps(typeof(f))) * λmax
+    if iszero(λmin)
         ξ .= .-g
     else
-        ξ .= .-(V * ((V' * g) ./ max.(abs.(λ), sqrt(eps(typeof(f))) * λmax)))
+        ξ .= .-(V * ((V' * g) ./ max.(abs.(λ), λmin)))
     end
     state
 end
@@ -93,15 +94,18 @@ function _newton_step!!(state, method, modification::GradientRegularization, pro
     (; ξ, g, f) = state
     H = state.method_state.hessian
     view(H, diagind(H)) .+= sqrt(modification.H * state.gnorm)
-    factorization = cholesky(Symmetric(H); check = false)
+    factorization = cholesky!(Symmetric(H); check = false)
     issuccess(factorization) || return _refuse_unit_step!!(state)
     ldiv!(ξ, factorization, g)
     ξ .*= -1
     α = one(f)
-    trial = complete!!(state, trial!!(state, α, false), prob, p)
-    isfinite(trial.f) || return NONFINITE
-    trial.f ≤ f + 4 * eps(typeof(f)) * abs(f) || return _refuse_unit_step!!(state)
-    take_step!!(state, method, prob, p, α, trial.f)
+    trial = trial!!(state, α, false)
+    trial_point!!(state, trial)
+    _finite_point(state.geo, state.y) || return NONFINITE
+    f_trial, _ = GeometricSolvers.φφ′(ObjectiveLine(state, prob, p), α)
+    isfinite(f_trial) || return NONFINITE
+    f_trial ≤ f + 4 * eps(typeof(f)) * abs(f) || return _refuse_unit_step!!(state)
+    take_step!!(state, method, prob, p, α, f_trial)
 end
 
 function _refuse_unit_step!!(state)
