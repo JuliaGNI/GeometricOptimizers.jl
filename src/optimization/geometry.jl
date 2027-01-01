@@ -239,7 +239,10 @@ end
 Geometry and preallocated scratch buffers for a [`StiefelManifold`](@ref),
 [`GrassmannManifold`](@ref) or [`SymplecticStiefelManifold`](@ref) iterate in the
 [`GeometricOptimizers.Ambient`](@ref) representation. `ws` and `step_scratch` belong to the last step,
-and `slope_ws` and `slope_scratch` to [`GeometricOptimizers.slope`](@ref). The two scratch fields hold the buffers of
+and `slope_ws` and `slope_scratch` to [`GeometricOptimizers.slope`](@ref). On a
+[`SymplecticStiefelManifold`](@ref), `slope_ws` is also the scratch of
+[`GeometricOptimizers.gradient_rep!!`](@ref), [`GeometricOptimizers.drift`](@ref) and
+[`GeometricOptimizers.αmax`](@ref). The two scratch fields hold the buffers of
 [`GeometricOptimizers.𝔄!`](@ref) for a [`Geodesic`](@ref), and are `nothing` for [`Cayley`](@ref).
 """
 struct AmbientGeometry{
@@ -691,7 +694,7 @@ function _check_point(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x) where {K}
 end
 
 # Reset an internal point `pt` from a new user-facing iterate `x` (used by `solve!(solver, x, p)`). `ref`
-# is the `prev_pt` of the state, whose section a leaf of a `SectionManifold` keeps where `x` equals it.
+# is the `prev_pt` of the state, whose section a leaf with a `SectionGeometry` keeps where `x` equals it.
 function _reset_point!!(
         pt::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ::AbstractRNG, ref)
     (copyto!(pt, x); pt)
