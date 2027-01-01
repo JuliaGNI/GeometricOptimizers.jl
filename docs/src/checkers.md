@@ -118,14 +118,20 @@ check_gradient(cancelling, [1.3]; rtol = 1024 * eps()).passed
   | | right gradient | wrong gradient |
   |:--|--:|--:|
   | `Float64` | 13000 of 13000 | 0 of 13000 |
-  | `Float32` | 12866 of 13000 | 99 of 13000 |
+  | `Float32` | 12873 of 13000 | 98 of 13000 |
 
 - **A right input can fail in `Float32`.** Where the error counts at one or two steps alone, the check
   fails with an empty `window` and the order `NaN`. For a right retraction this happens mostly in the
   test `slope`. Over 1000 random points with a random tangent vector each, `check_retraction` passes at
-  991 to 995 points of size ``6 \times 3`` and at 850 to 907 of size ``40 \times 8``, depending on the
-  manifold and the representation, and at all of them in `Float64`, on the same machine as the table.
-  Another `rng` or a check in `Float64` decides.
+  991 to 998 points of size ``6 \times 3`` and at 890 to 899 of size ``40 \times 8``, depending on the
+  manifold and the representation, `Lift()` or `Ambient()`, and at all of them in `Float64`, on the same
+  machine as the table. Another `rng` or a check in `Float64` decides.
+- **An objective that changes only by rounding errors.** Where the objective is constant along the curve
+  but its values are not equal, they say nothing about the gradient, and the check fails.
+- **Structured matrices.** A start such as a `Diagonal`, a `Tridiagonal` or an `UpperTriangular` matrix
+  keeps its structure. A random direction has it, and a given direction with an entry other than 0
+  outside it raises an `ArgumentError`. A `Symmetric`, a `Hermitian` and a unit triangular matrix raise
+  one as well, as in a solve.
 - **Element types.** The checks are for `Float32` and `Float64`. `Float16` has too few steps and gives
   `passed = false`.
 - **Steps up to 1.** The largest step moves an array by its own norm. An objective returns `Inf` or `NaN`
@@ -232,10 +238,23 @@ another one. The two second derivatives differ by ``(\mathbb{I} - YY^T)\, \Xi Y^
 The computed ``\varphi(\pm h)`` has two errors. The objective has the relative accuracy
 ``r``, the option `rtol`. The point ``R_x(\pm h\xi)`` has a rounding error of the relative size of the
 machine epsilon, which changes the objective by up to that size times
-``\|G\| \max(\|x\|, h\|\xi\|)`` with the Euclidean gradient ``G``. With
 
 ```math
-S = \max \left( |\varphi(h)|,\; |\varphi(-h)|,\; |f(x)|,\; \|G\| \max(\|x\|, h\|\xi\|) \right)
+\pi(h) = \sum_l \|G_l\| \max(\|x_l\|, h\|\xi_l\|)
+```
+
+with the Euclidean gradient ``G`` at ``x`` and the sum over the leaves ``l`` of a tree, or the single
+term of an array or a manifold point. The sum pairs each gradient with its own leaf, so the scale of one
+leaf does not enlarge the size of another one.
+
+The gradient that acts on this error is the one at the trial point, and at a stationary point it is not
+zero where ``G`` is. Let ``V(h) = \max(|\varphi(h) - f(x)|, |\varphi(-h) - f(x)|)`` be the change of the
+objective over the step. By the mean value theorem ``V(h)/h`` is the modulus of a slope
+``\varphi'(\tau)`` with ``|\tau| < h``. It estimates the product of the gradient between ``x`` and the
+trial point with ``\xi``, whose size is comparable to that of ``x``. With
+
+```math
+S(h) = \max \left( |\varphi(h)|,\; |\varphi(-h)|,\; |f(x)|,\; \pi(h),\; V(h)/h \right)
 ```
 
 the error of the quotient is a small multiple of ``rS/h``. An error ``e`` *counts* where
@@ -246,8 +265,13 @@ rule with other sizes:
 |:--|:--|:--|
 | `check_gradient` | as above | `rtol` |
 | `retraction` | ``\|x\|`` | `eps(T)` |
-| `slope` | the largest of ``|\psi(\alpha \pm h)|`` and ``\|C\| \max(\|x\|, (\alpha + h) \|\xi\|)`` | `eps(T)` |
+| `slope` | the largest of ``|\psi(\alpha \pm h)|`` and ``\sum_l \|C_l\| \max(\|x_l\|, (\alpha + h) \|\xi_l\|)`` | `eps(T)` |
 | `product` | the largest of ``\|\nabla f(x \pm hv)\|`` and ``\|Hv\|`` | `rtol` |
+
+On a tree, `check_retraction` reads each leaf in its own size ``c_l``, which is ``\|x_l\|`` for an array,
+or 1 where that is zero, and 1 for a manifold point. The norms of ``x``, of ``\xi`` and of the error of
+the retraction are ``( \sum_l \|\cdot\|_l^2 / c_l^2 )^{1/2}``, and each random ``C_l`` is divided by
+``c_l``. A leaf of a large scale then does not hide the error of another one.
 
 The window holds the three smallest consecutive steps ``4h, 2h, h`` whose errors count, where the
 truncation error is smallest against an error of the input. The order is
@@ -260,23 +284,26 @@ and the check passes for ``q \geq q_0/2``, with the order ``q_0`` of a right inp
 
 Without a window the order is `NaN`, and there are three cases:
 
-- **No error counts.** The quotient agrees with the supplied quantity ``s`` to rounding error. The check
-  passes where that says something about ``s``: where ``16\, r S \leq 0.01\, h |s|`` at the largest step
-  with a finite error, so that an error of 1 % would count. It also passes where every error is 0. An
-  objective with an offset that hides the slope fails.
+- **No error counts.** The quotient agrees with the supplied quantity to rounding error. The check
+  passes where that says something: where ``16\, r S(h) \leq 0.01\, D(h)`` at the largest step with a
+  finite error. Here ``D(h)`` is the change that the step makes, so the rounding error is at most 1 % of
+  it. The check also passes where every finite error is 0. An objective with an offset that hides its
+  change fails.
 - **One or two steps count, or no three consecutive ones.** The check fails, and another direction can
   decide.
 - **No error is finite.** The check fails.
 
-In the first case ``|s|`` is the size of the slope for `check_gradient` and `slope`, ``\|\xi\|`` for
-`retraction`, and ``\|Hv\|`` for `product`.
+In the first case ``D(h)`` is the change ``V(h)`` of the objective for `check_gradient`, which is not zero
+at a strict minimiser where the slope is. It is ``h|s|`` with the supplied slope ``s`` for `slope`,
+``h\|\xi\|`` for `retraction`, and ``h\|Hv\|`` for `product`.
 
 ### The smallest error that a check sees
 
 Let the slope of the supplied gradient be wrong by ``\delta > 0``, and take the error as
-``e(h) = |\delta + c h^2|`` with ``c = \varphi'''(0)/6`` and a constant size ``S``, without the rounding
-error itself. At a step with ``16 |c| h^2 \leq \delta/2`` the errors at ``h``, ``2h`` and ``4h`` all lie
-between ``\delta/2`` and ``3\delta/2``. Two consequences follow:
+``e(h) = |\delta + c h^2|`` with ``c = \varphi'''(0)/6``, without the rounding error itself. Let ``S`` be
+the largest ``S(h)`` over the steps. It is finite, because ``V(h)/h`` is at most the largest
+``|\varphi'|`` on ``[-1, 1]``. At a step with ``16 |c| h^2 \leq \delta/2`` the errors at ``h``, ``2h``
+and ``4h`` all lie between ``\delta/2`` and ``3\delta/2``. Two consequences follow:
 
 - Their ratio is at most 3, so a window there has ``q \leq \frac{1}{2}\log_2 3 < 1``, and the check fails.
 - All three count where ``h\delta/2 > 16\, rS``. The steps are powers of 2, so the smallest such step
@@ -293,8 +320,10 @@ hold for
 An error of the slope above this bound is always seen. The bound falls as ``r^{2/3}``, which is
 ``3.7 \cdot 10^{-11}`` for the machine epsilon of `Float64` and ``2.4 \cdot 10^{-5}`` for that of
 `Float32`. With the factor 51 and a large ``c`` or ``S``, an error of some percent can pass in `Float32`.
-In the other direction, an error with ``\delta \leq 16\, rS`` counts at no step where ``c = 0``, and the
-check cannot see it.
+In the other direction, where ``c = 0`` an error with ``\delta \leq 16\, rS(h)`` at every step counts at
+none, and the check cannot see it. Where such a check passes, ``\delta`` is at most ``0.01\, V(h)/h`` at
+the largest step ``h`` with a finite error. Near a stationary point that quotient is larger than the
+slope, so an error of more than 1 % of the slope can pass there.
 
 The symmetry test of `check_hvp` compares
 ``|\langle Hv, w \rangle - \langle v, Hw \rangle|`` with ``\|Hv\| \|w\| + \|v\| \|Hw\|``. The

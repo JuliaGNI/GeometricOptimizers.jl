@@ -3,12 +3,15 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, HVPCheck, Lift, OrderCheck, RetractionCheck, _direction,
-                           check_gradient, check_hvp, check_retraction, geometry, point,
-                           riemannian_norm
+                           _leaf_size, check_gradient, check_hvp, check_retraction,
+                           geometry,
+                           point, riemannian_norm
 using ADTypes: AutoForwardDiff
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using LinearAlgebra: Diagonal, I, dot, norm, tr
+using LinearAlgebra: Bidiagonal, Diagonal, Hermitian, I, LowerTriangular, SymTridiagonal,
+                     Symmetric, Tridiagonal, UnitLowerTriangular, UnitUpperTriangular,
+                     UpperHessenberg, UpperTriangular, dot, norm, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Random, Xoshiro
 using Test
@@ -41,6 +44,13 @@ function test_no_order(check::OrderCheck, T, passed)
     @test isempty(check.window)
     @test check.passed === passed
 end
+
+# The number of checks that pass over the seeds 1 to 200. `check` takes the random generator.
+passes(check) = count(seed -> check(Xoshiro(seed)).passed, 1:200)
+
+# The scales of an objective, of an array and of one leaf of a tree.
+scales(T) = T.((3e-8, 1, 3e8))
+leaf_scales(T) = T.((3e-8, 1, 1e4, 3e8))
 
 x₃(T) = T[1.5, -2, 0.75]
 d₃(T) = T[1, 1, 1]
@@ -110,15 +120,16 @@ end
     check = check_gradient(cube, T[0]; direction = T[1])
     test_order(check, T, 2)
     @test check.errors == check.steps .^ 2
-    @test check.window == (NSTEPS[T] - 2):NSTEPS[T]
+    # the error `h²` counts for `h³ > 16 eps(T) h²`, because the gradient at `h` is of the size `h²`
+    @test check.window == (NSTEPS[T] - 7):(NSTEPS[T] - 5)
 
     # a step without a finite error does not count, and the window holds consecutive steps
-    gap = OptimizationProblem((x, p) -> abs(x[1]) == 2 * eps(T) ? T(NaN) : x[1]^3;
+    gap = OptimizationProblem((x, p) -> abs(x[1]) == 64 * eps(T) ? T(NaN) : x[1]^3;
         gradient = (g, x, p) -> (g .= 3 .* x .^ 2; nothing))
     check = check_gradient(gap, T[0]; direction = T[1])
     test_order(check, T, 2)
-    @test isnan(check.errors[end - 1])
-    @test check.window == (NSTEPS[T] - 4):(NSTEPS[T] - 2)
+    @test isnan(check.errors[end - 6])
+    @test check.window == (NSTEPS[T] - 9):(NSTEPS[T] - 7)
 end
 
 @testset "a quadratic has no error that counts, $T" for T in REAL_ELTYPES
@@ -151,12 +162,12 @@ end
     @test all(iszero, check.errors)
 end
 
-# Along `d` from `x₃` the slope of `SQUARES` is 0.3767 and the size at `h = 1` is 7.19, so the
-# reading resolves the slope up to `rtol = 0.01 · 0.3767 / (16 · 7.19) = 3.27e-5`.
+# Along `d` from `x₃` the objective `SQUARES` changes by 3.783 at `h = 1`, and the size there is 7.19,
+# so the reading resolves the change up to `rtol = 0.01 · 3.783 / (16 · 7.19) = 3.29e-4`.
 @testset "the resolution test and an incomplete window, $T" for T in REAL_ELTYPES
     x, d = x₃(T), d₃(T)
-    test_no_order(check_gradient(SQUARES, x; direction = d, rtol = 3.0e-5), T, true)
-    test_no_order(check_gradient(SQUARES, x; direction = d, rtol = 3.6e-5), T, false)
+    test_no_order(check_gradient(SQUARES, x; direction = d, rtol = 3.0e-4), T, true)
+    test_no_order(check_gradient(SQUARES, x; direction = d, rtol = 3.6e-4), T, false)
 
     # an error of 2 % counts at `h = 1` and `h = 1/2` alone
     wrong = OptimizationProblem((x, p) -> sum(abs2, x) / 2;
@@ -165,7 +176,7 @@ end
     test_no_order(check, T, false)
     @test all(>(0), check.errors[1:2])
 
-    # `f(x) = x₁` at 1 has the size 2 at `h = 1`, from one of the two values, and the slope 1, so the
+    # `f(x) = x₁` at 1 has the size 2 at `h = 1`, from one of the two values, and changes by 1, so the
     # reading resolves it up to `rtol = 0.01 / 32 = 3.1e-4`. The error 1e-5 counts at no step.
     first_entry = OptimizationProblem(
         (x, p) -> x[1]; gradient = (g, x, p) -> (g .= T(1.00001); nothing))
@@ -174,6 +185,32 @@ end
         test_no_order(
             check_gradient(first_entry, T[1]; direction = d, rtol = 4.0e-4), T, false)
     end
+
+    # `2 − x²/2` at 0 has the size 2 at `h = 1`, from the value at `x`, and changes by 1/2, so the
+    # reading resolves it up to `rtol = 0.01 / 64 = 1.56e-4`. The error 1e-5 counts at no step.
+    cap = OptimizationProblem(
+        (x, p) -> 2 - x[1]^2 / 2; gradient = (g, x, p) -> (g .= T(1e-5); nothing))
+    test_no_order(check_gradient(cap, T[0]; direction = T[1], rtol = 1.4e-4), T, true)
+    test_no_order(check_gradient(cap, T[0]; direction = T[1], rtol = 1.8e-4), T, false)
+end
+
+# At the centre `b` of a quadratic the gradient is 0, and the rounding error at a trial comes from the
+# gradient there.
+@testset "a stationary point, $T" for T in REAL_ELTYPES
+    for k in scales(T), s in scales(T)
+
+        b = T[1, 0.5, -2] .* s
+        f(x, p) = k * sum(abs2, (x .- b) ./ s) / 2
+        ∇f!(shift) = (g, x, p) -> (g .= k .* ((x .- b) ./ s .+ T(shift)) ./ s; nothing)
+        right = OptimizationProblem(f; gradient = ∇f!(0))
+        wrong = OptimizationProblem(f; gradient = ∇f!(0.01))
+        @test passes(rng -> check_gradient(right, b; rng)) == 200
+        @test passes(rng -> check_gradient(wrong, b; rng)) == 0
+    end
+    b = T[1, 0.5, -2]
+    shifted = OptimizationProblem((x, p) -> 1 + sum(abs2, x .- b) / 2;
+        gradient = (g, x, p) -> (g .= x .- b; nothing))
+    @test passes(rng -> check_gradient(shifted, b; rng)) == 200
 end
 
 @testset "rtol is the accuracy of the objective, $T" for T in REAL_ELTYPES
@@ -184,7 +221,7 @@ end
 end
 
 @testset "scales of f and x, $T" for T in REAL_ELTYPES
-    for k in T.((3e-8, 1, 3e8)), s in T.((3e-8, 1, 3e8))
+    for k in scales(T), s in scales(T)
 
         f = (x, p) -> c(x ./ s, p) * k
         ∇f! = (g, x, p) -> (g .= sinh.(x ./ s) .* (k / s); nothing)
@@ -203,6 +240,19 @@ end
     check = check_gradient(barrier, T[0.5])
     test_order(check, T, 2)
     @test isnan(first(check.errors))
+
+    # a step that is not finite beside errors of 0: the barrier of (−1, 1) at its centre, and a
+    # constant on a half line
+    centred = OptimizationProblem((x, p) -> abs(x[1]) < 1 ? -log(1 - x[1]^2) : T(Inf);
+        gradient = (g, x, p) -> (g .= 2 .* x ./ (1 .- x .^ 2); nothing))
+    half_line = OptimizationProblem((x, p) -> x[1] > 0 ? one(T) : T(Inf);
+        gradient = (g, x, p) -> (g .= 0; nothing))
+    for (prob, start) in ((centred, T[0]), (half_line, T[0.5]))
+        check = check_gradient(prob, start; direction = T[1])
+        test_no_order(check, T, true)
+        @test isnan(first(check.errors))
+        @test all(iszero, check.errors[2:end])
+    end
 
     x = x₃(T)
     value_nan = OptimizationProblem((x, p) -> T(NaN); gradient = ∇c!)
@@ -303,6 +353,124 @@ end
     end
 end
 
+# Objectives on trees whose leaf `a` has the scale `s`, and whose other leaf does not.
+@testset "leaves of different scales, $T" for T in REAL_ELTYPES
+    for s in leaf_scales(T)
+        x = NetworkParameters((a = x₃(T) .* s, b = T[0.3, 0.1]))
+        f(x, p) = sum(cosh, x.a ./ s) + sum(cosh, x.b)
+        ∇f!(factor) = (g, x, p) -> (g.a .= sinh.(x.a ./ s) ./ s;
+            g.a[1] *= T(factor);
+            g.b .= sinh.(x.b);
+            nothing)
+        right = OptimizationProblem(f; gradient = ∇f!(1))
+        wrong = OptimizationProblem(f; gradient = ∇f!(1.5))
+        @test passes(rng -> check_gradient(right, x; rng)) == 200
+        @test passes(rng -> check_gradient(wrong, x; rng)) == 0
+
+        Y = frame(StiefelManifold, T)
+        check = check_retraction(NetworkParameters((Y = Y, a = x₃(T) .* s)),
+            (Y = tangent(Y), a = d₃(T) .* s); rng = Xoshiro(6))
+        test_order(check.retraction, T, 2)
+        test_order(check.slope, T, 2)
+
+        # a leaf of zeros, and a leaf of one element
+        x = NetworkParameters((a = zeros(T, 3), b = T[2] .* s))
+        prob = OptimizationProblem((x, p) -> sum(sinh, x.a) + sum(cosh, x.b ./ s);
+            gradient = (g, x, p) -> (g.a .= cosh.(x.a);
+                g.b .= sinh.(x.b ./ s) ./ s;
+                nothing))
+        @test passes(rng -> check_gradient(prob, x; rng)) == 200
+        @test passes(rng -> check_retraction(
+            x, (a = randn(rng, 3), b = randn(rng, 1) .* s); rng)) == 200
+    end
+end
+
+@testset "the tangency of a leaf of a given direction, $T" for T in REAL_ELTYPES
+    square = rand(Xoshiro(2), GrassmannManifold{T}, 3, 3)
+    Z = T.(randn(Xoshiro(3), 3, 3))
+    x = NetworkParameters((Z = square, v = x₃(T)))
+    far = NetworkParameters((Z = square, v = x₃(T) .* T(3e8)))
+    prob = OptimizationProblem((x, p) -> c(x.v, p);
+        gradient = (g, x, p) -> (g.Z .= 0; ∇c!(g.v, x.v, p)))
+    # the tangent part is rounding error, because the point has no tangent direction
+    noise = (Z = tangent_part(square, Z), v = d₃(T))
+    @test 0 < norm(noise.Z) < 100 * eps(T)
+    for rep in REPRESENTATIONS
+        test_order(check_gradient(prob, x; representation = rep, direction = noise), T, 2)
+        @test check_retraction(x, noise; representation = rep, rng = Xoshiro(6)).passed
+        for factor in T.((1, 1e-3))
+            direction = (Z = factor .* Z, v = d₃(T))
+            @test_throws r"^ArgumentError: the direction is not tangent" check_gradient(
+                prob, x; representation = rep, direction)
+            @test_throws r"^ArgumentError: the direction is not tangent" check_retraction(
+                x, direction; representation = rep)
+            # an array leaf of a large scale does not hide the other leaf
+            @test_throws r"^ArgumentError: the direction is not tangent" check_retraction(
+                far, (Z = factor .* Z, v = d₃(T) .* T(3e8)); representation = rep)
+        end
+    end
+end
+
+# The entries of `W` in the storage of each structured matrix type, and a 0-dimensional array.
+function in_storages(W)
+    (fill(W[1]), Diagonal(W), Bidiagonal(W, :U), Bidiagonal(W, :L), Tridiagonal(W),
+        SymTridiagonal(Symmetric(W)), UpperTriangular(W), LowerTriangular(W), UpperHessenberg(W))
+end
+
+@testset "structured and 0-dimensional starts, $T" for T in REAL_ELTYPES
+    W = T[1.5 2 0.3; 0.7 -1 0.4; 0.2 0.6 1.25]
+    D = T[1 0.5 -0.25; 2 1 1.5; -1 0.75 0.5]
+    f(x, p) = sum(abs2, x) / 2 + sum(y -> y^4, x) / 4
+    quartic(factor) = OptimizationProblem(
+        f; gradient = (g, x, p) -> (g .= T(factor) .* (x .+ x .^ 3); nothing))
+    hvp(factor) = (Hv, x, v, p) -> (Hv .= T(factor) .* (v .+ 3 .* x .^ 2 .* v); nothing)
+    right, wrong = quartic(1), quartic(1.1)
+    for (x, d) in zip(in_storages(W), in_storages(D))
+        geo = geometry(x)
+        @test typeof(_direction(geo, x, x, nothing, Xoshiro(1))) === typeof(x)
+        given = _direction(geo, x, x, d, Xoshiro(1))
+        @test typeof(given) === typeof(x)
+        # the same entries in a dense array
+        @test _direction(geo, x, x, collect(d), Xoshiro(1)) == given
+        for direction in (nothing, d)
+            rng = Xoshiro(7)
+            test_order(check_gradient(right, x; direction, rng), T, 2)
+            test_order(check_gradient(wrong, x; direction, rng), T, 0, false)
+            check = check_hvp(right, x; hvp = hvp(1), v = direction, w = direction, rng)
+            test_order(check.product, T, 2)
+            @test check.passed === true
+            check = check_hvp(right, x; hvp = hvp(1.1), v = direction, w = direction, rng)
+            test_order(check.product, T, 0, false)
+        end
+        check = check_retraction(x, d; rng = Xoshiro(7))
+        test_no_order(check.retraction, T, true)
+        @test check.passed === true
+
+        # an entry that the storage of `x` does not hold
+        x isa Array && continue
+        name = Regex("^ArgumentError: a direction has the structure of the point, $(nameof(typeof(x)))")
+        @test_throws name check_gradient(right, x; direction = D)
+        @test_throws name check_retraction(x, D)
+        @test_throws name check_hvp(right, x; hvp = hvp(1), v = D)
+    end
+    # the start of a solve has the same storages
+    for x in (Symmetric(W), Hermitian(W), UnitUpperTriangular(W), UnitLowerTriangular(W)),
+        direction in (nothing, D)
+
+        refusal = r"^ArgumentError: [Cc]annot set (a|index)"
+        @test_throws refusal solve(right, x, GradientMethod())
+        @test_throws refusal check_gradient(right, x; direction)
+        @test_throws refusal check_hvp(right, x; hvp = hvp(1), v = direction)
+    end
+    @test check_gradient(OptimizationProblem(f), Diagonal(W); rng = Xoshiro(7)).passed
+    @test check_gradient(OptimizationProblem(f), UpperTriangular(W); rng = Xoshiro(7)).passed
+    # an array that is not stored densely itself takes a direction without structure
+    for x in (transpose(W), view(W, 1:2, :), view(Diagonal(W), 1:2, 1:2))
+        @test check_gradient(right, x; rng = Xoshiro(7)).passed
+        @test check_gradient(right, x; direction = D[axes(x)...]).passed
+    end
+end
+
 @testset "the size of a direction, $T" for T in REAL_ELTYPES
     x = tree_start(T)
     sizes(geo, pt, Ξ) = (
@@ -318,6 +486,8 @@ end
         @test maximum(sizes(geo, pt, Ξ)) ≈ 1
         @test Ξ.W ./ Ξ.v[1] ≈ given.W
         @test Ξ.Y ./ Ξ.v[1] ≈ given.Y
+        @test _leaf_size(geo.leaves.Y, x.Y) === one(T)
+        @test _leaf_size(geo.leaves.v, x.v) === norm(x.v)
         for scale in (1e-60, 1e60)
             scaled = map(A -> scale .* Float64.(A), given)
             @test _direction(geo, pt, x, scaled, Xoshiro(1)).W ≈ Ξ.W
@@ -326,6 +496,11 @@ end
     geo = geometry(x₃(T))
     @test norm(_direction(geo, zeros(T, 3), zeros(T, 3), T[3, 0, 4], Xoshiro(1))) ≈ 1
     @test _direction(geo, x₃(T), x₃(T), 1:3, Xoshiro(1)) isa Vector{T}
+    # the absolute value of `typemin` wraps
+    @test _direction(geo, x₃(T), x₃(T), Int8[-128, 0, 0], Xoshiro(1)) ≈
+          T[-norm(x₃(T)), 0, 0]
+    @test _direction(geo, x₃(T), x₃(T), Int8[-128, 64, 0], Xoshiro(1)) ≈
+          _direction(geo, x₃(T), x₃(T), [-2, 1, 0], Xoshiro(1))
 end
 
 @testset "check_retraction, $T" for T in REAL_ELTYPES
@@ -562,6 +737,10 @@ end
             matrix, point; hvp)
     end
     @test_throws r"^UndefKeywordError: keyword argument `hvp`" check_hvp(vector, x)
+    for bad in (nothing, 1, (Hv, x, v) -> nothing)
+        @test_throws r"^ArgumentError: `hvp` is not callable as `hvp\(Hv, x, v, p\)`" check_hvp(
+            vector, x; hvp = bad)
+    end
 
     for start in (rand(Xoshiro(1), SymplecticStiefelManifold{T}, 6, 4),
         rand(Xoshiro(1), BiorthogonalManifold{T}, 6, 4))
@@ -600,6 +779,27 @@ end
     @test check_retraction(x, JLArray(d₃(T)); rng = Xoshiro(1)).passed
     @test check_hvp(vector, x; rng = Xoshiro(1),
         hvp = (Hv, x, v, p) -> (Hv .= cosh.(x) .* v; nothing)).passed
+
+    # the structured matrices that a solve runs on with their entries on a device
+    W = JLArray(T[1.5 2; 0.7 -1])
+    d = JLArray(T[1.5, -1])
+    off = JLArray(T[0.5])
+    quartic = OptimizationProblem((x, p) -> sum(abs2, x) / 2 + sum(y -> y^4, x) / 4;
+        gradient = (g, x, p) -> (g .= x .+ x .^ 3; nothing))
+    hvp = (Hv, x, v, p) -> (Hv .= v .+ 3 .* x .^ 2 .* v; nothing)
+    for x in (Diagonal(d), Tridiagonal(off, d, off), UpperTriangular(W), LowerTriangular(W),
+        JLArray(fill(T(0.7))))
+        geo = geometry(x)
+        @test typeof(_direction(geo, x, x, nothing, Xoshiro(1))) === typeof(x)
+        # a direction has the norm of `x`, so `x` is its own direction
+        for direction in (x, collect(x))
+            @test collect(_direction(geo, x, x, direction, Xoshiro(1))) ≈ collect(x)
+        end
+    end
+    x = UpperTriangular(W)
+    test_order(check_gradient(quartic, x; rng = Xoshiro(1)), T, 2)
+    @test check_hvp(quartic, x; hvp, rng = Xoshiro(1)).passed
+    @test check_retraction(x, x; rng = Xoshiro(1)).passed
 
     A = JLArray(Matrix{T}(Diagonal(1:6)))
     N = JLArray(Matrix{T}(Diagonal(3:-1:1)))

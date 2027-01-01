@@ -15,9 +15,9 @@ The reading of one order test, in the element type `T` of the iterate:
 - `expected`: the order of a right input;
 - `passed`: the verdict.
 
-Without a window, the check passes where every error is 0, or where no error lies above the rounding
-error and the reading can resolve the quantity. The display in the REPL marks the steps of the window
-with a `*`.
+Without a window, the check passes where every finite error is 0, or where no error lies above the
+rounding error and the rounding error is small beside the change that the largest step makes. It fails
+where no error is finite. The display in the REPL marks the steps of the window with a `*`.
 """
 struct OrderCheck{T <: AbstractFloat}
     steps::Vector{T}
@@ -91,17 +91,16 @@ _check_steps(::Type{T}) where {T} = [ldexp(one(T), -k) for k in 0:(-exponent(eps
 # The number of steps in `Float32`. An element type with fewer steps never passes.
 const MIN_CHECK_STEPS = 24
 
-# The order test of a quantity of the size `exact`. `measure(h)` returns the error at the step `h` and
-# the size of the terms in it, whose rounding error is `rtol * size`.
-function _order_check(
-        measure::F, exact::T, rtol::T, expected::Integer) where {F, T <: AbstractFloat}
+# The order test. `measure(h)` returns the error at the step `h`, the size of the terms in it, whose
+# rounding error is `rtol * size`, and the change that the step makes in the quantity under test.
+function _order_check(measure::F, rtol::T, expected::Integer) where {F, T <: AbstractFloat}
     steps = _check_steps(T)
     n = length(steps)
-    errors, floors = fill(T(NaN), n), fill(T(NaN), n)
+    errors, floors, changes = (fill(T(NaN), n) for _ in 1:3)
     for (k, h) in enumerate(steps)
-        e, size = measure(h)
+        e, size, change = measure(h)
         if isfinite(e) && isfinite(size)
-            errors[k], floors[k] = e, 16 * rtol * size
+            errors[k], floors[k], changes[k] = e, 16 * rtol * size, change
         end
     end
     # a comparison with `NaN` is false, so a step without a finite error does not count
@@ -110,8 +109,9 @@ function _order_check(
     if first_step === nothing
         window, order = 1:0, T(NaN)
         j = findfirst(isfinite, errors)
-        resolved = j !== nothing && floors[j] ≤ T(0.01) * steps[j] * abs(exact)
-        passed = !any(counts) && (all(iszero, errors) || resolved)
+        passed = j !== nothing && !any(counts) &&
+                 (all(e -> iszero(e) || isnan(e), errors) ||
+                  floors[j] ≤ T(0.01) * changes[j])
     else
         window = first_step:(first_step + 2)
         order = log2(errors[first(window)] / errors[last(window)]) / 2
@@ -143,11 +143,24 @@ _reduce_leaves(op, r::NamedTuple) = mapreduce(v -> _reduce_leaves(op, v), op, va
 _storage(x::AbstractArray) = x
 _storage(x::Manifold) = x.A
 
-function _storage_norm(geo, x)
-    _reduce_leaves(hypot, _leafwise((_, a) -> norm(_storage(a)), geo, x))
-end
 function _storage_dot(geo, x, y)
     _reduce_leaves(+, _leafwise((_, a, b) -> dot(_storage(a), _storage(b)), geo, x, y))
+end
+
+# The size of `x`: its norm, or 1 where that is 0 or not finite, for an array, and 1 for a manifold.
+function _leaf_size(::EuclideanGeometry, x)
+    n = norm(x)
+    zero(n) < n && isfinite(n) ? n : one(n)
+end
+_leaf_size(geo::Union{LiftGeometry, AmbientGeometry}, x) = one(_geo_eltype(geo))
+
+# The size of the terms in the product of `G` with a point near `x` that is moved by `h Ξ`. The sum over
+# the leaves keeps a leaf of a large scale from multiplying the gradient of another one.
+function _product_size(geo, G, x, Ξ, h)
+    _reduce_leaves(+,
+        _leafwise(geo, G, x, Ξ) do _, g, a, B
+            norm(_storage(g)) * max(norm(_storage(a)), h * norm(B))
+        end)
 end
 
 # The relative size below which a tangent part, a tangency defect or a drift is rounding error.
@@ -166,10 +179,32 @@ end
 
 ## Directions
 
+# The entries of the host array `Z` that the storage of `A` holds, in a form that `copyto!` takes. A
+# structured matrix refuses an entry other than 0 outside its structure.
+_in_storage(A, Z) = Z
+_in_storage(::LinearAlgebra.Diagonal, Z) = LinearAlgebra.Diagonal(Z)
+_in_storage(A::LinearAlgebra.Bidiagonal, Z) = LinearAlgebra.Bidiagonal(Z, Symbol(A.uplo))
+_in_storage(::LinearAlgebra.Tridiagonal, Z) = LinearAlgebra.Tridiagonal(Z)
+function _in_storage(::LinearAlgebra.SymTridiagonal, Z)
+    LinearAlgebra.SymTridiagonal(LinearAlgebra.Symmetric(Z))
+end
+_in_storage(::LinearAlgebra.UpperTriangular, Z) = LinearAlgebra.UpperTriangular(Z)
+_in_storage(::LinearAlgebra.LowerTriangular, Z) = LinearAlgebra.LowerTriangular(Z)
+_in_storage(::LinearAlgebra.UpperHessenberg, Z) = LinearAlgebra.UpperHessenberg(Z)
+
+# Write the entries of the host array `Z` that `A` holds into `A`. A triangular matrix takes all of `Z`
+# into its parent and reads its own half, because `copyto!` between two triangular matrices does not
+# move the entries of a host array to a device.
+_write!(A, Z) = copyto!(A, _in_storage(A, Z))
+function _write!(A::Union{LinearAlgebra.UpperTriangular, LinearAlgebra.LowerTriangular}, Z)
+    copyto!(parent(A), Z)
+    A
+end
+
 # Standard normal numbers in the shape of `x`, drawn on the host in `Float64`.
 function _draw(x, rng::AbstractRNG)
-    A = _storage(x)
-    copyto!(similar(A), convert(Array{eltype(A)}, randn(rng, size(A))))
+    A = similar(_storage(x))
+    _write!(A, convert(Array{eltype(A)}, randn(rng, size(A))))
 end
 
 # The orthogonal projection of `Z` onto the tangent space at `x`.
@@ -213,12 +248,8 @@ function _represent(geo::Union{LiftGeometry, AmbientGeometry}, pt, x, Ξ)
     gradient_rep!!(zero_vector(geo, pt), geo, pt, _lower(_metric(geo), x, Ξ))
 end
 
-# The size of the tangent array `Ξ` relative to that of a direction: the norm of `x`, or 1 where that is
-# 0 or not finite, for an array, and 1 in the metric for a manifold.
-function _relative_size(::EuclideanGeometry, pt, x, Ξ)
-    n = norm(x)
-    norm(Ξ) / (zero(n) < n && isfinite(n) ? n : one(n))
-end
+# The size of the tangent array `Ξ` relative to that of `x`, in the metric for a manifold.
+_relative_size(geo::EuclideanGeometry, pt, x, Ξ) = norm(Ξ) / _leaf_size(geo, x)
 function _relative_size(geo::Union{LiftGeometry, AmbientGeometry}, pt, x, Ξ)
     riemannian_norm(geo, pt, _represent(geo, pt, x, Ξ))
 end
@@ -230,14 +261,19 @@ function _check_direction_leaf(x, Z)
         "a direction has the shape of the point, $(size(x)), not $(size(Z))"))
     all(isfinite, Z) || throw(ArgumentError(
         "a direction holds a value that is not finite"))
-    maximum(abs, Z; init = zero(eltype(Z)))
+    # `abs(typemin(Int))` wraps, so the conversion comes first
+    maximum(abs ∘ float, Z; init = float(zero(eltype(Z))))
 end
 
-# `Z ./ m` in the storage of `x`. The division by the largest entry `m` of the direction comes before
+# `Z / m` in the storage of `x`. The division by the largest entry `m` of the direction comes before
 # the conversion, so a direction can be too long or too short for the element type of `x`.
 function _convert_direction(x, Z, m)
-    A = _storage(x)
-    copyto!(similar(A), convert(Array{eltype(A)}, Z ./ m))
+    A = similar(_storage(x))
+    # `/` and not `./`, which returns a number for a 0-dimensional array
+    B = convert(Array{eltype(A)}, collect(Z) / m)
+    _in_storage(A, B) == B || throw(ArgumentError(
+        "a direction has the structure of the point, $(nameof(typeof(A)))"))
+    _write!(A, B)
 end
 
 # The direction of a check at the internal point `pt` with the view `x`, as an ambient array or a nested
@@ -250,26 +286,30 @@ function _random_direction(geo, pt, x, rng::AbstractRNG)
     sizes = _leafwise(_relative_size, geo, pt, x, Ξ)
     iszero(_reduce_leaves(max, sizes)) &&
         throw(ArgumentError("the point has no tangent direction"))
-    _leafwise((_, B, s) -> iszero(s) ? B : B ./ s, geo, Ξ, sizes)
+    # in place, which keeps the storage of a 0-dimensional or a structured array
+    _leafwise((_, B, s) -> iszero(s) ? B : B ./= s, geo, Ξ, sizes)
 end
 
 function _given_direction(geo, pt, x, direction)
     m = _reduce_leaves(max, _leafwise((_, a, Z) -> _check_direction_leaf(a, Z), geo, x, direction))
     iszero(m) && throw(ArgumentError("a direction of zeros cannot be checked"))
     Z = _leafwise((_, a, B) -> _convert_direction(a, B, m), geo, x, direction)
-    _leafwise((_, a, B) -> _check_tangent(a, B), geo, x, Z)
-    # a direction within the tolerance of `_check_tangent` has a tangent part of its own size
     Ξ = _leafwise((_, a, B) -> _project(a, B), geo, x, Z)
     s = _reduce_leaves(max, _leafwise(_relative_size, geo, pt, x, Ξ))
-    _leafwise((_, B) -> B ./ s, geo, Ξ)
+    # where this passes, `s` is not 0: a direction without a tangent part is not tangent
+    _leafwise((_, a, B) -> _check_tangent(a, B, s), geo, x, Z)
+    _leafwise((_, B) -> B ./= s, geo, Ξ)
 end
 
-function _check_tangent(x, Z::AbstractArray{T}) where {T}
+# The defect is relative to the larger of the leaf `Z` and the size `s` of the whole direction, so a leaf
+# of rounding error beside another leaf passes.
+function _check_tangent(x, Z::AbstractArray{T}, s) where {T}
     defect = _tangency_defect(x, Z)
+    size = max(norm(Z), s)
     # a point that is not finite gives a check without a finite error
-    isfinite(defect) && defect > _geometric_tolerance(T) * norm(Z) &&
+    isfinite(defect) && defect > _geometric_tolerance(T) * size &&
         throw(ArgumentError(
-            "the direction is not tangent at the point: its relative defect is $(defect / norm(Z))"))
+            "the direction is not tangent at the point: its relative defect is $(defect / size)"))
     nothing
 end
 
@@ -278,7 +318,10 @@ end
 # A buffer for a caller's function. An entry that the function does not write stays `NaN`.
 function _nan_gradient(geo, x)
     G = _euclidean_gradient(geo, x)
-    _leafwise((_, A) -> (fill!(A, eltype(A)(NaN)); nothing), geo, G)
+    _leafwise(geo, G) do _, A
+        _write!(A, fill(eltype(A)(NaN), size(A)))
+        nothing
+    end
     G
 end
 
@@ -304,7 +347,8 @@ parameters. A wrong gradient gives `passed = false`, and an input that cannot be
 `ArgumentError`.
 
 - `direction`: an array of the shape of `x`, or a tree of arrays with its keys. On a manifold it is
-  a tangent matrix. Its length does not matter. By default it is random.
+  a tangent matrix, and for a structured matrix such as a `Diagonal` it has that structure. Its length
+  does not matter. By default it is random.
 - `representation`: [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), which
   sets the curve through a manifold point.
 - `rng`: the source of the random numbers.
@@ -342,14 +386,14 @@ OrderCheck{Float32}: passed
    1.221e-04   1.490e-08
    6.104e-05   3.725e-09
    3.052e-05   9.313e-10
-   1.526e-05   2.328e-10
-   7.629e-06   5.821e-11
-   3.815e-06   1.455e-11
+ * 1.526e-05   2.328e-10
+ * 7.629e-06   5.821e-11
+ * 3.815e-06   1.455e-11
    1.907e-06   3.638e-12
    9.537e-07   9.095e-13
- * 4.768e-07   2.274e-13
- * 2.384e-07   5.684e-14
- * 1.192e-07   1.421e-14
+   4.768e-07   2.274e-13
+   2.384e-07   5.684e-14
+   1.192e-07   1.421e-14
 ```
 """
 function check_gradient(prob::OptimizationProblem, x, p = nothing; direction = nothing,
@@ -362,20 +406,22 @@ function check_gradient(prob::OptimizationProblem, x, p = nothing; direction = n
     pt = point(geo, x, rng)
     x₀ = _point_view(geo, pt)
     _check_on_manifold(geo, pt, x₀)
-    ξ = _leafwise(_represent, geo, pt, x₀, _direction(geo, pt, x₀, direction, rng))
+    Ξ = _direction(geo, pt, x₀, direction, rng)
+    ξ = _leafwise(_represent, geo, pt, x₀, Ξ)
 
     G = _checked_gradient!!(
         _nan_gradient(geo, x₀), prob, x₀, p, prepare_gradient(prob, x₀, p))
     f₀ = objective(prob, x₀, p)
     s₀ = slope(geo, pt, ξ, zero(T), pt, G)
-    normG, normx = _storage_norm(geo, G), _storage_norm(geo, x₀)
-    normξ = riemannian_norm(geo, pt, ξ)
     trial = _alloc_point_like(geo, pt)
     φ(α) = objective(prob, _point_view(geo, first(retract!!(trial, geo, pt, ξ, α))), p)
-    _order_check(s₀, accuracy, 2) do h
+    _order_check(accuracy, 2) do h
         φ₊, φ₋ = φ(h), φ(-h)
-        abs((φ₊ - φ₋) / (2 * h) - s₀),
-        max(abs(φ₊), abs(φ₋), abs(f₀), normG * max(normx, h * normξ))
+        # `change / h` stands for the gradient near the trial points, which is not 0 where `G` is
+        change = max(abs(φ₊ - f₀), abs(φ₋ - f₀))
+        size = max(
+            abs(φ₊), abs(φ₋), abs(f₀), _product_size(geo, G, x₀, Ξ, h), change / h)
+        abs((φ₊ - φ₋) / (2 * h) - s₀), size, change
     end
 end
 
@@ -418,26 +464,31 @@ function check_retraction(x, ξ; representation::Representation = Lift(),
     Ξ = _given_direction(geo, pt, x₀, ξ)
     η = _leafwise(_represent, geo, pt, x₀, Ξ)
     γ = _leafwise(_geodesic_acceleration, geo, x₀, Ξ)
-    normx, normΞ = _storage_norm(geo, x₀), _storage_norm(geo, Ξ)
+    # each leaf is read in its own size, so a leaf of a large scale does not hide another one
+    sizes = _leafwise(_leaf_size, geo, x₀)
+    function relative_norm(z)
+        _reduce_leaves(hypot, _leafwise((_, a, c) -> norm(_storage(a)) / c, geo, z, sizes))
+    end
+    normx, normΞ = relative_norm(x₀), relative_norm(Ξ)
     trial = _alloc_point_like(geo, pt)
     R(α) = _point_view(geo, first(retract!!(trial, geo, pt, η, α)))
 
-    retraction = _order_check(normΞ, eps(T), 1) do h
+    retraction = _order_check(eps(T), 1) do h
         residuals = _leafwise(geo, R(h), x₀, Ξ, γ) do _, y, a, B, C
-            norm(_storage(y) .- _storage(a) .- h .* B .- (h^2 / 2) .* C)
+            r = similar(B)
+            r .= _storage(y) .- _storage(a) .- h .* B .- (h^2 / 2) .* C
         end
-        _reduce_leaves(hypot, residuals) / h, normx
+        relative_norm(residuals) / h, normx, h * normΞ
     end
 
-    C = _leafwise((_, a) -> _draw(a, rng), geo, x₀)
-    normC = _storage_norm(geo, C)
+    C = _leafwise((_, a, c) -> (Z = _draw(a, rng); Z ./= c), geo, x₀, sizes)
     α = one(T) / 2
     s = slope(geo, pt, η, α, first(retract!!(trial, geo, pt, η, α)), C)
     ψ(β) = _storage_dot(geo, C, R(β))
-    slope_check = _order_check(s, eps(T), 2) do h
+    slope_check = _order_check(eps(T), 2) do h
         ψ₊, ψ₋ = ψ(α + h), ψ(α - h)
-        abs((ψ₊ - ψ₋) / (2 * h) - s),
-        max(abs(ψ₊), abs(ψ₋), normC * max(normx, (α + h) * normΞ))
+        size = max(abs(ψ₊), abs(ψ₋), _product_size(geo, C, x₀, Ξ, α + h))
+        abs((ψ₊ - ψ₋) / (2 * h) - s), size, h * abs(s)
     end
     RetractionCheck(retraction, slope_check)
 end
@@ -477,6 +528,8 @@ function check_hvp(
     dw = _direction(geo, x₀, x₀, w, rng)
 
     Hv, Hw = _nan_gradient(geo, x₀), _nan_gradient(geo, x₀)
+    applicable(hvp, Hv, x₀, dv, p) || throw(ArgumentError(
+        "`hvp` is not callable as `hvp(Hv, x, v, p)` for an `x` of the type $(typeof(x₀))"))
     hvp(Hv, x₀, dv, p)
     hvp(Hw, x₀, dw, p)
     normHv = norm(Hv)
@@ -486,9 +539,9 @@ function check_hvp(
         _checked_gradient!!(
             _nan_gradient(geo, x₀), prob, first(retract!!(y, geo, x₀, dv, α)), p, ad)
     end
-    product = _order_check(normHv, accuracy, 2) do h
+    product = _order_check(accuracy, 2) do h
         G₊, G₋ = ∇f(h), ∇f(-h)
-        norm((G₊ .- G₋) ./ (2 * h) .- Hv), max(norm(G₊), norm(G₋), normHv)
+        norm((G₊ .- G₋) ./ (2 * h) .- Hv), max(norm(G₊), norm(G₋), normHv), h * normHv
     end
     scale = normHv * norm(dw) + norm(dv) * norm(Hw)
     asymmetry = abs(dot(Hv, dw) - dot(dv, Hw))
