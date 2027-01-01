@@ -259,7 +259,7 @@ for a transport that changes the inner product, such as [`ProjectionTransport`](
 
 - a stored pair that fails the curvature test at the new point has no effect there;
 - a new pair also needs ``\delta^T\gamma \geq 10^{-4}\|\mathrm{grad} f(x_k)\|\|\delta\|^2``, the
-  cautious test of [li2001modified](@cite) in the Riemannian form of
+  cautious test of [li2001global](@cite) in the Riemannian form of
   [huang2018riemannian](@cite). The constant ``10^{-4}`` is a choice of this package and not of these
   papers.
 

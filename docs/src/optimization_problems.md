@@ -264,7 +264,7 @@ and two more rules hold for them in `LBFGS`:
   the new point has no effect in that step.
 - **The cautious guard.** A new pair also has to meet
   ``\delta^T\gamma \geq \varepsilon\|\mathrm{grad} f(x_k)\|\|\delta\|^2`` with ``\varepsilon = 10^{-4}``.
-  Li and Fukushima introduce this test on vector spaces [li2001modified](@cite), and Huang, Absil and
+  Li and Fukushima introduce this test on vector spaces [li2001global](@cite), and Huang, Absil and
   Gallivan on manifolds [huang2018riemannian](@cite). The value of ``\varepsilon`` is a choice of this
   package.
 
@@ -287,7 +287,7 @@ conditions.
   matrices and their inverses are bounded [liu1989limited](@cite).
 - **Functions that are not convex.** None of these statements holds there. Li and Fukushima show
   ``\liminf \|\nabla{}f(x_k)\| = 0`` for BFGS *with the cautious test*, where the level set of ``x_0`` is
-  bounded and the gradient is Lipschitz continuous on it [li2001modified](@cite). Huang, Absil and
+  bounded and the gradient is Lipschitz continuous on it [li2001global](@cite). Huang, Absil and
   Gallivan give a Riemannian form, for a compact level set and an isometric transport
   [huang2018riemannian](@cite). The solve uses the cautious test only for a transport that is not
   isometric, so neither result covers it.
