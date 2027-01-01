@@ -368,8 +368,9 @@ preconditioner ``P``. After that:
   `Bisection` reads slopes. At each trial it evaluates the value first, and the gradient only where the value
   is finite. A trial without a finite value ends the growth of its bracket. So without a `value_and_gradient`
   it costs one value per trial, and the gradient is not called out of the domain. A `value_and_gradient` is
-  called there, and its value must not be finite. A `Static` step does not change, and ends the solve with
-  `NONFINITE` where the value is not finite.
+  called there, and its value must not be finite. A `Static` step does not change, and evaluates the
+  gradient also where the value is not finite. It then ends the solve with `NONFINITE`, or with the error
+  that the gradient raises there.
 - **Restart.** Where the line search along a direction other than ``-\nabla{}f`` does not return
   `SUCCESS`, the step empties the memory and searches once more, along ``-\nabla{}f``. Each failed
   search adds 1 to `status.linesearch_failures`. A search along ``-\nabla{}f`` that returns `STALLED`
