@@ -334,7 +334,11 @@ end
 end
 
 @testset "The printed form of a method evaluates to an equal method, $T" for T in REAL_ELTYPES
-    roundtrip(x) = Core.eval(@__MODULE__, Meta.parse(repr(x)))
+    # Evaluate in a fresh module with only public exports visible so missing module qualification
+    # on unexported types (`Lift`, `Ambient`, exponential algorithms) is caught.
+    mod = Module()
+    Core.eval(mod, :(using GeometricOptimizers, GeometricSolvers))
+    roundtrip(x) = Core.eval(mod, Meta.parse(repr(x)))
 
     retractions = (
         Cayley(), Geodesic(), Geodesic(GeometricOptimizers.ScaledSquaring(T(0.25))),
@@ -1288,6 +1292,25 @@ end
     st_cap = step!!(s_cap)
     @test st_cap.stepnorm ≤ α_cap * (one(T) + 2 * eps(T))
     @test norm(s_cap.state.y_step.Δ) ≤ α_cap + 8 * eps(T)
+
+    # `α_max = Inf` switches the cap off even when `δ = Inf` (no `Inf / Inf = NaN` in `_method_αmax`).
+    s_uncap_inf = init(PROB_RAY_ST, fx.Y_st,
+        FactoredStiefelAdam(; δ = Inf, α_max = Inf,
+            linesearch = GeometricSolvers.Static(T(0.1))),
+        p_st)
+    GeometricOptimizers.evaluate!!(s_uncap_inf)
+    direction!!(s_uncap_inf.state, s_uncap_inf.method)
+    @test GeometricOptimizers._method_αmax(s_uncap_inf.state, s_uncap_inf.method) ===
+          typemax(T)
+    Y_inf, st_inf = solve(PROB_RAY_ST, fx.Y_st,
+        FactoredStiefelAdam(; δ = Inf, α_max = Inf,
+            linesearch = GeometricSolvers.Static(T(0.1))),
+        p_st; max_iterations = 2)
+    @test st_inf.code === MAXITERS
+    @test st_inf.iterations == 2
+    @test st_inf.linesearch_failures == 0
+    @test iszero(st_inf.stepnorm)
+    @test norm(Y_inf.A - fx.Y_st.A) ≤ 8 * eps(T) * norm(fx.Y_st.A)
 
     # Non-StiefelManifold starts throw ArgumentError.
     refusal = r"^ArgumentError: `FactoredStiefelAdam` runs on `StiefelManifold` only"

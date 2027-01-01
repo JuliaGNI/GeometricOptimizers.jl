@@ -27,9 +27,13 @@ end
 # and `norm`, which scales the entries at several times the cost, only where that sum overflows or
 # is below `floatmin`. `α_max = Inf` is no cap, also for `δ = Inf`, where the quotient is `NaN`.
 function _capped_step!(D, α, method::Union{DirectScalarMomentAdam, FactoredStiefelAdam})
-    n² = sum(abs2, D)
-    n = floatmin(n²) ≤ n² < Inf ? sqrt(n²) : norm(D)
-    s = isinf(method.α_max) ? α : min(α, method.α_max / (n + method.δ))
+    s = if isinf(method.α_max)
+        α
+    else
+        n² = sum(abs2, D)
+        n = floatmin(n²) ≤ n² < Inf ? sqrt(n²) : norm(D)
+        min(α, method.α_max / (n + method.δ))
+    end
     D .*= -s
 end
 

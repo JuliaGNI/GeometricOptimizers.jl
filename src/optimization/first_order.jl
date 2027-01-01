@@ -623,6 +623,7 @@ function _factored_grad_parts!(A, K, S, Y::StiefelManifold{T}, G, metric) where 
 end
 
 function _method_αmax(state, method::FactoredStiefelAdam{T}) where {T}
+    isinf(method.α_max) && return typemax(T)
     n² = sum(abs2, state.ξ)
     n = floatmin(n²) ≤ n² < typemax(T) ? sqrt(n²) : T(norm(state.ξ))
     denom = n + method.δ
