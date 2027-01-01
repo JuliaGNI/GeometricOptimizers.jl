@@ -74,7 +74,7 @@ The method takes no line search and no representation. `solve`, `init`, `solve!`
 - `status.gnorm` is the measure ``\|V\|_F/t`` of the [derivation](@ref "The subproblem") below, which the gradient
   test compares with `g_abstol` and with `g_reltol` times its value at the start;
 - `status.stepnorm` is ``\|V\|_F``;
-- `status.linesearch_failures` counts the steps that found no new iterate.
+- `status.linesearch_failures` counts the steps in which no step size lowers ``F`` enough.
 
 `solver.state.method_state.t` is the step size that a solve has reached. It never grows in a solve, and a new
 `solve!` starts again with the `t` of the method.
@@ -377,13 +377,14 @@ conditions on ``f`` and ``h``, for the step control of their Algorithm 1.
 
 ### The smallest step size
 
-No halving goes below
+No halving in a step goes below
 
 ```math
 t_\mathrm{min} = \frac{\sqrt{n\,\epsilon}}{r},
 ```
 
-with the measure ``r`` at the start of the solve. The entries of ``V = P - x`` carry a rounding error of the order
+with the measure ``r`` at the start of the solve. The evaluation of the start has no ``r`` yet, and only the number of its
+halvings is bounded. The entries of ``V = P - x`` carry a rounding error of the order
 ``\epsilon`` relative to ``x``, and ``\|x\| = \sqrt{n}``. So the measure ``\|V\|/t`` has an error of about ``\epsilon\sqrt{n}/t``,
 which reaches ``\sqrt{\epsilon}\,r``, the default tolerance, at ``t = t_\mathrm{min}``. Below it ``V`` can round to zero at a
 point that is not stationary. A step that reaches ``t_\mathrm{min}`` keeps the iterate and ends with

@@ -125,7 +125,7 @@ end
     solver = init(prob, x₀, ProximalGradient(RowNormSum(2); t = 0.1))
     evaluate!!(solver; refresh = false)
     @test norm(x₀.A' * solver.state.method_state.V) ≤ 64eps(T)
-    x, status = solve!(solver)
+    _, status = solve!(solver)
     @test status.code === SUCCESS
     @test status.f isa T
     @test status.f ≈ 5.5 rtol=64eps(T)
@@ -342,10 +342,22 @@ end
     solver = init(prob, x₀, ProximalGradient(RowNormSum(0); t))
     evaluate!!(solver; refresh = false)
     @test GeometricOptimizers._cholesky_qr2(x₀.A + solver.state.method_state.V) === nothing
-    x, status = solve!(solver)
+    _, status = solve!(solver)
     @test status.code === SUCCESS
     @test status.f isa T
     @test status.f ≈ -sqrt(2) rtol=64eps(T)
+end
+
+@testset "An accepted trial without a finite gradient, $T" for T in REAL_ELTYPES
+    start = circle(T).A
+    prob = counted_problem(x -> x[1]^2 / 2,
+        (g, x) -> (square_gradient!(g, x); x == start || (g[2] = NaN)))
+    solver = init(prob, circle(T), ProximalGradient(RowNormSum(0); t = 1 / 2))
+    status = step!!(solver)
+    @test status.code === NONFINITE
+    @test solver.state.x.A == start
+    @test (status.iterations, status.f_calls, status.g_calls) == (0, 2, 2)
+    @test (status.stepnorm, status.linesearch_failures) == (0, 0)
 end
 
 @testset "A gradient of the wrong sign, $T" for T in REAL_ELTYPES
@@ -536,7 +548,7 @@ end
 @testset "A nonsmooth term alone, $T" for T in REAL_ELTYPES
     c, s = cos(T(0.5)), sin(T(0.5))
     prob = counted_problem(x -> zero(T), (g, x) -> fill!(g, 0))
-    x, status = solve(prob, StiefelManifold(T[c -s; s c; 0 0]),
+    _, status = solve(prob, StiefelManifold(T[c -s; s c; 0 0]),
         ProximalGradient(AbsoluteSum(1); t = 0.05))
     @test status.code === SUCCESS
     @test status.iterations == 16

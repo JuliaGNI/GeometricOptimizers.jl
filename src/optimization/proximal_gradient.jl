@@ -187,15 +187,15 @@ the start. The step then fails with [`GeometricOptimizers.LINESEARCH_FAILED`](@r
   minimiser of ``F``. The gradient test compares it with `g_abstol`, and with `g_reltol` times its value
   at the start.
 - `f` is ``F``, and `stepnorm` is ``\|V\|_F``.
-- `linesearch_failures` counts the steps that found no new iterate.
+- `linesearch_failures` counts the steps in which no step size lowers ``F`` enough.
 
 # Limits
 
 - The start is a manifold point on the host, and the supported element types are `Float32` and `Float64`.
   On a `GrassmannManifold`, ``h`` is invariant under a change of the basis, see
   [`GeometricOptimizers.is_rotation_invariant`](@ref). A start that is no such point, one on a device,
-  and a term that is not invariant raise an `ArgumentError`. The iterates on a `GrassmannManifold` do not depend on the
-  basis that represents a subspace, up to rounding.
+  and a term that is not invariant raise an `ArgumentError`. The iterates on a `GrassmannManifold` do not
+  depend on the basis that represents a subspace, up to rounding.
 - At a start near a minimiser the measure has no scale, and the relative test is strict: set `g_abstol`.
 - A `t` far above ``1/L`` makes the measure at the start small, and with it the relative test strict.
 - With [`GeometricOptimizers.AbsoluteSum`](@ref) on a `StiefelManifold`, the iterates can cross a region
@@ -501,7 +501,9 @@ end
 
 # Write `(x + V) R⁻¹` into the trial point, and return whether the factorisation succeeds.
 function _proximal_trial_point!!(state)
-    Q = _cholesky_qr2(state.pt.A + state.method_state.V)
+    (; V, ws) = state.method_state
+    ws.xD .= state.pt.A .+ V
+    Q = _cholesky_qr2(ws.xD)
     Q === nothing && return false
     copyto!(state.y.A, Q)
     state.yα = one(state.yα)

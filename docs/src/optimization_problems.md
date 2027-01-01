@@ -198,7 +198,7 @@ and in what they can decide:
   `value_and_gradient` it takes both at every trial.
 
 `status.linesearch_failures` counts the searches that did not reach their own condition, and for
-[`ProximalGradient`](@ref) the steps that found no new iterate.
+[`ProximalGradient`](@ref) the steps in which no step size lowers the objective enough.
 
 ## Reference
 

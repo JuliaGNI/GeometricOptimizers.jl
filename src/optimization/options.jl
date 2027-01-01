@@ -129,8 +129,8 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
 - `f_calls`, `g_calls`: the requests for a value of `f` and for a gradient. A call of the combined
   `value_and_gradient` counts once in each, and an automatic gradient counts once in `g_calls`.
 - `linesearch_failures`: the line searches that ended with another code than `SUCCESS`. The solve goes
-  on where the step of such a search keeps or lowers `f`. [`ProximalGradient`](@ref) counts its steps
-  that found no new iterate here.
+  on where the step of such a search keeps or lowers `f`. [`ProximalGradient`](@ref) counts here
+  the steps in which no step size lowers `f` enough.
 - `f`: the value at the iterate, with the nonsmooth term for [`ProximalGradient`](@ref).
 - `gnorm`: the measure of stationarity that the gradient test reads, by default the norm of the
   gradient at the iterate, and ``\\|V\\|_F/t`` for [`ProximalGradient`](@ref).
