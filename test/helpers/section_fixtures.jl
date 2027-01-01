@@ -24,6 +24,15 @@ end
 function biorthogonal_draw(rng, T, N, n2)
     BiorthogonalManifold(T.(rand(rng, BiorthogonalManifold{Float64}, N, n2).A))
 end
+# A pair `(gE, g⁻ᵀE)` for `g = Q₁DQ₂` with orthogonal `Q₁`, `Q₂` and the entries of `D` in `[1/2, 2]`, as in
+# `conditioned_point`, so that no singular value of `Φ` or `Ψ` exceeds 2. A draw of `rand` has no such
+# bound, and the round-off of a check of the algebra then has none either.
+function conditioned_pair(rng, T, N, n2)
+    Q₁, Q₂ = (Matrix(qr(randn(rng, N, N)).Q) for _ in 1:2)
+    d = exp2.(2 .* rand(rng, N) .- 1)
+    E = Q₂[:, 1:(n2 ÷ 2)]
+    BiorthogonalManifold(T.(hcat(Q₁ * (d .* E), Q₁ * (E ./ d))))
+end
 
 # Points of `Sp(2) = SL(2)` with the condition numbers `κ₀ ≈ 1/√eps(T)` and `1.5κ₀`, between two
 # rotations. The squared norm of a tangent rounds to a negative number at some points of each. The

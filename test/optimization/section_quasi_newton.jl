@@ -35,7 +35,7 @@ const PAIR = OptimizationProblem((Y, p) -> p * (Y.A[1] - Y.A[2]) + (1 - p);
     rng = Xoshiro(71)
     points = vcat(
         [symplectic_draw(rng, T, s...) for s in ((6, 2), (6, 4), (4, 4), (2, 2))],
-        [biorthogonal_draw(rng, T, s...) for s in ((6, 4), (3, 4), (2, 4), (1, 2))])
+        [conditioned_pair(rng, T, s...) for s in ((6, 4), (3, 4), (2, 4), (1, 2))])
     for Y in points
         geo = GeometricOptimizers.geometry(Y)
         pt = point(geo, Y, rng)
