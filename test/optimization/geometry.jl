@@ -1193,7 +1193,9 @@ end
         @test near(transport!!(copy(η), geo, pt, step, y), η_rotated)
         # `slope` and `inner` between the step and its transport leave the step as it is
         G = T[1 0; 0 0; 0 0]
-        slope(geo, pt, ξ, T(π) / 3, y, G)
+        # and the slope is the one at its own `α`, zero here, not at the `α` of the step
+        @test abs(slope(geo, pt, ξ, T(π) / 3, StiefelManifold(copy(last(points[2]))), G)) ≤
+              64 * eps(T) * 3
         inner(geo, y, ξ, η)
         @test near(transport!!(copy(η), geo, pt, step, y), η_rotated)
 
