@@ -327,6 +327,11 @@ include("optimization/schedules.jl")
 include("optimization/training.jl")
 include("optimization/training_state.jl")
 
+# The checks of a gradient, a retraction and a Hessian-vector product against difference quotients.
+public check_gradient, check_retraction, check_hvp
+public OrderCheck, RetractionCheck, HVPCheck
+include("optimization/checkers.jl")
+
 # Register parameter types with `NeuralNetworkParameters.load` so deserialisation rebuilds each type
 # without a prototype. The registry lives in `NeuralNetworkParameters`, not its HDF5 extension, so
 # registration runs with no HDF5 dependency or load cost.
