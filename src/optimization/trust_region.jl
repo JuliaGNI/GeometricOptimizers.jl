@@ -40,10 +40,10 @@ of `x`.
 
 # How a solve ends
 
-With `SUCCESS`, `STALLED`, `MAXITERS` or `NONFINITE`. Where a product of a step is not finite, the solve ends
-with [`GeometricOptimizers.NONFINITE`](@ref); a solve whose start meets the gradient test takes no step and
-ends with [`GeometricOptimizers.SUCCESS`](@ref). A step whose 50 trials are all refused ends the solve with
-`NONFINITE` where the value at the last one is not finite, and with
+With `SUCCESS`, `STALLED`, `MAXITERS` or `NONFINITE`. Where a product of a step or the gradient at an accepted
+trial is not finite, the solve ends with [`GeometricOptimizers.NONFINITE`](@ref); a solve whose start meets
+the gradient test takes no step and ends with [`GeometricOptimizers.SUCCESS`](@ref). A step whose 50 trials
+are all refused ends the solve with `NONFINITE` where the value at the last one is not finite, and with
 [`GeometricOptimizers.STALLED`](@ref) where it is. Only ``\Delta`` passes from one step to the next:
 [`GeometricOptimizers.step!!`](@ref)`(solver, p)` keeps it, and a new solve starts from `radius`.
 
@@ -163,9 +163,10 @@ const TRUST_REGION_TRIALS = 50
 
 Take one step of the trust region: minimise the model inside the radius, compare the decrease of the
 objective with that of the model, and repeat with a shorter radius where the trial is refused. Returns
-`NONFINITE` where a product is not finite, and after 50 refused trials `NONFINITE` or `STALLED`. A step that
-returns one of these codes leaves the radius as it was. Where a function of the problem throws, the iterate
-stays, and the radius keeps the changes of the trials before the throw, until a new solve.
+`NONFINITE` where a product or the gradient at an accepted trial is not finite, and after 50 refused trials
+`NONFINITE` or `STALLED`. A step that returns one of these codes leaves the radius as it was. Where a function
+of the problem throws, the iterate stays, and the radius keeps the changes of the trials before the throw,
+until a new solve.
 
 A trial point that is not finite, which an overflow gives, is refused without an evaluation there.
 
