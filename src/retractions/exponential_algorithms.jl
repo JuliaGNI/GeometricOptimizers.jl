@@ -99,6 +99,10 @@ struct NativePade{T <: Real} <: AbstractExponentialAlgorithm
     end
 end
 
+# The constructors take `θ` and no type parameter, so the printed form has none.
+Base.show(io::IO, alg::ScaledSquaring) = print(io, ScaledSquaring, "(", repr(alg.θ), ")")
+Base.show(io::IO, alg::NativePade) = print(io, NativePade, "(", repr(alg.θ), ")")
+
 @doc raw"""
     AugmentedPade <: AbstractExponentialAlgorithm
 

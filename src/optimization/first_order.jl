@@ -68,6 +68,9 @@ function _similar_tangent(v::NamedTuple{K}) where {K}
     _tree_map(_similar_tangent, Val(K), v)
 end
 
+# The storage copy of a tangent vector. `copy!!` calls it on each leaf that dispatch has matched with
+# its geometry, and `_copy_method_state!!`, which has no geometry, calls it between a tangent vector
+# and the buffer that `_similar_tangent` built from it, in either direction.
 _copy_tangent!!(dest::AbstractArray, src::AbstractArray) = (copyto!(dest, src); dest)
 _copy_tangent!!(dest::LiftVector, src::LiftVector) = (copyto!(dest.v, src.v); dest)
 function _copy_tangent!!(dest::NamedTuple{K}, src::NamedTuple{K}) where {K}
@@ -620,6 +623,7 @@ function _factored_grad_parts!(A, K, S, Y::StiefelManifold{T}, G, metric) where 
 end
 
 function _method_αmax(state, method::FactoredStiefelAdam{T}) where {T}
+    isinf(method.α_max) && return typemax(T)
     n² = sum(abs2, state.ξ)
     n = floatmin(n²) ≤ n² < typemax(T) ? sqrt(n²) : T(norm(state.ξ))
     denom = n + method.δ
