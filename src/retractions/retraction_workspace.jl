@@ -425,6 +425,38 @@ function _checked_lu_solve!(M::Matrix{T}, ipiv::Vector{LinearAlgebra.BlasInt},
     true
 end
 
+# `retraction_matrix!` for a finite lift, or `false` where the matrix is not finite. Nothing throws on
+# an overflow.
+function _checked_retraction_matrix!(ws::RetractionWorkspace, ::Cayley,
+        B::AbstractLieAlgHorMatrix)
+    _checked_cayley_retract_matrix!(ws, B)
+end
+function _checked_retraction_matrix!(ws::RetractionWorkspace, R::AbstractRetraction,
+        B::AbstractLieAlgHorMatrix)
+    all(isfinite, retraction_matrix!(ws, R, B))
+end
+function _checked_retraction_matrix!(ws::RetractionWorkspace, R::Geodesic,
+        B::AbstractLieAlgHorMatrix)
+    _exponential_in_range!(ws, B, R.algorithm) &&
+        all(isfinite, retraction_matrix!(ws, R, B))
+end
+
+# Whether the argument of the exponential is small enough for the algorithm. All but `TaylorSeries` throw
+# for one that is not finite. The scaling algorithms and `AugmentedPade` take the exponent of the one-norm
+# of the `2n × 2n` product, and the sum of all entries bounds that norm without a buffer.
+function _exponential_in_range!(ws::RetractionWorkspace, B::AbstractLieAlgHorMatrix,
+        ::AbstractExponentialAlgorithm)
+    lift_factors!(ws, B)
+    isfinite(sum(abs, mul!(ws.X, ws.B̄ᵗ, ws.B̂)))
+end
+# `ProjectedSkew` forms `M - Mᵀ` for the lift `M` in an orthonormal basis. Every sum in it is at most
+# four times the Frobenius norm of the lift factor; the other factor of two is for the eigensolver.
+function _exponential_in_range!(ws::RetractionWorkspace{T}, B::AbstractLieAlgHorMatrix,
+        ::ProjectedSkew) where {T}
+    lift_factors!(ws, B)
+    isfinite(T(8) * norm(ws.B̂))
+end
+
 function _checked_cayley_retract_matrix!(ws::RetractionWorkspace{T, Matrix{T}},
         B::AbstractLieAlgHorMatrix{T}) where {T <: LinearAlgebra.BlasFloat}
     lift_factors!(ws, B)

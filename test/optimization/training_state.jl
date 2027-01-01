@@ -173,6 +173,17 @@ without(k) = nt -> Base.structdiff(nt, NamedTuple{(k,)}((nothing,)))
     end
 end
 
+@testset "an import does not tell apart two methods with one layout, $T" for T in REAL_ELTYPES
+    methods = (Adam(), AdamWithEuclideanDecay(; λ = 0.2))
+    for (from, to) in (methods, reverse(methods))
+        opt = mixed_optimizer(T, from)
+        run!(opt, T, 1:2)
+        s = export_state(opt)
+        other = import_state!!(mixed_optimizer(T, to; seed = 12), s)
+        @test same(export_state(other), s)
+    end
+end
+
 @testset "the entries are paired by key, $T" for T in REAL_ELTYPES
     turned(s::NamedTuple) = NamedTuple{reverse(keys(s))}(map(turned, reverse(values(s))))
     turned(s) = s

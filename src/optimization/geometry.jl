@@ -898,6 +898,9 @@ Write the point reached from `x` along `α * ξ` under `geo` into `y`, and retur
 where `step` holds the factors read by [`GeometricOptimizers.transport!!`](@ref). On an
 [`GeometricOptimizers.AmbientGeometry`](@ref), `step` references `geo`'s retraction scratch buffers
 and remains valid until the next `retract!!` call on the same `geo`.
+
+In [`GeometricOptimizers.Lift`](@ref), every entry of `y` is `NaN` where `x`, `α * ξ` or the matrix of its
+retraction is not finite.
 """
 function retract!!(y::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ξ, α)
     y .= x .+ α .* ξ
@@ -920,25 +923,21 @@ end
 function retract!!(y::GlobalSection, geo::LiftGeometry{MT, T}, x::GlobalSection,
         ξ::LiftVector, α) where {MT, T}
     geo.scaled.v .= T(α) .* ξ.v
-    if geo.retraction isa Cayley
-        if !(isfinite(α) && all(isfinite, geo.scaled.v) && all(isfinite, x.Y.A) &&
-             all(isfinite, x.λ)) ||
-           !_checked_cayley_retract_matrix!(geo.ws, geo.scaled.D)
-            fill!(y.Y.A, T(NaN))
-            fill!(y.λ, T(NaN))
-            return (y, nothing)
-        end
-        ws = geo.ws
-        N, n = geo.scaled.D.N, geo.scaled.D.n
-        @views begin
-            mul!(ws.product, x.Y.A, ws.retracted[1:n, :])
-            mul!(ws.product, x.λ, ws.retracted[(n + 1):N, :], one(T), one(T))
-            y.Y.A .= ws.product[:, 1:n]
-            y.λ .= ws.product[:, (n + 1):N]
-        end
+    if !(isfinite(α) && all(isfinite, geo.scaled.v) && all(isfinite, x.Y.A) &&
+         all(isfinite, x.λ)) ||
+       !_checked_retraction_matrix!(geo.ws, geo.retraction, geo.scaled.D)
+        fill!(y.Y.A, T(NaN))
+        fill!(y.λ, T(NaN))
         return (y, nothing)
     end
-    _update_section!(geo.ws, y, x, geo.scaled.D, geo.retraction)
+    ws = geo.ws
+    N, n = geo.scaled.D.N, geo.scaled.D.n
+    @views begin
+        mul!(ws.product, x.Y.A, ws.retracted[1:n, :])
+        mul!(ws.product, x.λ, ws.retracted[(n + 1):N, :], one(T), one(T))
+        y.Y.A .= ws.product[:, 1:n]
+        y.λ .= ws.product[:, (n + 1):N]
+    end
     (y, nothing)
 end
 

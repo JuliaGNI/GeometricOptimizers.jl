@@ -125,7 +125,8 @@ status.code, status.iterations, status.f_calls, status.g_calls
 The loop has no stop test, so the code of every step taken is `MAXITERS`. `f` and `gnorm` of the status
 belong to the iterate before the step, and `stepnorm` and `drift` to the step. When the loss, its
 gradient or the new point is not finite, the code is `NONFINITE`, the iterate and the memory of the
-method stay as they were, and the next batch continues from there.
+method stay as they were, and the next batch continues from there. `stepnorm` is then that of the last
+step taken.
 
 The method is one of the first-order methods of an [`OptimizationProblem`](@ref), without a line search.
 [`ScalarMomentAdam`](@ref) steps a whole parameter set here, and not only a single `StiefelManifold`. The
@@ -293,7 +294,8 @@ restored.solver.state.x == opt.solver.state.x
 ```
 
 The state does not contain the method and its coefficients, the schedule, the random number generator or
-a [`HeldOutStopping`](@ref).
+a [`HeldOutStopping`](@ref). An import refuses a state with another layout, but not one of another method
+with the same layout, as [`Adam`](@ref) and [`AdamWithEuclideanDecay`](@ref) have.
 
 ## Reference
 

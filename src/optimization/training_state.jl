@@ -35,9 +35,12 @@ Set `opt` to the state `s` of [`GeometricOptimizers.export_state`](@ref) and ret
 the same problem, method, schedule and shapes of the parameters as the exported one; its own iterate and
 `rng` do not matter. `s` keeps its arrays.
 
-The entries are paired by key. A missing or an extra key, another size, another element type and the
-state of another method raise an `ArgumentError`, and `opt` stays as it was. The values are not tested:
-after the import of a `NaN` the next step returns `NONFINITE`.
+The entries are paired by key. A missing or an extra key, another size and another element type raise an
+`ArgumentError`, and `opt` stays as it was. This refuses the state of a method with another layout. The
+state does not name its method, so an import cannot tell two methods with one layout apart:
+[`Adam`](@ref) and [`AdamWithEuclideanDecay`](@ref) each take the state of the other. The caller makes
+sure that the method and its coefficients are the same. The values are not tested: after the import of a
+`NaN` the next step returns `NONFINITE`.
 """
 function import_state!!(opt::TrainingSolver, s)
     (; state, method) = opt.solver

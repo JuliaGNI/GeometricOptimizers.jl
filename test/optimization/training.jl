@@ -2,8 +2,8 @@
 # that are refused, the cap, the frame of a `Lift` leaf, composites, packed leaves, and the refused starts.
 
 using GeometricOptimizers
-using GeometricOptimizers: Ambient, GeometricSolvers, LeafMethods, Lift, MAXITERS,
-                           NONFINITE,
+using GeometricOptimizers: Ambient, AugmentedPade, GeometricSolvers, LeafMethods, Lift,
+                           MAXITERS, NONFINITE, NativePade, ScaledSquaring,
                            default_step_size, epoch_number, evaluate!!, step!!
 using LinearAlgebra: norm
 using Random: Random, Xoshiro
@@ -163,9 +163,79 @@ end
     big_number = T === Float32 ? T(1.0f30) : T(1e200)
     opt = TrainingOptimizer(
         LIN, zeros(T, 1), MomentumMethod(), big_number; step_size = big_number)
-    status = step!!(opt, big_number)
+    status = step!!(opt, big_number, 3)
     @test status.code === NONFINITE && status.iterations == 0 && status.stepnorm == 0
     @test iterate(opt) == method_state(opt).p == T[0]
+    @test epoch_number(opt) == 0
+end
+
+@testset "a lift that `Geodesic` cannot exponentiate is not taken, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem((Y, p) -> sum(Y.A .* p);
+        gradient = (g, Y, p) -> (g .= p; nothing))
+    C = T.(randn(Xoshiro(2), 7, 3))
+    scales = T === Float32 ? T.((1e22, 1e25, 1e30, 1e37)) : T.((1e160, 1e200, 1e300))
+    for MT in (StiefelManifold, GrassmannManifold),
+        algorithm in (ScaledSquaring(), NativePade(), AugmentedPade()),
+        scale in scales
+        representation = Lift(; retraction = Geodesic(algorithm))
+        opt = TrainingOptimizer(prob, rand(Xoshiro(1), MT{T}, 7, 3),
+            MomentumMethod(; representation), C; step_size = 1e-2, rng = Xoshiro(3))
+        taken = step!!(opt, C, 1)
+        @test taken.code === MAXITERS && taken.stepnorm > 0
+        Y, λ, p = deepcopy((opt.solver.state.pt.Y.A, opt.solver.state.pt.λ,
+            method_state(opt).p.v))
+        status = step!!(opt, scale .* C, 2)
+        @test status.code === NONFINITE && isfinite(status.f) && isfinite(status.gnorm)
+        @test status.iterations == 1 && epoch_number(opt) == 1
+        @test status.stepnorm == taken.stepnorm
+        @test opt.solver.state.pt.Y.A == Y && opt.solver.state.pt.λ == λ
+        @test method_state(opt).p.v == p
+        @test step!!(opt, C, 2).iterations == 2
+    end
+end
+
+@testset "a step size of 3e8 with `Geodesic`, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem((Y, p) -> sum(abs2, Y.A .- p) / 2;
+        gradient = (g, Y, p) -> (g .= Y.A .- p; nothing))
+    C = T.(randn(Xoshiro(2), 7, 3))
+    method = GradientMethod(; representation = Lift(; retraction = Geodesic()))
+    for MT in (StiefelManifold, GrassmannManifold)
+        opt = TrainingOptimizer(prob, rand(Xoshiro(1), MT{T}, 7, 3), method, C;
+            step_size = 3e8, rng = Xoshiro(3))
+        for _ in 1:3
+            iterations = opt.solver.state.iterations
+            status = step!!(opt, C)
+            @test status.code in (MAXITERS, NONFINITE)
+            @test status.iterations == iterations + (status.code === MAXITERS)
+            @test all(isfinite, iterate(opt).A)
+        end
+    end
+end
+
+@testset "a failed batch after an edit of the iterate, $T" for T in REAL_ELTYPES
+    f(Y, p) = any(>(100), p) ? error("no such batch") : sum(abs2, Y.A .- p) / 2
+    prob = OptimizationProblem(f; gradient = (g, Y, p) -> (g .= Y.A .- p; nothing))
+    C = T.(randn(Xoshiro(2), 5, 2))
+    build() = TrainingOptimizer(
+        prob, rand(Xoshiro(1), StiefelManifold{T}, 5, 2), Adam(), C;
+        step_size = 0.1, rng = Xoshiro(3))
+    for fail in (opt -> @test(step!!(opt, T(NaN) .* C, 7).code === NONFINITE),
+        opt -> @test_throws(r"^no such batch", step!!(opt, fill(T(101), 5, 2), 7)))
+        opt, twin = build(), build()
+        for o in (opt, twin)
+            foreach(_ -> step!!(o, C), 1:3)
+            iterate(o).A .*= -1
+        end
+        edited = copy(iterate(opt).A)
+        fail(opt)
+        # the edit has restarted the moments, and the batch has changed nothing
+        @test iterate(opt).A == edited
+        @test method_state(opt).t == 0
+        @test iszero(method_state(opt).m₁.v) && iszero(method_state(opt).rms₂.v)
+        @test opt.solver.state.iterations == 3 && epoch_number(opt) == 0
+        @test step!!(opt, C).iterations == step!!(twin, C).iterations == 4
+        @test iterate(opt).A == iterate(twin).A && method_state(opt).t == 1
+    end
 end
 
 @testset "an objective that throws changes nothing, $T" for T in REAL_ELTYPES
