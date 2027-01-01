@@ -350,7 +350,10 @@ end
         RotationTransport(), ProjectionTransport(), DifferentiatedCayleyTransport())
     metrics = (CanonicalMetric(), EuclideanMetric())
     representations = (nothing, map(r -> Lift(; retraction = r), retractions)...,
-        (Ambient(; metric, transport) for metric in metrics, transport in transports)...)
+        (Ambient(; metric, transport) for metric in metrics, transport in transports)...,
+        (Ambient(; metric, transport, retraction)
+        for metric in metrics,
+        transport in transports[1:2], retraction in retractions[2:4])...)
     searches = (
         GeometricSolvers.Static(0.1), GeometricSolvers.Backtracking(; expand = true),
         GeometricSolvers.Bisection(), GeometricSolvers.StrongWolfe(; approximate = true))
@@ -997,7 +1000,9 @@ end
     ps_mix = NetworkParameters((Y = fx.Y_st, W = ones(T, 2, 2), v = T[1, 2]))
     amb_refusal = r"^ArgumentError: `(Adam|AdamWithEuclideanDecay)` requires `Lift\(\)` on manifolds"
     for m_amb in (Adam(; representation = Ambient()),
-        AdamWithEuclideanDecay(; representation = Ambient()))
+        AdamWithEuclideanDecay(; representation = Ambient()),
+        Adam(; representation = Ambient(; retraction = Geodesic())),
+        AdamWithEuclideanDecay(; representation = Ambient(; retraction = Geodesic())))
         @test_throws amb_refusal init(PROB_RAY_ST, fx.Y_st, m_amb, (fx.M, fx.W))
         @test_throws amb_refusal init(PROB_RAY_GR, fx.Y_gr, m_amb, fx.M)
         @test_throws amb_refusal init(PROB_MIX_YWV, ps_mix, m_amb, fx.C)
@@ -1456,5 +1461,57 @@ end
             max_iterations = 3, rng = Xoshiro(64))
         @test st_big.iterations == 3 && isfinite(st_big.f) && isfinite(st_big.gnorm) &&
               all(isfinite, Y_big.A)
+    end
+end
+
+@testset "Ambient with a geodesic step takes the steps of Lift with one, $T" for T in REAL_ELTYPES
+    ls = GeometricSolvers.Static(T(0.05))
+    methods_with(representation) = (
+        GradientMethod(; linesearch = ls, representation),
+        MomentumMethod(; α = T(0.5), linesearch = ls, representation),
+        ScalarMomentAdam(; linesearch = ls, representation))
+    final(x₀, method, p; prob = PROB_PROC) = first(solve(prob, x₀, method, p;
+        rng = Xoshiro(3), g_reltol = 0, max_iterations = 10))
+
+    for (N, n) in ((6, 3), (5, 5), (4, 1))
+        fx = _make_manifold_fixtures(T, N, n, 900 + N)
+        # The gradient at the start has a norm of at most 3, below the bound `2π` of a step.
+        C = T(3) .* fx.C ./ norm(fx.C)
+        rotated = methods_with(Ambient(; retraction = Geodesic()))
+        lifted = methods_with(Lift(; retraction = Geodesic()))
+        for (m, m_lift) in zip(rotated, lifted)
+            Y = final(fx.Y_st, m, C)
+            @test Y isa StiefelManifold{T}
+            @test norm(Y.A - final(fx.Y_st, m_lift, C).A) ≤ 64 * eps(T) * norm(Y.A)
+        end
+        projected = methods_with(Ambient(; transport = ProjectionTransport(),
+            retraction = Geodesic()))
+        @test norm(final(fx.Y_st, rotated[2], C).A - final(fx.Y_st, projected[2], C).A) >
+              T(1e-3)
+    end
+
+    # Each leaf of a tree takes the steps of its own solve.
+    fx = _make_manifold_fixtures(T, 6, 3, 901)
+    C = T(3) .* fx.C ./ norm(fx.C)
+    w = T[2, -4, 6]
+    for method in methods_with(Ambient(; retraction = Geodesic()))[1:2]
+        ps, st = solve(PROB_MIX_YW, NetworkParameters((Y = fx.Y_st, w = w)), method, C;
+            g_reltol = 0, max_iterations = 5)
+        @test st.iterations == 5
+        Y, _ = solve(PROB_PROC, fx.Y_st, method, C; g_reltol = 0, max_iterations = 5)
+        v, _ = solve(PROB_WQUAD, w, method, ones(T, 3); g_reltol = 0, max_iterations = 5)
+        @test ps.Y.A == Y.A && ps.w == v
+    end
+
+    # Two leaves of one shape hold scratch of their own; `ScalarMomentAdam` has one moment per tree.
+    ps₂ = NetworkParameters((Y1 = fx.Y_st, Y2 = StiefelManifold(-fx.Y_st.A), v = w))
+    p₂ = (C1 = C, C2 = reverse(C; dims = 1))
+    rotated, lifted = map((Ambient(; retraction = Geodesic()),
+        Lift(; retraction = Geodesic()))) do rep
+        map(m -> final(ps₂, m, p₂; prob = PROB_TWO_ST), methods_with(rep))
+    end
+    for (a, b) in zip(rotated, lifted)
+        @test norm(a.Y1.A - b.Y1.A) + norm(a.Y2.A - b.Y2.A) + norm(a.v - b.v) ≤
+              64 * eps(T) * norm(w)
     end
 end
