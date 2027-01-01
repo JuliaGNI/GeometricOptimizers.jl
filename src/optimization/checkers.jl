@@ -641,11 +641,10 @@ function check_hvp(
         size = max(_leaves_norm(geo, G₊), _leaves_norm(geo, G₋), normHv)
         _leaves_norm(geo, residual), size, h * normHv
     end
-    if _has_manifold(geo)
-        G = _checked_gradient!!(_nan_gradient(geo, x₀), prob, x₀, p, ad)
-        Hv, Hw = _tangent_product(geo, x₀, dv, G, Hv), _tangent_product(geo, x₀, dw, G, Hw)
-    end
-    HVPCheck(product, _hvp_symmetry(geo, Hv, dv, Hw, dw))
+    _has_manifold(geo) || return HVPCheck(product, _hvp_symmetry(geo, Hv, dv, Hw, dw))
+    G = _checked_gradient!!(_nan_gradient(geo, x₀), prob, x₀, p, ad)
+    Zv, Zw = _tangent_product(geo, x₀, dv, G, Hv), _tangent_product(geo, x₀, dw, G, Hw)
+    HVPCheck(product, _hvp_symmetry(geo, Zv, dv, Zw, dw))
 end
 
 # The leaves `Ξ` of a direction in the container of the iterate `x`.

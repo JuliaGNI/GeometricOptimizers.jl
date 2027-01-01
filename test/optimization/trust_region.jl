@@ -826,7 +826,7 @@ end
         hvp = (Hv, x, v, p) -> (Hv.a[1] = v.a[1] + v.b[1];
             Hv.b[1] = v.b[1] - v.a[1];
             nothing))
-    solver, status = steps(
+    _, status = steps(
         rotating, NetworkParameters((a = T[0], b = T[0])), TR(; radius = 1e6))
     @test status.hvp_calls == 2
 end

@@ -166,9 +166,6 @@ function _copy_method_state!!(dest::TrustRegionState, src::TrustRegionState)
     dest
 end
 
-# The radius is a length, which an edit of the iterate by the caller and a new frame do not change.
-_invalidate_method_frame!!(state, ::RiemannianTrustRegion, changed) = state
-
 ## The Hessian-vector product
 
 # Write the tangent vector `ξ` at `pt` as a plain array into `Ξ`, leaf by leaf.

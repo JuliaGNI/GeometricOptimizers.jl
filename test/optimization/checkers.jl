@@ -764,8 +764,8 @@ end
 
 @testset "check_hvp on manifolds and a tree, $T" for T in REAL_ELTYPES
     euclidean = Ambient(; metric = EuclideanMetric())
-    # the product `G` of `hvp` with the factor 1.1, and the tangent part of it with the curvature term
-    # of the Euclidean metric, which is the Riemannian Hessian
+    # the product of the problem with the factor 1.1, and its tangent part with the curvature term of the
+    # Euclidean metric, which is the Riemannian Hessian. Both are symmetric.
     scaled(Hv, Y, v, p) = (trace_product!(Hv, Y, v, p); Hv .*= T(1.1); nothing)
     function riemannian(Hv, Y, v, p)
         trace_product!(Hv, Y, v, p)
@@ -791,8 +791,7 @@ end
         for hvp in (scaled, riemannian)
             wrong = check_hvp(TRACE, Y, p; hvp, representation, rng = Xoshiro(7))
             test_order(wrong.product, T, 0, false)
-            # a multiple of a symmetric product with its curvature term has another asymmetry
-            @test wrong.passed === false
+            @test wrong.passed === false && wrong.symmetry ≤ sqrt(eps(T))
         end
         @test check_hvp(TRACE_DIFFERENCES, Y, p; hvp = trace_product!, representation,
             v = tangent_part(Y, T.(randn(Xoshiro(3), 6, 3))),
@@ -804,7 +803,7 @@ end
         check = check_hvp(COUPLED, x, B; representation, rng = Xoshiro(7))
         test_order(check.product, T, 2)
         @test check.symmetry isa T && check.passed === true
-        # one leaf without its coupling to another one gives a product that is not symmetric
+        # twice the product in one leaf alone, which is coupled to another one, is not symmetric
         for leaf in (:Y, :W, :u)
             hvp(Hv, x, v, B) = (coupled_product!(Hv, x, v, B);
                 parent_leaf = getproperty(Hv, leaf);
