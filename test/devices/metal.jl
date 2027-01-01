@@ -25,6 +25,7 @@ using Test
 
 if Metal.functional()
     include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
+    include(joinpath(@__DIR__, "..", "helpers", "curvature_problems.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_products.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_manifolds.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_solve.jl"))
@@ -209,6 +210,50 @@ if Metal.functional()
         @test device_status.hvp_calls > 0
         # the smallest curvature is 1, so each error is at most the norm of its gradient
         @test norm(Array(y) - x) ≤ 2 * sqrt(eps(T)) * norm(d .* x₀ .+ x₀ .^ 3 .- 1)
+    end
+
+    @testset "RiemannianTrustRegion on manifolds and a tree runs on Metal, $name" for (name, exact) in (
+        ("with hvp", true), ("without hvp", false))
+        T = Float32
+        allowscalar(false)
+        device(x::AbstractArray) = MtlArray(x)
+        device(Y::StiefelManifold) = StiefelManifold(MtlArray(Y.A))
+        device(Y::GrassmannManifold) = GrassmannManifold(MtlArray(Y.A))
+        device(x::NamedTuple) = map(device, x)
+        device(x::NetworkParameters) = NetworkParameters(
+            (Y = device(x.Y), Z = device(x.Z), v = device(x.v)))
+        storage(Y) = Y.A
+        storage(x::NetworkParameters) = vcat(vec(x.Y.A), vec(x.Z.A), x.v)
+        S, G = trace_data(StiefelManifold, T), trace_data(GrassmannManifold, T)
+        both = OptimizationProblem(
+            (x, p) -> TRACE.f(x.Y, p.S) + TRACE.f(x.Z, p.G) + sum(abs2, x.v) / 2;
+            gradient = (g, x, p) -> (trace_gradient!(g.Y, x.Y, p.S);
+                trace_gradient!(g.Z, x.Z, p.G);
+                g.v .= x.v;
+                nothing),
+            hvp = exact ?
+                  (Hv, x, v, p) -> (trace_product!(Hv.Y, x.Y, v.Y, p.S);
+                trace_product!(Hv.Z, x.Z, v.Z, p.G);
+                Hv.v .= v.v;
+                nothing) : nothing)
+        tree = NetworkParameters((Y = trace_point(StiefelManifold, T),
+            Z = trace_point(GrassmannManifold, T), v = T[1, -2, 3]))
+        single = exact ? TRACE : TRACE_DIFFERENCES
+        # the rounding of the device product enters the difference of two gradients over `√eps(T)`
+        bound = exact ? 1000 * eps(T) : 32 * sqrt(eps(T))
+        for representation in (Lift(), Lift(; retraction = Geodesic()), Ambient()),
+            (prob, x₀, p) in ((single, tree.Y, S), (single, tree.Z, G), (
+                both, tree, (; S, G)))
+
+            method = RiemannianTrustRegion(; representation)
+            x, _ = solve(prob, x₀, method, p; rng = Random.Xoshiro(1), max_iterations = 3)
+            y, status = solve(prob, device(x₀), method, device(p);
+                rng = Random.Xoshiro(1), max_iterations = 3)
+            @test storage(y) isa MtlArray{T}
+            @test status.iterations == 3 && status.hvp_calls > 0
+            @test norm(Array(storage(y)) - storage(x)) ≤ bound
+            @test norm(storage(x) - storage(x₀)) > 0.1
+        end
     end
 
     @testset "ParameterLeastSquaresProblem runs on Metal under allowscalar(false)" begin

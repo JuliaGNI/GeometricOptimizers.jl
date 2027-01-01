@@ -12,7 +12,7 @@ quantity with a difference quotient over a range of steps and reads the order of
 |:--|:--|:--|
 | `check_gradient(prob, x, p)` | the gradient of an [`OptimizationProblem`](@ref) | order 2 |
 | `check_retraction(x, ξ)` | a retraction and its differential | order 1 or 2, and order 2 |
-| `check_hvp(prob, x, p; hvp)` | a Hessian-vector product | order 2, and symmetry |
+| `check_hvp(prob, x, p)` | a Hessian-vector product | order 2, and symmetry |
 
 The functions and the types of their results are public and not exported.
 
@@ -73,12 +73,22 @@ check = check_retraction(Y, ξ; rng = Xoshiro(1))
 check.retraction.order, check.slope.order, check.passed
 ```
 
-`check_hvp` takes a function `hvp(Hv, x, v, p)` that writes the product into `Hv`. It compares the
-product with differences of the gradient, so the gradient is checked first:
+`check_hvp` tests the `hvp` of the problem, a function `hvp(Hv, x, v, p)` that writes the product into
+`Hv`. The keyword `hvp` gives another one. The check compares the product with differences of the gradient,
+so the gradient is checked first:
 
 ```@example checkers
 hvp!(Hv, x, v, p) = (Hv .= cosh.(x) .* v; nothing)
-check = check_hvp(OptimizationProblem(f; gradient = ∇f!), x; hvp = hvp!, rng = Xoshiro(1))
+check = check_hvp(OptimizationProblem(f; gradient = ∇f!, hvp = hvp!), x; rng = Xoshiro(1))
+check.product.order, check.symmetry, check.passed
+```
+
+At a manifold point the product is the derivative of the Euclidean gradient along a tangent matrix, without
+a term for the curvature of the manifold, as [`RiemannianTrustRegion`](@ref) takes it:
+
+```@example checkers
+trace_hvp!(Hv, Y, v, p) = (Hv .= -2 .* (A * v * N); nothing)
+check = check_hvp(trace, Y; hvp = trace_hvp!, rng = Xoshiro(1))
 check.product.order, check.symmetry, check.passed
 ```
 
@@ -87,8 +97,9 @@ check.product.order, check.symmetry, check.passed
 | option | of | default | meaning |
 |:--|:--|:--|:--|
 | `direction` | `check_gradient` | random | the tangent direction, an array of the shape of `x` or a tree with its keys |
-| `v`, `w` | `check_hvp` | random | the directions of the product and of the symmetry test |
-| `representation` | `check_gradient`, `check_retraction` | `Lift()` | [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), which sets the curve through a manifold point |
+| `hvp` | `check_hvp` | that of the problem | the Hessian-vector product to check; the check raises an `ArgumentError` where there is none |
+| `v`, `w` | `check_hvp` | random | the directions of the product and of the symmetry test, in the form of `direction` |
+| `representation` | all | `Lift()` | [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), which sets the curve through a manifold point, and in `check_hvp` also the metric of the symmetry test |
 | `rng` | all | `Random.default_rng()` | the source of the random numbers |
 | `rtol` | `check_gradient`, `check_hvp` | `eps(T)` | the relative accuracy of the objective, or of the gradient in `check_hvp` |
 
@@ -142,8 +153,9 @@ check_gradient(cancelling, [1.3]; rtol = 1024 * eps()).passed
   not see it, and it is harmless, because the projection of the solve leaves it as it is. On a
   [`StiefelManifold`](@ref) the gradient of the canonical metric is seen. That of the Euclidean metric is
   not, and is harmless as well: its product with a tangent vector is that of the Euclidean gradient.
-- **`check_hvp` takes an `AbstractArray`.** A manifold point or a parameter tree raises an
-  `ArgumentError`.
+- **A Riemannian product in place of the Euclidean one.** `check_hvp` compares the whole matrix that `hvp`
+  writes, its normal part too. A product that already holds the curvature term, or only the tangent part,
+  fails.
 - **Devices.** The random numbers are drawn on the host and copied. [`Cayley`](@ref) and
   [`GeometricOptimizers.Ambient`](@ref) need an LU factorisation on the device of the point;
   `Lift(; retraction = Geodesic())` needs none.
@@ -151,7 +163,8 @@ check_gradient(cancelling, [1.3]; rtol = 1024 * eps()).passed
 **Evaluations.** For the ``n`` steps of an element type, 24 in `Float32` and 53 in `Float64`,
 `check_gradient` evaluates the objective ``2n + 1`` times and the gradient once. `check_hvp` evaluates
 the gradient ``2n`` times and the product twice, and the objective never where the gradient is a
-function.
+function. At a manifold point, or in a tree with one, it evaluates the gradient once more, for the curvature
+term of the symmetry test.
 
 ## The mathematics
 
@@ -174,7 +187,8 @@ the error tends to ``|\varphi'(0) - s|``, of order 0. Where ``\varphi'''`` is ze
 objective on a vector space, the quotient is exact and the error has no order.
 
 The other two central differences have the same expansion. `check_hvp` applies it to the components of
-``h \mapsto \nabla f(x + hv)``, whose derivative at 0 is ``\nabla^2 f(x) v``. The test `slope` of
+``h \mapsto \nabla f(R_x(hv))``, whose derivative at 0 is the derivative of ``\nabla f`` along ``v``, because
+``\mathrm{D}R_x(0)[v] = v``. On an array it is ``\nabla^2 f(x) v``. The test `slope` of
 `check_retraction` applies it to ``\psi(\alpha) = \langle C, R_x(\alpha\xi) \rangle`` at
 ``\alpha = 1/2``, with a random matrix ``C``. The derivative is
 ``\langle C, \mathrm{D}R_x(\alpha\xi)[\xi] \rangle``, and it contains the differential of the retraction.
@@ -266,7 +280,7 @@ rule with other sizes:
 | `check_gradient` | as above | `rtol` |
 | `retraction` | ``\|x\|`` | `eps(T)` |
 | `slope` | the largest of ``\lvert \psi(\alpha \pm h) \rvert`` and ``\sum_l \|C_l\| \max(\|x_l\|, (\alpha + h) \|\xi_l\|)`` | `eps(T)` |
-| `product` | the largest of ``\|\nabla f(x \pm hv)\|`` and ``\|Hv\|`` | `rtol` |
+| `product` | the largest of ``\|\nabla f(R_x(\pm hv))\|`` and ``\|Hv\|``, over all leaves | `rtol` |
 
 On a tree, `check_retraction` reads each leaf in its own size ``c_l``, which is ``\|x_l\|`` for an array,
 or 1 where that is zero, and 1 for a manifold point. The norms of ``x``, of ``\xi`` and of the error of
@@ -330,6 +344,10 @@ The symmetry test of `check_hvp` compares
 Cauchy–Schwarz inequality bounds the ratio by 1. The rounding error of an inner product is a multiple of
 the machine epsilon times the product of the norms, so the bound ``\sqrt{\epsilon}`` leaves room for a
 product that is itself less accurate.
+
+On a manifold the test takes for ``Hv`` the tangent part of the matrix ``Z`` that
+[From the Euclidean to the Riemannian Hessian](@ref) derives. Its product ``\langle Z, w \rangle`` with a
+tangent matrix ``w`` is the Riemannian Hessian, whose symmetry [`RiemannianTrustRegion`](@ref) needs.
 
 ## Reference
 

@@ -1,21 +1,26 @@
 # `RiemannianTrustRegion` on arrays: the truncated conjugate-gradient step against closed forms, the ratio
 # and the radius, the codes of a refused step, the round-off rule, the products by differences, the range,
-# the evaluation counts, the entry points and the refusals.
+# the evaluation counts, the entry points and the refusals. On manifolds and parameter trees: the product
+# against the second derivative along geodesics, one step against closed forms, the invariance of the path
+# and the re-orthonormalisation.
 
 using ForwardDiff: ForwardDiff
 using GeometricOptimizers
-using GeometricOptimizers: evaluate!!, MAXITERS, NONFINITE, product_at!!, STALLED, step!!,
-                           SUCCESS
+using GeometricOptimizers: Ambient, evaluate!!, gradient_rep!!, inner, Lift, MAXITERS,
+                           NONFINITE, product_at!!, retract!!, riemannian_norm, scale!!,
+                           STALLED, step!!, SUCCESS, zero_vector
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using LinearAlgebra: Diagonal, dot, mul!, norm, normalize
+using LinearAlgebra: cholesky, Diagonal, dot, I, mul!, norm, normalize, Symmetric
 using NeuralNetworkParameters: NetworkParameters
-using Random: Xoshiro
+using Random: Random, Xoshiro
 using Test
 using ADTypes: AutoForwardDiff, AutoZygote
 
-include("../helpers/eltypes.jl")
+include("../helpers/standard_problems.jl")
 include("../helpers/allocations.jl")
+include("../helpers/curvature_problems.jl")
+include("../helpers/jlarray_cholesky.jl")
 
 const TR = RiemannianTrustRegion
 
@@ -541,6 +546,474 @@ end
     end
 end
 
+## Manifolds and parameter trees
+
+const EUCLIDEAN = Ambient(; metric = EuclideanMetric())
+
+# The exponential of a small matrix of `BigFloat`s by its Taylor series.
+function taylor_exp(A)
+    S = term = one(A)
+    for k in 1:60
+        term = term * A / k
+        S += term
+    end
+    S
+end
+
+# The geodesic from `Y` with the velocity `Ξ`: of the canonical metric, which is that of Grassmann too,
+# and of the Euclidean metric on Stiefel (Edelman, Arias and Smith).
+function canonical_geodesic(Y, Ξ, t)
+    PΞ = Ξ - Y * (Y' * Ξ) / 2
+    taylor_exp(t * (PΞ * Y' - Y * PΞ')) * Y
+end
+function euclidean_geodesic(Y, Ξ, t)
+    n = size(Y, 2)
+    A = Y' * Ξ
+    block = taylor_exp(t * [A -Ξ'*Ξ; Matrix{BigFloat}(I, n, n) A])
+    [Y Ξ] * block[:, 1:n] * taylor_exp(-t * A)
+end
+
+# The nearest points and tangents in `BigFloat`.
+big_point(Y) = (Y = big.(Y); Y / cholesky(Symmetric(Y' * Y)).U)
+big_tangent(Y, Ξ) = (Ξ = big.(Ξ); Ξ - Y * (Y' * Ξ + Ξ' * Y) / 2)
+
+second_derivative(φ) = (h = big(10.0)^-20; (φ(h) - 2 * φ(zero(h)) + φ(-h)) / h^2)
+
+# The matrix of the bilinear form with the quadratic form `q`, by polarisation.
+polarised(q, Ξs) = [(q(a .+ b) - q(a .- b)) / 4 for a in Ξs, b in Ξs]
+
+# A representation's vector as the tangent matrix.
+ambient(pt, ξ) = copy(ξ)
+function ambient(pt::GlobalSection, ξ)
+    [pt.Y.A pt.λ] * Matrix(ξ.D)[:, 1:size(pt.Y.A, 2)]
+end
+
+# A solver of `prob` with the gradient at `x₀`.
+function evaluated(prob, x₀, method, p)
+    solver = init(prob, x₀, method, p; rng = Xoshiro(1))
+    evaluate!!(solver; refresh = false)
+    solver
+end
+# The tangent part of `G`, with norm 1.
+function unit_tangent((; geo, pt), G)
+    ξ = gradient_rep!!(zero_vector(geo, pt), geo, pt, G)
+    scale!!(ξ, geo, inv(riemannian_norm(geo, pt, ξ)))
+end
+# The matrix `⟨Hξᵢ, ξⱼ⟩` of the product of the solver.
+function product_matrix(solver, ξs)
+    (; state, prob, p) = solver
+    (; geo, pt) = state
+    Hξs = [product_at!!(zero_vector(geo, pt), state, prob, ξ, p) for ξ in ξs]
+    [inner(geo, pt, Hξ, ξ) for Hξ in Hξs, ξ in ξs]
+end
+
+@testset "The product and the second derivative along geodesics, $T" for T in REAL_ELTYPES
+    for (M, representation, geodesic) in (
+        (StiefelManifold, Lift(), canonical_geodesic),
+        (StiefelManifold, Lift(; retraction = Geodesic()), canonical_geodesic),
+        (StiefelManifold, Ambient(), canonical_geodesic),
+        (StiefelManifold, EUCLIDEAN, euclidean_geodesic),
+        (GrassmannManifold, Lift(), canonical_geodesic),
+        (GrassmannManifold, Ambient(), canonical_geodesic))
+        Y₀, p, P = trace_point(M, T), trace_data(M, T), trace_data(M, BigFloat)
+        for (prob, bound) in ((TRACE, 64 * eps(T)), (TRACE_DIFFERENCES, 8 * sqrt(eps(T))))
+            solver = evaluated(prob, Y₀, TR(; representation), p)
+            (; pt) = solver.state
+            ξs = [unit_tangent(solver.state, T.(randn(Xoshiro(10 + i), 6, 3))) for i in 1:4]
+            Y = big_point(Y₀.A)
+            function q(Ξ)
+                Ξ = big_tangent(Y, Ξ)
+                second_derivative(t -> trace_value(geodesic(Y, Ξ, t), P))
+            end
+            expected = polarised(q, [big.(ambient(pt, ξ)) for ξ in ξs])
+            H = product_matrix(solver, ξs)
+            @test H isa Matrix{T}
+            @test norm(H - expected) ≤ bound * norm(expected)
+            # conjugate gradients need a symmetric product
+            @test norm(H - H') ≤ bound * norm(H)
+            # the product does not change the iterate or its gradient
+            g = similar(Y₀.A)
+            trace_gradient!(g, Y₀, p)
+            @test solver.state.x.A == Y₀.A && solver.state.g == g
+            @test solver.state.hvp_calls == 4
+            @test solver.state.g_calls == 1 + (prob === TRACE ? 0 : 4)
+        end
+    end
+end
+
+@testset "The product on a tree, $T" for T in REAL_ELTYPES
+    x₀, B = coupled_point(T), coupled_data(T)
+    for (representation, geodesic) in ((Lift(), canonical_geodesic),
+            (Ambient(), canonical_geodesic), (EUCLIDEAN, euclidean_geodesic)),
+        (prob, bound) in ((COUPLED, 64 * eps(T)), (COUPLED_DIFFERENCES, 8 * sqrt(eps(T))))
+
+        solver = evaluated(prob, x₀, TR(; representation), B)
+        (; pt) = solver.state
+        ξs = map(1:4) do i
+            rng = Xoshiro(10 * i)
+            unit_tangent(solver.state,
+                NetworkParameters((Y = T.(randn(rng, 5, 2)), W = T.(randn(rng, 4, 2)),
+                    u = T.(randn(rng, 3)))))
+        end
+        Y, W, u = big_point(x₀.Y.A), big.(x₀.W), big.(x₀.u)
+        function q((Ξ, V, w))
+            Ξ = big_tangent(Y, Ξ)
+            second_derivative(t -> coupled_value(
+                geodesic(Y, Ξ, t), W + t * V, u + t * w, coupled_data(BigFloat)))
+        end
+        expected = polarised(q, [(big.(ambient(pt.Y, ξ.Y)), big.(ξ.W), big.(ξ.u))
+                                 for ξ in ξs])
+        H = product_matrix(solver, ξs)
+        @test H isa Matrix{T}
+        @test norm(H - expected) ≤ bound * norm(expected)
+    end
+end
+
+@testset "The step of the difference has the scale of the tree, $T" for T in REAL_ELTYPES
+    centred = OptimizationProblem(
+        (x, b) -> (sum(abs2, x.u .- b.u) + sum(abs2, x.v .- b.v)) / 2;
+        gradient = (g, x, b) -> (g.u .= x.u .- b.u; g.v .= x.v .- b.v; nothing))
+    for scales in ((1, 3e8), (3e8, 1))
+        b = (u = T(scales[1]) .* T[1, 2], v = T(scales[2]) .* T[2, 1])
+        x₀ = NetworkParameters((u = 3 .* b.u, v = 3 .* b.v))
+        solver = evaluated(centred, x₀, TR(), b)
+        ξ = unit_tangent(solver.state, NetworkParameters((u = T[1, 2], v = T[-1, 1])))
+        Hξ = product_at!!(
+            zero_vector(solver.state.geo, x₀), solver.state, centred, ξ, b)
+        # the Hessian is the identity
+        @test norm(vcat(Hξ.u - ξ.u, Hξ.v - ξ.v)) ≤ 8 * sqrt(eps(T))
+    end
+    # at a point of size N × n the norm is √n, and it does not depend on N
+    Y₀ = rand(Xoshiro(1), StiefelManifold{T}, 4, 2)
+    for representation in (Lift(), Ambient())
+        solver = evaluated(TRACE_DIFFERENCES, Y₀, TR(; representation),
+            (A = zeros(T, 4, 4), N = zeros(T, 2, 2), C = zeros(T, 4, 2)))
+        @test isapprox(GeometricOptimizers._difference_step(solver.state),
+            sqrt(eps(T)) * (1 + sqrt(T(2))); rtol = 16 * eps(T))
+    end
+end
+
+# The angle of a point of size 3 × 1 in the plane of the first two axes.
+circle(M, θ, T) = M(T[cos(big(θ)); sin(big(θ)); 0;;])
+angle_of(Y) = atan(Y.A[2], Y.A[1])
+
+@testset "One step on a circle, $T" for T in REAL_ELTYPES
+    height = OptimizationProblem((Y, p) -> -Y.A[1];
+        gradient = (g, Y, p) -> (g .= 0; g[1] = -1; nothing),
+        hvp = (Hv, Y, v, p) -> (Hv .= 0; nothing))
+    height_differences = OptimizationProblem(height.f; gradient = height.gradient)
+    for (prob, bound) in ((height, 16 * eps(T)), (height_differences, 8 * sqrt(eps(T)))),
+        (representation, arc) in ((Lift(), t -> 2 * atan(t / 2)), (
+            Ambient(), t -> 2 * atan(t / 2)),
+            (EUCLIDEAN, t -> 2 * atan(t / 2)), (Lift(; retraction = Geodesic()), identity))
+        # the step has the length `tan(θ) = 1`, inside the ball and then on its boundary
+        for (θ, radius) in ((big(π) / 4, 10), (3 * big(π) / 4, 1))
+            solver, status = steps(
+                prob, circle(StiefelManifold, θ, T), TR(; radius, representation))
+            @test status.iterations == 1 && status.hvp_calls == 1
+            @test angle_of(solver.state.x) isa T
+            @test abs(angle_of(solver.state.x) - (θ - arc(big(1)))) ≤ bound
+        end
+    end
+
+    square = OptimizationProblem((Y, p) -> -Y.A[1]^2 / 2;
+        gradient = (g, Y, p) -> (g .= 0; g[1] = -Y.A[1]; nothing),
+        hvp = (Hv, Y, v, p) -> (Hv .= 0; Hv[1] = -v[1]; nothing))
+    for representation in (Lift(), Ambient())
+        θ = big(π) / 8
+        solver, _ = steps(
+            square, circle(GrassmannManifold, θ, T), TR(; radius = 10, representation))
+        @test angle_of(solver.state.x) isa T
+        @test abs(angle_of(solver.state.x) - (θ - 2 * atan(big(1) / 4))) ≤ 16 * eps(T)
+    end
+end
+
+# `rayleigh_stiefel` and `rayleigh_grassmann` of the standard test set, with or without the product.
+function rayleigh(M, T, exact)
+    name = M === StiefelManifold ? "rayleigh_stiefel" : "rayleigh_grassmann"
+    (; f, g, x₀) = standard_problem(name)
+    A = T.(STANDARD_M)
+    N = M === StiefelManifold ? Diagonal(T.(STANDARD_WEIGHTS)) : Diagonal(ones(T, 3))
+    F, G = f(T), g(T)
+    hvp = exact ? (Hv, Y, v, p) -> (Hv .= -2 .* (A * v * N); nothing) : nothing
+    OptimizationProblem((Y, p) -> F(vec(Y.A));
+        gradient = (h, Y, p) -> (copyto!(h, G(vec(Y.A))); nothing), hvp),
+    x₀(T)
+end
+
+@testset "Sections, representations and re-orthonormalisation, $T" for T in REAL_ELTYPES
+    for M in (StiefelManifold, GrassmannManifold), exact in (true, false)
+
+        prob, Y₀ = rayleigh(M, T, exact)
+        bound = exact ? 512 * eps(T) : 16 * sqrt(eps(T))
+        function path(representation; seed = 1, kw...)
+            solver, status = steps(
+                prob, Y₀, TR(; representation); n = 5, rng = Xoshiro(seed), kw...)
+            @test solver.state.x isa M{T} && status.iterations == 5
+            @test norm(solver.state.x.A - Y₀.A) > 0.1
+            solver
+        end
+        lift, ambient_path = path(Lift()), path(Ambient())
+        reference = lift.state.x.A
+        @test lift.state.pt.λ != path(Lift(); seed = 2).state.pt.λ
+        @test norm(path(Lift(); seed = 2).state.x.A - reference) ≤ bound
+        @test norm(ambient_path.state.x.A - reference) ≤ bound
+        # the default is `Lift()`, and no transport is read
+        @test path(nothing).state.x.A == reference
+        @test path(Ambient(; transport = ProjectionTransport())).state.x.A ==
+              ambient_path.state.x.A
+        for solver in (lift, ambient_path)
+            again = path(solver.method.representation; reorthonormalize_every = 1)
+            @test norm(again.state.x.A - solver.state.x.A) ≤ bound
+            @test isapprox(again.state.method_state.radius,
+                solver.state.method_state.radius; rtol = bound)
+        end
+    end
+end
+
+@testset "A failed re-orthonormalisation, $T" for T in REAL_ELTYPES
+    # the projected point gives a value that is not finite: the third one
+    for representation in (Lift(), Ambient())
+        values = Ref(0)
+        prob = OptimizationProblem(
+            (Y, p) -> (values[] += 1; values[] == 3 ? T(NaN) : -Y.A[1]);
+            gradient = (g, Y, p) -> (g .= 0; g[1] = -1; nothing),
+            hvp = (Hv, Y, v, p) -> (Hv .= 0; nothing))
+        Y₀ = circle(StiefelManifold, 3 * big(π) / 4, T)
+        radius = T(1) / 4
+        solver, status = steps(
+            prob, Y₀, TR(; radius, representation); reorthonormalize_every = 1)
+        @test status.code === NONFINITE && status.iterations == 0
+        @test solver.state.x isa StiefelManifold{T} && solver.state.x.A == Y₀.A
+        # the accepted step had doubled it
+        @test solver.state.method_state.radius === radius
+        @test step!!(solver).iterations == 1
+        @test solver.state.method_state.radius === 2 * radius
+    end
+end
+
+@testset "A tree of vectors and a vector, $T" for T in REAL_ELTYPES
+    joined(x) = vcat(x.a, x.b)
+    for (hvp, prob) in ((nothing, FC_DIFFERENCES),
+        (
+        (Hv, x, v, s) -> (H = zeros(T, 5);
+            fc_product!(H, joined(x), joined(v), s);
+            Hv.a .= H[1:2];
+            Hv.b .= H[3:5]),
+        FC))
+        split = OptimizationProblem((x, s) -> fc(joined(x), s); hvp,
+            gradient = (g, x, s) -> (G = zeros(T, 5);
+                fc_gradient!(G, joined(x), s);
+                g.a .= G[1:2];
+                g.b .= G[3:5];
+                nothing))
+        x₀ = fc_start(T)
+        # With 2.5, a step meets the boundary after an inner iteration inside it, so the length of the
+        # whole tree enters the boundary test.
+        for radius in (1, 2.5)
+            tree, _ = steps(split, NetworkParameters((a = x₀[1:2], b = x₀[3:5])),
+                TR(; radius), one(T); n = 4)
+            vector, _ = steps(prob, x₀, TR(; radius), one(T); n = 4)
+            @test joined(tree.state.x) isa Vector{T}
+            @test norm(joined(tree.state.x) - vector.state.x) ≤
+                  (hvp === nothing ? 16 * sqrt(eps(T)) : 64 * eps(T)) * norm(x₀)
+            @test tree.state.hvp_calls == vector.state.hvp_calls
+        end
+    end
+    # the entries of all leaves cap the products, as in the first testset of this file
+    rotating = OptimizationProblem((x, p) -> 3 * x.a[1] + 4 * x.b[1];
+        gradient = (g, x, p) -> (g.a[1] = 3; g.b[1] = 4; nothing),
+        hvp = (Hv, x, v, p) -> (Hv.a[1] = v.a[1] + v.b[1];
+            Hv.b[1] = v.b[1] - v.a[1];
+            nothing))
+    solver, status = steps(
+        rotating, NetworkParameters((a = T[0], b = T[0])), TR(; radius = 1e6))
+    @test status.hvp_calls == 2
+end
+
+@testset "What the product receives, $T" for T in REAL_ELTYPES
+    for representation in (Lift(), Lift(; retraction = Geodesic()), Ambient(), EUCLIDEAN),
+        M in (StiefelManifold, GrassmannManifold)
+
+        M === GrassmannManifold && representation === EUCLIDEAN && continue
+        defects = T[]
+        function hvp!(Hv, Y, v, p)
+            @test Y isa M{T} && v isa Matrix{T} && Hv isa Matrix{T}
+            push!(defects, norm(Y.A' * v + v' * Y.A))
+            trace_product!(Hv, Y, v, p)
+        end
+        prob = OptimizationProblem(TRACE.f; gradient = TRACE.gradient, hvp = hvp!)
+        _, status = solve(prob, trace_point(M, T), TR(; representation), trace_data(M, T))
+        @test status.code === SUCCESS
+        @test length(defects) == status.hvp_calls > 3
+        @test maximum(defects) ≤ 64 * eps(T)
+    end
+    for representation in (Lift(), Ambient(), EUCLIDEAN)
+        defects = T[]
+        prob = OptimizationProblem(COUPLED.f; gradient = COUPLED.gradient,
+            hvp = (Hv, x, v, B) -> (push!(defects, norm(x.Y.A' * v.Y + v.Y' * x.Y.A));
+                coupled_product!(Hv, x, v, B)))
+        _, status = solve(prob, coupled_point(T), TR(; representation), coupled_data(T))
+        @test status.code === SUCCESS && length(defects) == status.hvp_calls > 3
+        @test maximum(defects) ≤ 64 * eps(T)
+    end
+    # a tree of plain arrays, also where it is nested
+    nested = OptimizationProblem((x, p) -> sum(abs2, x.a.u) / 2 - x.Y.A[1];
+        gradient = (g, x, p) -> (g.a.u .= x.a.u; g.Y .= 0; g.Y[1] = -1; nothing),
+        hvp = (Hv, x, v, p) -> (
+            @test(v isa NetworkParameters && v.Y isa Matrix{T} && v.a.u isa Vector{T});
+            Hv.a.u .= v.a.u;
+            Hv.Y .= 0;
+            nothing))
+    x₀ = NetworkParameters((a = (u = T[1, 2],), Y = circle(StiefelManifold, 1, T)))
+    x, status = solve(nested, x₀, TR())
+    @test status.code === SUCCESS && status.hvp_calls > 0
+    @test norm(x.a.u) ≤ sqrt(eps(T)) * norm(x₀.a.u) && x.Y.A[1] > 1 - sqrt(eps(T))
+end
+
+@testset "A solve on manifolds and a tree, $T" for T in REAL_ELTYPES
+    for M in (StiefelManifold, GrassmannManifold), exact in (true, false),
+        representation in (Lift(), Ambient())
+        prob, Y₀ = rayleigh(M, T, exact)
+        Y, status = solve(prob, Y₀, TR(; representation))
+        @test Y isa M{T} && status.code === SUCCESS
+        fmin = M === StiefelManifold ? -(3 * 20 + 2 * 19 + 18) : -(20 + 19 + 18)
+        @test abs(status.f - fmin) ≤ 64 * eps(T) * abs(fmin)
+        # a product by a difference costs one gradient
+        refused = status.f_calls - status.iterations - 1
+        @test refused ≥ 0
+        @test status.iterations + 1 ≤
+              status.g_calls - (exact ? 0 : status.hvp_calls) ≤
+              status.iterations + 1 + refused
+    end
+    # the automatic gradient
+    p = trace_data(StiefelManifold, T)
+    Y, status = solve(OptimizationProblem(TRACE.f), trace_point(StiefelManifold, T), TR(), p)
+    @test Y isa StiefelManifold{T} && status.code === SUCCESS && status.hvp_calls > 0
+
+    x, status = solve(COUPLED, coupled_point(T), TR(), coupled_data(T))
+    @test x.Y isa StiefelManifold{T} && status.code === SUCCESS
+    @test status.g_calls ≤ status.f_calls
+end
+
+@testset "A square point, $T" for T in REAL_ELTYPES
+    # the section has no column, and a tangent vector no horizontal part
+    Y₀ = rand(Xoshiro(3), StiefelManifold{T}, 3, 3)
+    C = T[2 1 0; 0 1 -1; 1 0 3]
+    linear = OptimizationProblem((Y, C) -> -sum(C .* Y.A);
+        gradient = (g, Y, C) -> (g .= .-C; nothing), hvp = (Hv, Y, v, C) -> (
+            Hv .= 0; nothing))
+    (lift, _), (matrix, _) = (steps(linear, Y₀, TR(; representation), C; n = 3)
+    for representation in (Lift(), Ambient()))
+    @test lift.state.x isa StiefelManifold{T}
+    @test norm(lift.state.x.A - matrix.state.x.A) ≤ 512 * eps(T)
+    Y, status = solve(linear, Y₀, TR(), C)
+    @test status.code === SUCCESS
+    # a stationary point: `YᵀC` is symmetric
+    @test norm(Y.A' * C - C' * Y.A) ≤ 2 * sqrt(eps(T)) * norm(Y₀.A' * C - C' * Y₀.A)
+    method = TR(; representation = Lift(; retraction = Geodesic()))
+    host, _ = steps(linear, Y₀, method, C)
+    device, _ = steps(linear, StiefelManifold(JLArray(Y₀.A)), method, JLArray(C))
+    @test device.state.x.A isa JLArray{T}
+    @test norm(Array(device.state.x.A) - host.state.x.A) ≤ 512 * eps(T)
+end
+
+@testset "An edit of the iterate keeps the radius, $T" for T in REAL_ELTYPES
+    for representation in (Lift(), Ambient())
+        height = OptimizationProblem((Y, p) -> -Y.A[1];
+            gradient = (g, Y, p) -> (g .= 0; g[1] = -1; nothing),
+            hvp = (Hv, Y, v, p) -> (Hv .= 0; nothing))
+        solver, _ = steps(height, circle(StiefelManifold, 3 * big(π) / 4, T),
+            TR(; radius = 0.25, representation))
+        @test solver.state.method_state.radius === T(0.5)
+        # a point with another frame: the third axis takes the place of the second
+        θ = 3 * big(π) / 4
+        solver.state.x.A .= T[cos(θ), 0, sin(θ)]
+        step!!(solver, nothing)
+        @test abs(atan(solver.state.x.A[3], solver.state.x.A[1]) -
+                  (θ - 2 * atan(big(0.25)))) ≤ 16 * eps(T)
+        @test solver.state.x isa StiefelManifold{T}
+    end
+end
+
+@testset "Inference and memory on manifolds, $T" for T in REAL_ELTYPES
+    for representation in (Lift(), Ambient(), EUCLIDEAN)
+        for (prob, x₀, p) in ((TRACE, trace_point(StiefelManifold, T),
+            trace_data(StiefelManifold, T)),
+            (COUPLED_DIFFERENCES, coupled_point(T), coupled_data(T)))
+            solver = @inferred init(prob, x₀, TR(; representation), p)
+            @inferred step!!(solver)
+        end
+        # the correction forms no N × N matrix, and no other one
+        free = OptimizationProblem(
+            (Y, p) -> sum(Y.A); hvp = (Hv, Y, v, p) -> (Hv .= v; nothing),
+            gradient = (g, Y, p) -> (g .= 1; nothing))
+        solver = evaluated(
+            free, rand(Xoshiro(1), StiefelManifold{T}, 40, 3), TR(; representation), nothing)
+        (; state) = solver
+        v = unit_tangent(state, T.(randn(Xoshiro(2), 40, 3)))
+        Hv = zero_vector(state.geo, state.pt)
+        @test min_allocated(product_at!!, Hv, state, free, v, nothing) == 0
+    end
+end
+
+@testset "Manifolds and trees on a device, $T" for T in REAL_ELTYPES
+    allowscalar(false)
+    device(x::AbstractArray) = JLArray(x)
+    device(Y::StiefelManifold) = StiefelManifold(JLArray(Y.A))
+    device(Y::GrassmannManifold) = GrassmannManifold(JLArray(Y.A))
+    device(x::NamedTuple) = map(device, x)
+    device(x::NetworkParameters) = NetworkParameters(
+        (Y = device(x.Y), Z = device(x.Z), v = device(x.v)))
+    storage(Y) = Y.A
+    storage(x::NetworkParameters) = vcat(vec(x.Y.A), vec(x.Z.A), x.v)
+    S, G = trace_data(StiefelManifold, T), trace_data(GrassmannManifold, T)
+    both = OptimizationProblem(
+        (x, p) -> TRACE.f(x.Y, p.S) + TRACE.f(x.Z, p.G) + dot(x.v, x.v) / 2;
+        gradient = (g, x, p) -> (trace_gradient!(g.Y, x.Y, p.S);
+            trace_gradient!(g.Z, x.Z, p.G);
+            g.v .= x.v;
+            nothing),
+        hvp = (Hv, x, v, p) -> (trace_product!(Hv.Y, x.Y, v.Y, p.S);
+            trace_product!(Hv.Z, x.Z, v.Z, p.G);
+            Hv.v .= v.v;
+            nothing))
+    tree = NetworkParameters((Y = trace_point(StiefelManifold, T),
+        Z = trace_point(GrassmannManifold, T), v = T[1, -2, 3]))
+    method = TR(; representation = Lift(; retraction = Geodesic()))
+    for (prob, x₀, p) in ((TRACE, tree.Y, S), (TRACE_DIFFERENCES, tree.Y, S),
+        (TRACE, tree.Z, G), (both, tree, (; S, G)))
+        host = init(prob, x₀, method, p; rng = Xoshiro(1))
+        solver = init(prob, device(x₀), method, device(p); rng = Xoshiro(1))
+        bound = prob === TRACE_DIFFERENCES ? 16 * sqrt(eps(T)) : 512 * eps(T)
+        for _ in 1:3
+            step!!(host)
+            step!!(solver)
+            @test storage(solver.state.x) isa JLArray{T}
+            @test norm(Array(storage(solver.state.x)) - storage(host.state.x)) ≤ bound
+        end
+        @test norm(storage(host.state.x) - storage(x₀)) > 0.1
+    end
+end
+
+@testset "The representation of the method" begin
+    @test TR().representation === nothing
+    for representation in (nothing, Lift(), Ambient(), EUCLIDEAN)
+        method = TR(; representation)
+        @test method.representation === representation && isbits(method)
+        for T in REAL_ELTYPES
+            core = init(FC, fc_start(T), method, one(T)).method
+            @test core.representation === something(representation, Lift()) && isbits(core)
+        end
+    end
+    for representation in (Cayley(), EuclideanMetric(), :lift)
+        @test_throws r"^ArgumentError: `representation` is a `Representation`" TR(;
+            representation)
+    end
+    @test_throws r"^ArgumentError: `Ambient` on `GrassmannManifold` supports `CanonicalMetric" init(
+        TRACE, trace_point(GrassmannManifold, Float64), TR(; representation = EUCLIDEAN))
+end
+
 @testset "The method" begin
     @test TR() === TR(; radius = 1, max_radius = Inf, inner_iterations = nothing)
     @test (TR().radius, TR().max_radius) === (1.0, Inf)
@@ -594,10 +1067,9 @@ end
 @testset "The refusals, $T" for T in REAL_ELTYPES
     square = OptimizationProblem((x, p) -> sum(abs2, x);
         gradient = (g, x, p) -> (g .= 2 .* x; nothing))
-    for x₀ in (rand(Xoshiro(1), StiefelManifold{T}, 4, 2),
-        rand(Xoshiro(1), GrassmannManifold{T}, 4, 2), NetworkParameters((a = ones(T, 2),)))
-        @test_throws r"^ArgumentError: `RiemannianTrustRegion` optimizes a plain `AbstractArray`, not a" init(
-            square, x₀, TR())
+    for x₀ in (rand(Xoshiro(1), SymplecticStiefelManifold{T}, 6, 4),
+        rand(Xoshiro(1), BiorthogonalManifold{T}, 6, 4))
+        @test_throws r"^ArgumentError: a start is an `AbstractArray`" init(square, x₀, TR())
     end
     @test_throws r"^ArgumentError: `RiemannianTrustRegion` solves an `OptimizationProblem`" Optimizer(
         ones(T, 2), x -> sum(abs2, x); algorithm = TR())

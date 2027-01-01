@@ -18,6 +18,7 @@ using Test
 
 include("../helpers/standard_problems.jl")
 include("../helpers/jlarray_cholesky.jl")
+include("../helpers/curvature_problems.jl")
 
 allowscalar(false)
 
@@ -761,6 +762,109 @@ end
     @test check.passed === true
 end
 
+@testset "check_hvp on manifolds and a tree, $T" for T in REAL_ELTYPES
+    euclidean = Ambient(; metric = EuclideanMetric())
+    # the product `G` of `hvp` with the factor 1.1, and the tangent part of it with the curvature term
+    # of the Euclidean metric, which is the Riemannian Hessian
+    scaled(Hv, Y, v, p) = (trace_product!(Hv, Y, v, p); Hv .*= T(1.1); nothing)
+    function riemannian(Hv, Y, v, p)
+        trace_product!(Hv, Y, v, p)
+        g = similar(Hv)
+        trace_gradient!(g, Y, p)
+        Hv .-= v * (Y.A' * g + g' * Y.A) / 2
+        Hv .= tangent_part(Y, Hv)
+        nothing
+    end
+    for (M, representations) in ((StiefelManifold, (REPRESENTATIONS..., euclidean)),
+            (GrassmannManifold, REPRESENTATIONS)),
+        representation in representations
+
+        Y, p = trace_point(M, T), trace_data(M, T)
+        # the keyword defaults to the product of the problem
+        check = check_hvp(TRACE, Y, p; representation, rng = Xoshiro(7))
+        @test check isa HVPCheck{T} && check.passed === true
+        test_order(check.product, T, 2)
+        @test count(
+            seed -> check_hvp(TRACE, Y, p; representation, rng = Xoshiro(seed)).passed,
+            1:20) == 20
+        # the keyword replaces the product of the problem
+        for hvp in (scaled, riemannian)
+            wrong = check_hvp(TRACE, Y, p; hvp, representation, rng = Xoshiro(7))
+            test_order(wrong.product, T, 0, false)
+            # a multiple of a symmetric product with its curvature term has another asymmetry
+            @test wrong.passed === false
+        end
+        @test check_hvp(TRACE_DIFFERENCES, Y, p; hvp = trace_product!, representation,
+            v = tangent_part(Y, T.(randn(Xoshiro(3), 6, 3))),
+            w = tangent_part(Y, T.(randn(Xoshiro(4), 6, 3)))).passed
+    end
+
+    x, B = coupled_point(T), coupled_data(T)
+    for representation in (REPRESENTATIONS..., euclidean)
+        check = check_hvp(COUPLED, x, B; representation, rng = Xoshiro(7))
+        test_order(check.product, T, 2)
+        @test check.symmetry isa T && check.passed === true
+        # one leaf without its coupling to another one gives a product that is not symmetric
+        for leaf in (:Y, :W, :u)
+            hvp(Hv, x, v, B) = (coupled_product!(Hv, x, v, B);
+                parent_leaf = getproperty(Hv, leaf);
+                parent_leaf .*= 2;
+                nothing)
+            wrong = check_hvp(COUPLED, x, B; hvp, representation, rng = Xoshiro(7))
+            @test wrong.passed === false && wrong.symmetry > sqrt(eps(T))
+        end
+    end
+    # trees of arrays as directions, and a tree without a manifold leaf
+    Y = x.Y
+    v = (Y = tangent_part(Y, ones(T, 5, 2)), W = ones(T, 4, 2), u = zeros(T, 3))
+    containers = Bool[]
+    recording(Hv, x, v, B) = (push!(containers, v isa NetworkParameters);
+        coupled_product!(Hv, x, v, B);
+        nothing)
+    @test check_hvp(COUPLED, x, B; hvp = recording, v, w = NetworkParameters(v)).passed
+    @test containers == [true, true]
+    plain = NetworkParameters((a = (b = x₃(T),), c = d₃(T)))
+    cosines = OptimizationProblem((x, p) -> c(x.a.b, p) + c(x.c, p);
+        gradient = (g, x, p) -> (∇c!(g.a.b, x.a.b, p); ∇c!(g.c, x.c, p)),
+        hvp = (Hv, x, v, p) -> (Hv.a.b .= cosh.(x.a.b) .* v.a.b;
+            Hv.c .= cosh.(x.c) .* v.c;
+            nothing))
+    @test check_hvp(cosines, plain; rng = Xoshiro(7)).passed
+
+    # the symmetry of a product that is not symmetric, against its closed form: the entries of the vector
+    # `(2v₁ + v₂, 2v₂)` in two leaves
+    upper = OptimizationProblem((x, p) -> zero(T);
+        gradient = (g, x, p) -> (g.a .= 2 .* x.a .+ x.b; g.b .= 2 .* x.b; nothing),
+        hvp = (Hv, x, v, p) -> (Hv.a .= 2 .* v.a .+ v.b; Hv.b .= 2 .* v.b; nothing))
+    check = check_hvp(upper, NetworkParameters((a = T[1], b = T[1]));
+        v = (a = T[1], b = T[0]), w = (a = T[0], b = T[1]))
+    @test check.product.passed && check.symmetry ≈ 1 / (2 + sqrt(T(5)))
+    # on a manifold, of the tangent parts with the curvature term
+    Z, p = trace_point(StiefelManifold, T), trace_data(StiefelManifold, T)
+    L = T[i < j for i in 1:6, j in 1:6]
+    skewed(Hv, Y, v, p) = (trace_product!(Hv, Y, v, p); Hv .+= L * v; nothing)
+    a, b = (tangent_part(Z, T.(randn(Xoshiro(seed), 6, 3))) for seed in 3:4)
+    function with_curvature(v)
+        Hv, g = similar(v), similar(v)
+        skewed(Hv, Z, v, p)
+        trace_gradient!(g, Z, p)
+        tangent_part(Z, Hv - v * (Z.A' * g + g' * Z.A) / 2)
+    end
+    Ha, Hb = with_curvature(a), with_curvature(b)
+    @test check_hvp(TRACE, Z, p; hvp = skewed, representation = euclidean, v = a, w = b).symmetry ≈
+          abs(dot(Ha, b) - dot(a, Hb)) / (norm(Ha) * norm(b) + norm(a) * norm(Hb))
+
+    # the symmetry has one gradient more at a manifold point
+    for (x₀, calls) in ((Y, 2 * NSTEPS[T] + 1), (x₃(T), 2 * NSTEPS[T]))
+        g_calls, h_calls = Ref(0), Ref(0)
+        counted = OptimizationProblem((x, p) -> error("the objective is not read");
+            gradient = (g, x, p) -> (g_calls[] += 1; g .= 1; nothing),
+            hvp = (Hv, x, v, p) -> (h_calls[] += 1; Hv .= 0; nothing))
+        @test check_hvp(counted, x₀; rng = Xoshiro(7)).passed
+        @test (g_calls[], h_calls[]) == (calls, 2)
+    end
+end
+
 @testset "evaluations and parameters, $T" for T in REAL_ELTYPES
     n = NSTEPS[T]
     f_calls, g_calls, h_calls, both_calls = Ref(0), Ref(0), Ref(0), Ref(0)
@@ -866,15 +970,29 @@ end
             vector, x; hvp, rtol)
     end
 
-    for point in (Y, Z, tree)
-        @test_throws r"^ArgumentError: `check_hvp` takes a plain `AbstractArray`" check_hvp(
-            matrix, point; hvp)
+    for (prob, point) in ((vector, x), (matrix, Y), (matrix, Z),
+        (OptimizationProblem(tree_objective; gradient = tree_gradient!(1)), tree))
+        needs_product = r"^ArgumentError: `check_hvp` needs an `hvp`, from its keyword or"
+        @test_throws needs_product check_hvp(prob, point)
+        @test_throws needs_product check_hvp(prob, point; hvp = nothing)
+        for bad in (1, (Hv, x, v) -> nothing)
+            @test_throws r"^ArgumentError: `hvp` is not callable as `hvp\(Hv, x, v, p\)`" check_hvp(
+                prob, point; hvp = bad)
+        end
     end
-    @test_throws r"^UndefKeywordError: keyword argument `hvp`" check_hvp(vector, x)
-    for bad in (nothing, 1, (Hv, x, v) -> nothing)
-        @test_throws r"^ArgumentError: `hvp` is not callable as `hvp\(Hv, x, v, p\)`" check_hvp(
-            vector, x; hvp = bad)
+    for (M, P) in ((StiefelManifold, Y), (GrassmannManifold, Z)),
+        representation in REPRESENTATIONS
+
+        @test_throws r"^ArgumentError: the point is off its manifold" check_hvp(
+            matrix, M(T(1.01) .* P.A); hvp, representation)
+        for direction in ((v = P.A,), (w = P.A,))
+            @test_throws r"^ArgumentError: the direction is not tangent" check_hvp(
+                matrix, P; hvp, representation, direction...)
+        end
     end
+    @test_throws r"^ArgumentError: tree keys" check_hvp(
+        OptimizationProblem(tree_objective; gradient = tree_gradient!(1)), tree; hvp,
+        v = (Y = tangent(Y), W = zeros(T, 2, 2)))
 
     for start in (rand(Xoshiro(1), SymplecticStiefelManifold{T}, 6, 4),
         rand(Xoshiro(1), BiorthogonalManifold{T}, 6, 4))
@@ -946,6 +1064,10 @@ end
         check = check_gradient(
             prob, Y; representation = geodesic_lift, rng = Xoshiro(1))
         test_order(check, T, 2)
+        check = check_hvp(prob, Y; representation = geodesic_lift, rng = Xoshiro(1),
+            hvp = (Hv, Y, v, p) -> (Hv .= -2 .* (A * v * weights); nothing))
+        test_order(check.product, T, 2)
+        @test check.passed === true
         check = check_retraction(Y, JLArray(tangent(host));
             representation = geodesic_lift, rng = Xoshiro(1))
         test_order(check.retraction, T, 2)

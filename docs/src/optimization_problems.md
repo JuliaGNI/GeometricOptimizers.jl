@@ -547,11 +547,12 @@ SUCCESS::ReturnCode = 0x00
 
 ## The trust-region method
 
-[`RiemannianTrustRegion`](@ref)`(; radius = 1, max_radius = Inf, inner_iterations = nothing)` minimises a
-quadratic model inside a ball by conjugate gradients, and accepts a step by the ratio of the decrease of `f`
-to that of the model. It takes a plain `AbstractArray` of any shape, also on a device, holds no line search,
-and needs products of the Hessian with a vector in place of the matrix. [The Trust Region](@ref) has its
-options, its limits and its derivation.
+[`RiemannianTrustRegion`](@ref) minimises a quadratic model inside a ball by conjugate gradients, and accepts
+a step by the ratio of the decrease of `f` to that of the model. It takes a plain `AbstractArray` of any
+shape, a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them, also on a device. It holds no line
+search, and needs products of the Hessian with a vector in place of the matrix. [The Trust Region](@ref) has
+its options, its limits and its derivation.
 
 ## Manifold drift and periodic re-orthonormalisation
 

@@ -580,20 +580,26 @@ function check_retraction(x, ξ; representation::Representation = Lift(),
 end
 
 """
-    check_hvp(prob::OptimizationProblem, x, p = nothing; hvp, v = nothing, w = nothing,
-        rng = Random.default_rng(), rtol = eps(T))
+    check_hvp(prob::OptimizationProblem, x, p = nothing; hvp = prob.hvp, v = nothing,
+        w = nothing, representation = Lift(), rng = Random.default_rng(), rtol = eps(T))
 
 Compare the Hessian-vector product `hvp` at `x` with central differences of the gradient of `prob`, test
 its symmetry, and return an [`GeometricOptimizers.HVPCheck`](@ref).
 
-`hvp(Hv, x, v, p)` writes the product of the Hessian at `x` with `v` into `Hv`, and its return value is
-not read. `x` is an `AbstractArray` in `Float32` or `Float64`; a manifold point or a parameter tree raises
-an `ArgumentError`. The check calls `hvp` twice and does not call the objective where the gradient is a
-function.
+`hvp(Hv, x, v, p)` writes the derivative of the Euclidean gradient at `x` along `v` into `Hv`, and its
+return value is not read. `x` is a start of [`init`](@ref CommonSolve.init) in `Float32` or `Float64`. At a
+manifold point `v` is a tangent matrix and the differences run along the retraction; `hvp` adds no term for
+the curvature of the manifold. In a tree, `v` and `Hv` are trees of plain arrays. The check calls `hvp`
+twice and does not call the objective where the gradient is a function. Where neither the keyword nor `prob`
+has an `hvp`, it raises an `ArgumentError`.
 
-- `v`, `w`: arrays of the shape of `x`, whose lengths do not matter. By default they are random. `product`
-  reads the product with `v`, and `symmetry` is
-  ``|⟨Hv, w⟩ - ⟨v, Hw⟩| / (‖Hv‖ ‖w‖ + ‖v‖ ‖Hw‖)``, and 0 where the denominator is 0.
+- `v`, `w`: arrays of the shape of `x`, or trees of arrays with its keys. On a manifold they are tangent
+  matrices. Their lengths do not matter. By default they are random. `product` reads the product with `v`,
+  and `symmetry` is ``|⟨Hv, w⟩ - ⟨v, Hw⟩| / (‖Hv‖ ‖w‖ + ‖v‖ ‖Hw‖)``, and 0 where the denominator is 0. On a
+  manifold `Hv` and `Hw` stand there for the tangent parts of the products with the curvature term, the
+  form that [`RiemannianTrustRegion`](@ref) reads.
+- `representation`: [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), which
+  sets the curve through a manifold point and the metric of the curvature term.
 - `rng`: the source of the random numbers.
 - `rtol`: the relative accuracy of the gradient, `eps(T)` in the element type `T` of `x` by default.
 
@@ -601,41 +607,66 @@ The check takes the gradient as right, so [`GeometricOptimizers.check_gradient`]
 GeometricOptimizers.check_gradient(::OptimizationProblem, ::Any)) comes first.
 """
 function check_hvp(
-        prob::OptimizationProblem, x, p = nothing; hvp::F, v = nothing, w = nothing,
-        rng::AbstractRNG = Random.default_rng(),
+        prob::OptimizationProblem, x, p = nothing; hvp::F = prob.hvp, v = nothing, w = nothing,
+        representation::Representation = Lift(), rng::AbstractRNG = Random.default_rng(),
         rtol::Union{Nothing, Real} = nothing) where {F}
-    x isa Union{Manifold, NetworkParameters} && throw(ArgumentError(
-        "`check_hvp` takes a plain `AbstractArray`, not a $(nameof(typeof(x)))"))
+    hvp === nothing && throw(ArgumentError(
+        "`check_hvp` needs an `hvp`, from its keyword or from the problem"))
     check_start(prob, x)
-    accuracy = _check_rtol(eltype(x), rtol)
-    geo = geometry(x)
-    x₀ = point(geo, x)
-    dv = _direction(geo, x₀, x₀, v, rng)
-    dw = _direction(geo, x₀, x₀, w, rng)
+    accuracy = _check_rtol(_leaf_eltype(x), rtol)
+    geo = geometry(x, representation)
+    pt = point(geo, x, rng)
+    x₀ = _point_view(geo, pt)
+    _check_on_manifold(geo, pt, x₀)
+    dv = _direction(geo, pt, x₀, v, rng)
+    dw = _direction(geo, pt, x₀, w, rng)
+    ξ = _leafwise(_represent, geo, pt, x₀, dv)
 
     Hv, Hw = _nan_gradient(geo, x₀), _nan_gradient(geo, x₀)
-    applicable(hvp, Hv, x₀, dv, p) || throw(ArgumentError(
+    tv, tw = _as_iterate(x₀, dv), _as_iterate(x₀, dw)
+    applicable(hvp, Hv, x₀, tv, p) || throw(ArgumentError(
         "`hvp` is not callable as `hvp(Hv, x, v, p)` for an `x` of the type $(typeof(x₀))"))
-    hvp(Hv, x₀, dv, p)
-    hvp(Hw, x₀, dw, p)
-    normHv = norm(Hv)
+    hvp(Hv, x₀, tv, p)
+    hvp(Hw, x₀, tw, p)
+    normHv = _leaves_norm(geo, Hv)
     ad = prepare_gradient(prob, x₀, p)
-    y = similar(x₀)
+    trial = _alloc_point_like(geo, pt)
     function ∇f(α)
-        _checked_gradient!!(
-            _nan_gradient(geo, x₀), prob, first(retract!!(y, geo, x₀, dv, α)), p, ad)
+        y = _point_view(geo, first(retract!!(trial, geo, pt, ξ, α)))
+        _checked_gradient!!(_nan_gradient(geo, x₀), prob, y, p, ad)
     end
     product = _order_check(accuracy, 2) do h
         G₊, G₋ = ∇f(h), ∇f(-h)
-        norm((G₊ .- G₋) ./ (2 * h) .- Hv), max(norm(G₊), norm(G₋), normHv), h * normHv
+        residual = _leafwise((_, a, b, c) -> (a .- b) ./ (2 * h) .- c, geo, G₊, G₋, Hv)
+        size = max(_leaves_norm(geo, G₊), _leaves_norm(geo, G₋), normHv)
+        _leaves_norm(geo, residual), size, h * normHv
     end
-    HVPCheck(product, _hvp_symmetry(Hv, dv, Hw, dw, normHv))
+    if _has_manifold(geo)
+        G = _checked_gradient!!(_nan_gradient(geo, x₀), prob, x₀, p, ad)
+        Hv, Hw = _tangent_product(geo, x₀, dv, G, Hv), _tangent_product(geo, x₀, dw, G, Hw)
+    end
+    HVPCheck(product, _hvp_symmetry(geo, Hv, dv, Hw, dw))
+end
+
+# The leaves `Ξ` of a direction in the container of the iterate `x`.
+_as_iterate(::NetworkParameters, Ξ) = NetworkParameters(Ξ)
+_as_iterate(x, Ξ) = Ξ
+
+# The Frobenius norm over all leaves.
+_leaves_norm(geo, Z) = _reduce_leaves(hypot, _leafwise((_, A) -> norm(A), geo, Z))
+
+# The tangent part of the product `Hv` with the curvature term. Its Euclidean product with a tangent matrix
+# is the Riemannian Hessian.
+function _tangent_product(geo, x, Ξ, G, Hv)
+    add_curvature!!(Hv, geo, x, Ξ, G, _curvature_scratch(geo))
+    _leafwise((_, a, Z) -> _project(a, Z), geo, x, Hv)
 end
 
 # Relative asymmetry `|⟨Hv, dw⟩ - ⟨dv, Hw⟩| / (‖Hv‖ ‖dw‖ + ‖dv‖ ‖Hw‖)`, scaled so extreme vector norms
 # do not overflow or underflow.
-function _hvp_symmetry(Hv, dv, Hw, dw, normHv)
-    nHw, ndv, ndw = norm(Hw), norm(dv), norm(dw)
+function _hvp_symmetry(geo, Hv, dv, Hw, dw)
+    normHv, nHw = _leaves_norm(geo, Hv), _leaves_norm(geo, Hw)
+    ndv, ndw = _leaves_norm(geo, dv), _leaves_norm(geo, dw)
     sH, sd = max(normHv, nHw), max(ndv, ndw)
     T = typeof(sH)
     if !(isfinite(sH) && isfinite(sd))
@@ -644,6 +675,8 @@ function _hvp_symmetry(Hv, dv, Hw, dw, normHv)
         return zero(T)
     end
     scale = (normHv / sH) * (ndw / sd) + (ndv / sd) * (nHw / sH)
-    asymmetry = abs(dot(Hv ./ sH, dw ./ sd) - dot(dv ./ sd, Hw ./ sH))
+    scaled_dot(H, d) = _reduce_leaves(
+        +, _leafwise((_, a, b) -> dot(a ./ sH, b ./ sd), geo, H, d))
+    asymmetry = abs(scaled_dot(Hv, dw) - scaled_dot(Hw, dv))
     iszero(scale) ? zero(scale) : asymmetry / scale
 end
