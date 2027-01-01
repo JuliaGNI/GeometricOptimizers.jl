@@ -91,8 +91,8 @@ function _schedule(::Type{T}, step_size) where {T}
         "a step-size schedule is an `isbits` callable, because the saved state does not hold it; " *
         "a $(typeof(s)) is not"))
     applicable(s, 1) || throw(ArgumentError(
-        "`step_size` is a number or a callable from the schedule index to the step size, not a " *
-        "$(typeof(s))"))
+        "`step_size` is a number or a callable from the schedule index to the step size, or a rule " *
+        "such as `StochasticPolyak`, not a $(typeof(s))"))
     s
 end
 # A rule is no callable: a step gets its length from the rule after the evaluation of its batch.

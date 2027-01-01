@@ -211,10 +211,9 @@ Set both methods of a composite to the same method to get a counter per leaf wit
 ## Step-size schedules
 
 `step_size` is a number, a rule of the next section, or a schedule: a callable from the schedule index to
-the step size. The index
-is the number of the step, or the third argument of `step!!`, which a loop sets to the epoch.
-[`GeometricOptimizers.epoch_number`](@ref)`(opt)` returns the last one. A schedule is `isbits`, so it
-holds no state: the saved state of a loop does not contain it. Two schedules are in the package.
+the step size. The index is the number of the step, or the third argument of `step!!`, which a loop sets
+to the epoch. [`GeometricOptimizers.epoch_number`](@ref)`(opt)` returns the last one. A schedule is
+`isbits`, so it holds no state: the saved state of a loop does not contain it. Two schedules are in the package.
 [`DecayingStatic`](@ref) decays geometrically, and [`LinearDecay`](@ref) linearly to zero, with an
 optional linear warm-up. A function of the caller is a schedule too:
 
@@ -271,7 +270,7 @@ iterate on a manifold. It gives no value of ``\eta`` in these cases.
 
 A rule finds the step size from the batch of the step, after the evaluation of the loss and its gradient.
 It goes into the same keyword `step_size`. A rule is no schedule: it does not read the index, and
-`step!!` checks and stores an `epoch` as before. Two rules are in the package, and both are opt-in.
+`step!!` checks and stores an `epoch` as with a schedule. Two rules are in the package, and both are opt-in.
 
 [`StochasticPolyak`](@ref)`(; α_max, c = 1/2, f_min = 0)` divides the loss of the batch above `f_min` by the
 squared norm of its gradient. It needs no further evaluation:
@@ -334,18 +333,22 @@ full_loss(opt_a.solver.state.x), status_a.f_calls, status_a.g_calls, status_a.li
 - **A method with memory.** Both rules run with every method of the loop. `StochasticPolyak` reads the
   gradient and not the direction. The search of `StochasticArmijo` lowers the loss of its batch and says
   nothing about the other batches, and with [`Adam`](@ref) a large `α_max` can diverge. One measurement:
-  interpolating least squares ``\lVert A x - y \rVert^2/2`` with 8 unknowns and 20 batches of 4 rows, with
-  entries of a normal distribution, in `Float64`, from ``x = 0``, 100 passes over the batches in a fixed
-  order, and `c = 1/10`. The mean loss of the batches is 8.0 at the start, and after the 2000 steps it is
+  interpolating least squares ``\lVert A x - y \rVert^2/2`` with 8 unknowns and 20 batches of 4 rows, in
+  `Float64`, from ``x = 0``, 100 passes over the batches in a fixed order, and `c = 1/10`. For each seed `k`
+  in `1:100`, `rng = Xoshiro(k)` draws the solution `s = randn(rng, 8)` and then, for each batch,
+  `A = randn(rng, 4, 8)` with `y = A * s`. The table has the smallest and the largest ratio of the mean loss
+  of the batches after the 2000 steps to that at the start, and the number of seeds for which it is above 1:
 
-  | `α_max` | `Adam()` | `GradientMethod()` |
-  |:--|:--|:--|
-  | 0.1 | 0.016 | below 1e-32 |
-  | 1 | 3.2 | below 1e-32 |
-  | 10 | 434 | below 1e-32 |
-  | 100 | 3.8e4 | below 1e-32 |
+  | `α_max` | `Adam()` | above 1 | `GradientMethod()` |
+  |:--|:--|:--|:--|
+  | 0.1 | 6e-7 to 0.02 | 0 | below 1e-31 |
+  | 1 | 3e-4 to 5 | 11 | below 1e-31 |
+  | 10 | 0.04 to 3e2 | 89 | below 1e-31 |
+  | 100 | 1 to 1e5 | 100 | below 1e-31 |
 
-  The numbers hold for this problem and this seed, and not for another loss or a loss without interpolation.
+  The ratio of one seed under `Adam()` depends on the rounding: for `k = 1` and `α_max = 100`, a start moved
+  by 1e-15 in each entry changes it by a factor of more than 100. The numbers do not hold for another
+  loss or a loss without interpolation. `scripts/stochastic_armijo_step_bound.jl` measures them.
 - **The saved state.** `StochasticPolyak` has none. With `StochasticArmijo` the exported state has the key
   `step_size = (; α, linesearch_failures)`, with the start of the next search. An import into an optimizer
   with another kind of step size raises an `ArgumentError`. The rule and its options are not saved.
