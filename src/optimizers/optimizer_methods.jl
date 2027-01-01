@@ -37,6 +37,8 @@ iterate, raises an `ArgumentError`, and so does a `Bool`. An integer is converte
 struct GradientRegularization{T <: AbstractFloat}
     H::T
     function GradientRegularization{T}(H) where {T <: AbstractFloat}
+        isconcretetype(T) || throw(ArgumentError(
+            "the element type of `GradientRegularization` is a concrete `AbstractFloat`, not $T"))
         H isa Real && !(H isa Bool) || throw(ArgumentError(
             "`H` of a `GradientRegularization` is a positive real number, not $(repr(H))"))
         h = convert(T, H)
@@ -79,8 +81,9 @@ a bare [`Manifold`](@ref) has no Riemannian Hessian to build, and for a
 
 The start is an `AbstractVector` on the host. The Hessian is evaluated once per step, at the iterate: by
 the keyword `hessian` of the [`OptimizationProblem`](@ref) where it has one, and by `AutoForwardDiff`
-otherwise. Without a `hessian`, `f` must accept dual numbers, also where the problem has a `gradient`. A
-Hessian that is not finite ends the solve with [`GeometricOptimizers.NONFINITE`](@ref).
+otherwise. Without a `hessian`, `f` must accept dual numbers, also where the problem has a `gradient`. Where
+the Hessian of a step is not finite, the solve ends with [`GeometricOptimizers.NONFINITE`](@ref); a solve
+whose start meets the gradient test takes no step and ends with [`GeometricOptimizers.SUCCESS`](@ref).
 
 `modification` selects the direction:
 
@@ -1317,6 +1320,9 @@ function Base.show(io::IO, alg::FactoredStiefelAdam)
         ", metric = ", alg.metric, ", transport = ", alg.transport)
     _show_core_options(io, alg, true)
     print(io, ")")
+end
+function Base.show(io::IO, mod::GradientRegularization)
+    print(io, GradientRegularization, "(; H = ", repr(mod.H), ")")
 end
 function Base.show(io::IO, alg::Newton)
     print(io, "Newton")

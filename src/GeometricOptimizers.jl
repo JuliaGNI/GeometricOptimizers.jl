@@ -70,9 +70,9 @@ using GeometricSolvers: GeometricSolvers
 using KernelAbstractions: KernelAbstractions, @index, @kernel, CPU
 using Random: Random, AbstractRNG, rand!, randn!
 using LinearAlgebra: Adjoint, Transpose, qr, norm, I, mul!, rmul!, dot
-using LinearAlgebra: cholesky, issuccess, Symmetric
-using LinearAlgebra: Hermitian, eigen
-using LinearAlgebra: bunchkaufman, diagind, ldiv!
+using LinearAlgebra: cholesky, cholesky!, issuccess, Symmetric
+using LinearAlgebra: Hermitian, eigen, eigen!
+using LinearAlgebra: bunchkaufman!, diagind, ldiv!
 import LinearAlgebra
 import ChainRulesCore
 using ChainRulesCore: ProjectTo
