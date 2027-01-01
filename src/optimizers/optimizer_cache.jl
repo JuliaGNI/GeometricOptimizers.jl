@@ -57,8 +57,8 @@ parameter set. [`OptimizerStatus`](@ref) reports it as `rg`, and the gradient st
 
 It is the same number for every method. [`latest_gradient`](@ref) holds the gradient in the form the
 method takes it, see [`GeometricOptimizers.gradient_rep!`](@ref), and on a
-[`SymplecticStiefelManifold`](@ref) those forms have different norms, so a norm of that array would
-stop each method at a different point. On a vector, a [`StiefelManifold`](@ref) and a
+[`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref) those forms have different
+norms, so a norm of that array would stop each method at a different point. On a vector, a [`StiefelManifold`](@ref) and a
 [`GrassmannManifold`](@ref) every form is [`global_rep`](@ref) of ``\Delta``, whose norm over its free
 parameters is the Riemannian one.
 """

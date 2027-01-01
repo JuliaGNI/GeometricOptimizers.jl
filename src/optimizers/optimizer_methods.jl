@@ -23,23 +23,116 @@ const DEFAULT_LEARNING_RATE = 1.0e-3
 const DEFAULT_WEIGHT_DECAY = 1.0e-2
 
 @doc raw"""
-    Newton
+    GradientRegularization(; H)
 
-Newton's method: the direction solves ``\nabla^2f(x)\delta = -\nabla{}f(x)`` with the exact Hessian,
-which [`SimpleSolvers.HessianAutodiff`](@extref) supplies.
+The `modification` of [`Newton`](@ref) that solves
+``(\nabla^2f(x) + \lambda{}I)s = -\nabla{}f(x)`` with ``\lambda = \sqrt{H\|\nabla{}f(x)\|_2}`` and takes
+the unit step, without a line search [mishchenko2023regularized, doikov2024superuniversal](@cite).
+
+`H` is fixed during a solve and has no default, because it scales with the objective: for a convex `f`
+with bounded sublevel sets whose Hessian has the Lipschitz constant ``L``, the method converges globally
+for ``H \geq L/2``. An `H` that is not positive and finite, in its own type or in the element type of the
+iterate, raises an `ArgumentError`, and so does a `Bool`. An integer is converted to floating point.
+"""
+struct GradientRegularization{T <: AbstractFloat}
+    H::T
+    function GradientRegularization{T}(H) where {T <: AbstractFloat}
+        isconcretetype(T) || throw(ArgumentError(
+            "the element type of `GradientRegularization` is a concrete `AbstractFloat`, not $T"))
+        H isa Real && !(H isa Bool) || throw(ArgumentError(
+            "`H` of a `GradientRegularization` is a positive real number, not $(repr(H))"))
+        h = convert(T, H)
+        isfinite(h) && h > 0 || throw(ArgumentError(
+            "`H` of a `GradientRegularization` is positive and finite in $T, got $H"))
+        new{T}(h)
+    end
+end
+function GradientRegularization(; H)
+    T = H isa Real ? typeof(float(H)) : Float64
+    GradientRegularization{T}(H)
+end
+
+@doc raw"""
+    SpectralModification()
+
+The `modification` of [`Newton`](@ref) that replaces each eigenvalue ``\lambda_i`` of the Hessian by
+``\max(|\lambda_i|, \sqrt{\varepsilon}\max_j|\lambda_j|)`` with the machine epsilon ``\varepsilon`` of the
+element type. The modified Hessian is positive definite, so the direction descends also where the Hessian
+is indefinite. A zero Hessian gives the direction ``-\nabla{}f(x)``.
+
+It runs in `Float32` and `Float64` only, the element types of the eigenvalue decomposition of LAPACK.
+"""
+struct SpectralModification end
+
+@doc raw"""
+    Newton(; linesearch = nothing, modification = nothing)
+
+Newton's method: the direction solves ``\nabla^2f(x)\delta = -\nabla{}f(x)`` with the exact Hessian.
 
 Unlike [`BFGS`](@ref) and [`DFP`](@ref) this needs no approximation to build up, so it converges in
 few iterations, but it also inherits the Hessian's indefiniteness: where ``\nabla^2f`` is not positive
-definite the direction ascends, and [`ensure_descent!`](@ref) substitutes the steepest-descent
-direction for it.
+definite the direction can ascend, and the steepest-descent direction then replaces it.
 
 Runs on an `AbstractVector` and on nothing else. The exact Hessian is what makes it Newton's method:
 a bare [`Manifold`](@ref) has no Riemannian Hessian to build, and for a
 [`NeuralNetworkParameters.NetworkParameters`](@extref) the Hessian is not built over the flattening.
-Both are rejected at [`Optimizer`](@ref) and [`OptimizerState`](@ref) construction with a message
-saying so. [`BFGS`](@ref) and [`DFP`](@ref) take all three.
+
+# In a solve of an `OptimizationProblem`
+
+The start is an `AbstractVector` on the host. The Hessian is evaluated once per step, at the iterate: by
+the keyword `hessian` of the [`OptimizationProblem`](@ref) where it has one, and by `AutoForwardDiff`
+otherwise. Without a `hessian`, `f` must accept dual numbers, also where the problem has a `gradient`. Where
+the Hessian of a step is not finite, the solve ends with [`GeometricOptimizers.NONFINITE`](@ref); a solve
+whose start meets the gradient test takes no step and ends with [`GeometricOptimizers.SUCCESS`](@ref).
+
+`modification` selects the direction:
+
+- `nothing`: the solution of the Newton equation where it descends, ``\nabla{}f(x)^T\delta < 0``, and
+  ``-\nabla{}f(x)`` elsewhere, as for a singular Hessian. An indefinite Hessian whose solution descends
+  keeps it.
+- [`GeometricOptimizers.SpectralModification`](@ref)`()`: the Hessian with the absolute values of its
+  eigenvalues, bounded away from zero.
+- [`GeometricOptimizers.GradientRegularization`](@ref)`(; H)`: the Hessian shifted by
+  ``\sqrt{H\|\nabla{}f(x)\|_2}``, and the unit step. Where the shifted Hessian is not positive definite,
+  or the value at the unit step is above ``f(x) + 4\varepsilon|f(x)|``, the assumptions of the method do
+  not hold; the solve then ends with [`GeometricOptimizers.LINESEARCH_FAILED`](@ref) at the iterate.
+
+For a strongly convex `f` with a Lipschitz continuous Hessian, the first two converge locally
+quadratically where the line search accepts the unit step, the second one only where no eigenvalue is
+raised to its lower bound, and the third one superlinearly with the order 3/2. For a convex `f` with
+bounded sublevel sets whose Hessian has the Lipschitz constant ``2H``, the third one converges globally
+with ``f(x_k) - \min f = O(1/k^2)`` [mishchenko2023regularized](@cite).
+
+`linesearch` is a line search of GeometricSolvers, whose numbers the solve converts to the element type of
+its iterate, and `nothing` stands for `StrongWolfe(; approximate = true)`. Any other object raises an
+`ArgumentError`, and so does a line search beside a `GradientRegularization`, which takes none.
+
+# In an `Optimizer`
+
+[`SimpleSolvers.HessianAutodiff`](@extref) supplies the Hessian, and [`ensure_descent!`](@ref) replaces a
+direction that does not descend. [`Optimizer`](@ref) takes a line search of its own, so it refuses a
+`Newton` that holds either option. It rejects a manifold point or a parameter set at construction, as
+[`OptimizerState`](@ref) does; [`BFGS`](@ref) and [`DFP`](@ref) take all three.
 """
-struct Newton <: OptimizerMethod end
+struct Newton{
+    L <: Union{Nothing, GeometricSolvers.LineSearch},
+    M <: Union{Nothing, GradientRegularization, SpectralModification}
+} <: OptimizerMethod
+    linesearch::L
+    modification::M
+    function Newton(; linesearch = nothing, modification = nothing)
+        _check_core_linesearch(linesearch)
+        modification isa Union{Nothing, GradientRegularization, SpectralModification} ||
+            throw(ArgumentError(
+                "`modification` is a `GradientRegularization(; H)` or a " *
+                "`SpectralModification()`, not a $(typeof(modification))"))
+        modification isa GradientRegularization && linesearch !== nothing &&
+            throw(ArgumentError(
+                "a `Newton` with a `GradientRegularization` takes the unit step and no " *
+                "`linesearch`, got $linesearch"))
+        new{typeof(linesearch), typeof(modification)}(linesearch, modification)
+    end
+end
 
 function Hessian(::Newton, ForOBJ::Union{Callable, OptimizerProblem}, x::AbstractVector)
     HessianAutodiff(ForOBJ, x)
@@ -289,7 +382,9 @@ numbers the solve converts to the element type of its iterate, and `nothing` sta
 [`GeometricOptimizers.Ambient`](@ref), which holds no section. In exact arithmetic the iterates on a
 [`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref) do not depend on the section, and
 `Lift(; retraction = Cayley())` and
-`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones.
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones. A start that
+holds a [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) with `Ambient` raises an
+`ArgumentError`.
 
 On arrays, [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) the pairs are tangent vectors, with
 the metric as their inner product, and ``M = I``. A rejected pair changes neither the memory nor
@@ -315,7 +410,10 @@ not from a linear solver:
 - `initial = :scaled`: ``M`` is the metric at the iterate, and ``\theta`` comes from the newest pair as
   above, with ``M`` at the new point of that pair.
 - `initial = :bfgs`: ``\theta = 1``, and ``M`` is the metric at the start of the step that gave the first
-  pair after the memory was last empty. The solve holds a copy of that point.
+  pair after the memory was last empty. The solve holds a copy of that point. For the first pair, `BFGS`
+  and `DFP` also require a finite ``\gamma^TM^{-1}\gamma > 0`` with the ``M`` at the start of its step.
+  `LBFGS(; initial = :bfgs)` tests each pair with ``M`` at the new point only. The two can differ at a
+  point that is so ill-conditioned that round-off decides the sign.
 
 The iterates do not depend on the section in exact arithmetic. The transport changes the inner product,
 and the theorem of [huang2018riemannian](@cite) assumes that it does not. With `Cayley` the Wolfe
@@ -728,10 +826,10 @@ In a solve of an [`OptimizationProblem`](@ref), `ScalarMomentAdam` runs on plain
 `Ambient(; transport = RotationTransport())`, which holds no ``N \times N`` [`GlobalSection`](@ref).
 It also runs on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), where
 `nothing` stands for `Lift()` and `Ambient` is refused. On a tree, `nothing` is resolved for each leaf,
-and a given representation holds for all leaves. `α_max` is a finite positive number, which additionally caps the step length by
-`α_max / (riemannian_norm(geo, pt, ξ) + δ)`, or `nothing`, the default, for no cap. The iterates do
-not depend on the section chosen for `Lift` in exact arithmetic, on any of the four manifolds. On
-[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
+and a given representation holds for all leaves. `α_max` is a finite positive number, which
+additionally caps the step length by `α_max / (riemannian_norm(geo, pt, ξ) + δ)`, or `nothing`, the
+default, for no cap. The iterates do not depend on the section chosen for `Lift` in exact arithmetic, on
+any of the four manifolds. On [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees with
 `Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse a
 `ScalarMomentAdam` with non-`nothing` `α_max`, `linesearch` or `representation`.
@@ -855,7 +953,8 @@ In a solve of an [`OptimizationProblem`](@ref), `linesearch = nothing` stands fo
 [`GeometricOptimizers.Lift`](@ref)`()`. [`GeometricOptimizers.Ambient`](@ref) is refused on
 manifolds with an `ArgumentError`, and the iterates on manifolds depend on the section as in
 [`Adam`](@ref). A [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) in the start is
-refused too: neither is compact, so ``\|x\|^2`` is not constant there. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse an
+refused too: neither is compact, so ``\|x\|^2`` is not constant there. [`Optimizer`](@ref) and
+[`TrainingOptimizer`](@ref)`(x; …)` refuse an
 `AdamWithEuclideanDecay` with non-`nothing` `linesearch` or `representation`.
 """
 struct AdamWithEuclideanDecay{
@@ -1170,7 +1269,7 @@ const AdamFamily = Union{
 The methods whose `update!` needs the *method* rather than a
 [`SimpleSolvers.Hessian`](@extref), because they carry state of their own out of which the
 direction is built — a momentum or a pair of moments. The (quasi-)Newton methods are the
-complement: their direction comes from the Hessian and the method object holds nothing.
+complement: their direction comes from the Hessian and the method object carries no state.
 
 [`GradientMethod`](@ref) has no Hessian *and* no state; with these methods it forms the
 [`FirstOrderMethod`](@ref)s, whose `update!` takes the method. The three members of
@@ -1380,6 +1479,13 @@ function change_precision(::Type, method::Union{GradientMethod, QuasiNewtonOptim
     _check_old_core_fields(method)
     method
 end
+function change_precision(::Type, method::Newton)
+    _check_old_core_fields(method)
+    method.modification === nothing || throw(ArgumentError(
+        "the modification in a `Newton` belongs to the solve of an `OptimizationProblem`; " *
+        "`Optimizer` and `TrainingOptimizer` do not accept one"))
+    method
+end
 function change_precision(::Type{T}, m::MomentumMethod) where {T}
     _check_old_core_fields(m)
     MomentumMethod{T}(m.α)
@@ -1464,7 +1570,19 @@ function Base.show(io::IO, alg::FactoredStiefelAdam)
     _show_core_options(io, alg, true)
     print(io, ")")
 end
-Base.show(io::IO, alg::Newton) = print(io, "Newton")
+function Base.show(io::IO, mod::GradientRegularization)
+    print(io, GradientRegularization, "(; H = ", repr(mod.H), ")")
+end
+function Base.show(io::IO, alg::Newton)
+    print(io, "Newton")
+    alg.linesearch === nothing && alg.modification === nothing && return nothing
+    print(io, "(")
+    _show_core_options(io, alg, false)
+    if alg.modification !== nothing
+        print(io, alg.linesearch === nothing ? "; " : ", ", "modification = ", alg.modification)
+    end
+    print(io, ")")
+end
 function Base.show(io::IO, alg::Union{BFGS, DFP})
     print(io, nameof(typeof(alg)))
     alg.linesearch === nothing && alg.representation === nothing && return nothing
