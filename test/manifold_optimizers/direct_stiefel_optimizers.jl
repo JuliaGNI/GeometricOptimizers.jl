@@ -211,6 +211,24 @@ end
               (ArgumentError, "α_max must be positive")
         @test refuses(() -> method(; α_max = bad), HYPERPARAMETER_GUARD)
     end
+    # a `Bool` is no coefficient, also where its value is in the range
+    for b in (false, true)
+        refusal(name) = (ArgumentError, "$(name) must be a real number, not a Bool ($(b))")
+        @test message(() -> DirectMomentum(; α = b)) == refusal("α")
+        for method in (DirectScalarMomentAdam, FactoredStiefelAdam)
+            @test message(() -> method(; β₁ = b)) == refusal("β₁")
+            @test message(() -> method(; β₂ = b)) == refusal("β₂")
+            @test message(() -> method(; δ = b)) == refusal("δ")
+            @test message(() -> method(; α_max = b)) == refusal("α_max")
+        end
+        for T in REAL_ELTYPES
+            @test message(() -> DirectMomentum{T}(
+                b, CanonicalMetric(), ProjectionTransport())) == refusal("α")
+            @test message(() -> DirectScalarMomentAdam{T}(
+                T(0.9), T(0.99), T(1e-8), b, CanonicalMetric(), ProjectionTransport())) ==
+                  refusal("α_max")
+        end
+    end
     # the edges of the ranges are accepted
     @test DirectMomentum(; α = 0).α === 0.0
     @test FactoredStiefelAdam(; β₁ = 0, β₂ = 0).β₂ === 0.0
@@ -439,6 +457,23 @@ const TRANSPORTS = (ProjectionTransport(), DifferentiatedCayleyTransport())
             @test norm(Δ + expected) ≤ 8 * eps(T) * norm(expected)
         end
     end
+end
+
+# `δ = Inf` makes the direction zero, and `α_max = Inf` switches the cap off, so both together are the
+# zero step that `δ = Inf` gives with a finite cap.
+@testset "δ = Inf and α_max = Inf together are a zero step, $T" for T in REAL_ELTYPES,
+    method in (DirectScalarMomentAdam, FactoredStiefelAdam)
+
+    Y₀ = rand(Random.Xoshiro(23), StiefelManifold{T}, 8, 3)
+    G = T.(randn(Random.Xoshiro(24), 8, 3))
+    Y_capped, Y_uncapped = map((1.0, Inf)) do α_max
+        Y = StiefelManifold(copy(Y₀.A))
+        opt = TrainingOptimizer(Y; algorithm = method(; δ = Inf, α_max), linesearch = T(0.1))
+        foreach(_ -> optimization_step!(Y, opt, G), 1:2)
+        Y.A
+    end
+    @test Y_uncapped == Y_capped
+    @test norm(Y_uncapped - Y₀.A) ≤ 8 * eps(T) * norm(Y₀.A)
 end
 
 # `DirectMomentum` has no cap, and a finite gradient of a norm above about `√floatmax(T)` gives a
