@@ -334,11 +334,13 @@ end
 end
 
 @testset "The printed form of a method evaluates to an equal method, $T" for T in REAL_ELTYPES
-    # Evaluate in a fresh module with only public exports visible so missing module qualification
-    # on unexported types (`Lift`, `Ambient`, exponential algorithms) is caught.
+    # Evaluate in a fresh module with only public exports visible (plus the `GeometricSolvers`
+    # module binding) so missing module qualification on unexported types (`Lift`, `Ambient`,
+    # exponential algorithms) is caught.
     mod = Module()
-    Core.eval(mod, :(using GeometricOptimizers, GeometricSolvers))
-    roundtrip(x) = Core.eval(mod, Meta.parse(repr(x)))
+    Core.eval(mod, :(using GeometricOptimizers))
+    Core.eval(mod, :(using GeometricOptimizers: GeometricSolvers))
+    roundtrip(x) = Core.eval(mod, Meta.parse(repr(x; context = :module => mod)))
 
     retractions = (
         Cayley(), Geodesic(), Geodesic(GeometricOptimizers.ScaledSquaring(T(0.25))),
