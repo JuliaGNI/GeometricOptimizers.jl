@@ -282,8 +282,8 @@ stopping.checks, loss(opt_h.solver.state.x, held_out) == stopping.best
 counters as a `NamedTuple` of host `Array`s and numbers. The caller writes it to a file in a format of
 its choice. [`GeometricOptimizers.import_state!!`](@ref)`(opt, s)` reads it into an optimizer that the
 caller built from the same problem, method and schedule, and with a start of the same shape. On the same
-machine and the same versions of the packages, the steps after it equal those of the first optimizer bit
-for bit:
+machine and the same versions of the packages, every accepted step and all subsequent steps after it
+equal those of the first optimizer bit for bit:
 
 ```@example training_loop
 state = GeometricOptimizers.export_state(opt)
@@ -299,9 +299,9 @@ restored.solver.state.x == opt.solver.state.x
 The state does not contain the method and its coefficients, the schedule, the random number generator or
 a [`HeldOutStopping`](@ref). If the caller later edits a leaf in [`GeometricOptimizers.Lift`](@ref),
 matching continuation also requires matching `rng` state. [`GeometricOptimizers.import_state!!`](@ref)
-resets `stepnorm` to zero, so an immediately following `NONFINITE` batch reports `stepnorm = 0` while
-every accepted step and all subsequent steps match bit for bit. An import refuses a state with another
-layout, but not one of another method with the same layout, as [`Adam`](@ref) and
+resets `stepnorm` to zero, so any `NONFINITE` batch before the next accepted step reports
+`stepnorm = 0`, while every accepted step and all subsequent steps match bit for bit. An import refuses
+a state with another layout, but not one of another method with the same layout, as [`Adam`](@ref) and
 [`AdamWithEuclideanDecay`](@ref) have.
 
 ## Reference

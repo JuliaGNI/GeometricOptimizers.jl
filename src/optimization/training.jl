@@ -275,7 +275,8 @@ and `drift` to the step. The code is `MAXITERS`, also at a zero gradient, becaus
 test. Where the value, the gradient or the new point is not finite, the code is `NONFINITE`, and the
 iterate, the state of the method, `iterations` and the epoch stay as they were; the next batch continues
 from there. They also stay where the objective throws. In a status with the code `NONFINITE`, `stepnorm`
-is that of the last step taken, and `drift` that of the iterate.
+is that of the last step taken (or zero after [`GeometricOptimizers.import_state!!`](@ref) until the
+next accepted step), and `drift` that of the iterate.
 
 An `epoch` below 1, a schedule that gives no finite nonnegative number, and a `p` of another type than
 that of the constructor raise an `ArgumentError` before the evaluation. The caller may edit the iterate
