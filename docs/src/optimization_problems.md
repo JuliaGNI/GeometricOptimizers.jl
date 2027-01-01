@@ -350,7 +350,8 @@ evaluate at a trial and in what they can decide:
   accepts a step by its slope where the change of the value is within its rounding error. With a
   `value_and_gradient` it takes both at every trial.
 
-`status.linesearch_failures` counts the searches that did not reach their own condition.
+`status.linesearch_failures` counts the searches that did not reach their own condition, and a refused
+unit step of a [`GeometricOptimizers.GradientRegularization`](@ref).
 
 ## Reference
 
