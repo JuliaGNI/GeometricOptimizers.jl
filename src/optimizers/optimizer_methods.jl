@@ -80,7 +80,7 @@ be much too short, and the small `c₂` makes the search lengthen them.
 coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](@ref) raises an
 `ArgumentError`.
 
-The secant pairs, the restart, the direction that does not descend and the memory follow the rules of
+The secant pairs, the memory, the restart and the test that keeps ``Q`` follow the rules of
 [`BFGS`](@ref), and the update also needs ``\gamma^TQ\gamma > 0``. The manual page
 [Optimization Problems](@ref) derives the formulas.
 
@@ -150,9 +150,10 @@ coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](
 - The first step is ``-\nabla{}f``, with ``Q = I``. The solve holds one ``d\times{}d`` matrix for ``d``
   intrinsic coordinates.
 - A pair is used only where ``\delta^T\gamma > 10^{-8}\|\delta\|\|\gamma\|``.
-- Where ``-Q\nabla{}f`` does not descend, the step uses ``-\nabla{}f`` and sets ``Q = I``. The next pair
-  in use then updates ``\theta{}I`` in place of ``I``, with
-  ``\theta = \delta^T\gamma / \gamma^T\gamma``.
+- ``Q`` stays where ``g^TQg \geq \epsilon\|Q\|_F\|g\|^2``, with ``g = \nabla{}f`` and the machine
+  precision ``\epsilon``. Below that bound round-off can decide the direction, and the step sets
+  ``Q = I`` and uses ``-\nabla{}f``. The next pair in use then updates ``\theta{}I`` in place of ``I``,
+  with ``\theta = \delta^T\gamma / \gamma^T\gamma``. A zero gradient keeps ``Q``.
 - Where a line search along another direction than ``-\nabla{}f`` fails, ``Q`` becomes ``I`` and the step
   searches once more, along ``-\nabla{}f``.
 - A change of a manifold leaf of the iterate by the caller resets ``Q``. A change of the parameters

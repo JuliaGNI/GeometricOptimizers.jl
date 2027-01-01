@@ -118,7 +118,8 @@ end
 Per-solve state of [`BFGS`](@ref) and [`DFP`](@ref) on the solve core: the approximate inverse Hessian
 `Q`, a `d × d` matrix in the `d` intrinsic coordinates of the iterate, and three vectors of length `d`
 for the update. `steepest` says whether the current direction is the negative gradient. `scale_due` says
-that `Q = I` replaced a matrix whose direction did not descend, and that the next pair in use scales it.
+that `Q = I` replaced a matrix whose direction round-off can decide, and that the next pair in use
+scales it.
 """
 mutable struct DenseMethodState{MT <: AbstractMatrix, VT <: AbstractVector}
     const Q::MT
@@ -162,14 +163,17 @@ function _copy_method_state!!(dest::DenseMethodState, src::DenseMethodState)
 end
 
 # In exact arithmetic the updates keep `Q` positive definite. Round-off can give it a negative eigenvalue
-# where its entries differ by more than the precision, and later updates can keep that eigenvalue. So a
-# direction that does not descend replaces `Q`. The matrix `I` has no relation to the scale of the
-# objective, so the next pair in use scales it.
+# where its entries differ by more than the precision, and later updates can keep that eigenvalue. Below
+# the bound of the test the round-off of the entries of `Q` hides the sign of `yᵀQy`, so the step
+# replaces a matrix whose direction round-off can decide. A zero gradient meets the bound and keeps `Q`,
+# and a `NaN` fails it. The matrix `I` has no relation to the scale of the objective, so the next pair in
+# use scales it.
 function direction!!(state, ::Union{BFGS, DFP})
     (; Q, y, Qy) = ms = state.method_state
     _pack!(y, 0, _grad_rep_tmp!!(state.geo, state.pt, state.g))
     mul!(Qy, Q, y)
-    if !(dot(y, Qy) > 0)
+    # `norm(y)^2` can overflow where `yᵀQy` does not
+    if !(dot(y, Qy) ≥ eps(eltype(Q)) * norm(Q) * norm(y) * norm(y))
         _set_identity!(Q)
         ms.scale_due = true
         return _steepest_direction!!(state)
@@ -308,13 +312,14 @@ function update_method!!(state, method::LBFGS, α, step, prev_pt, prev_g)
     j = _pair_index(ms, -1)
     S[j] = scale!!(copy!!(S[j], geo, state.ξ), geo, α)
     Y[j] = gradient_rep!!(Y[j], geo, prev_pt, prev_g)
-    prev_gnorm = riemannian_norm(geo, prev_pt, Y[j])
     S[j] = transport!!(S[j], geo, prev_pt, step, pt)
     Y[j] = transport!!(Y[j], geo, prev_pt, step, pt)
     Y[j] = axpby!!(Y[j], geo, one(α), _grad_rep_tmp!!(geo, pt, state.g), -one(α))
     sy, usable = _pair_curvature(geo, pt, S[j], Y[j])
     usable || return state
-    isometric || _is_cautious(sy, riemannian_norm(geo, pt, S[j]), prev_gnorm) ||
+    isometric ||
+        _is_cautious(sy, riemannian_norm(geo, pt, S[j]),
+            _riemannian_gradient_norm(geo, prev_pt, prev_g)) ||
         return state
     ρ[j] = inv(sy)
     ms.newest = j

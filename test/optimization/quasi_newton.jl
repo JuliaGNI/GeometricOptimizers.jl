@@ -29,6 +29,10 @@ end
 const CALLED = OptimizationProblem(_called_f; gradient = _called_g!)
 start(f, g, x₀, method; kw...) = init(CALLED, x₀, method, Function[f, g]; kw...)
 run_solve(f, g, x₀, method; kw...) = solve(CALLED, x₀, method, Function[f, g]; kw...)
+# `p (x₁² + 3x₂²)/2` and its gradient, as parameters of `CALLED`.
+function weighted(p)
+    Function[x -> p * (x[1] ^ 2 + 3 * x[2] ^ 2) / 2, x -> [p * x[1], 3 * p * x[2]]]
+end
 
 fixed(α) = GeometricSolvers.Static(α)
 const ALL = (BFGS, DFP, LBFGS)
@@ -222,11 +226,7 @@ end
 
 @testset "A change of one manifold leaf empties the whole memory, $T" for T in REAL_ELTYPES
     f, g = tree(T), tree_gradient(T)
-    function tree_solver(x, method)
-        prob = OptimizationProblem((x, p) -> f(flat_storage(x));
-            gradient = (h, x, p) -> (store_gradient!(h, g(flat_storage(x))); nothing))
-        init(prob, x, method; g_reltol = 0, rng = Xoshiro(3))
-    end
+    tree_solver(x, method) = start(f, g, x, method; g_reltol = 0, rng = Xoshiro(3))
     x₀ = standard_problem("tree").x₀(T)
     lift, ambient = Lift(), Ambient()
     for (M, representation) in ((BFGS, lift), (DFP, lift), (LBFGS, lift), (LBFGS, ambient))
@@ -324,7 +324,7 @@ sphere_start(::Type{T}) where {T} = StiefelManifold(reshape(T[1, 2, 2] ./ 3, 3, 
     old = old_iterate(steep, steep_g, T[1, 1], LBFGS(), 0.25, 3)
     @test x isa Vector{T}
     @test isapprox(x[2], old[2]; rtol = 64 * eps(T))
-    @test isapprox(x[2], T(-1.10937); atol = 1e-5)
+    @test isapprox(x[2], T(-1.109375); atol = 1e-5)
     # a stored pair keeps its `ρ`, whatever its curvature at the new point
     Y₀ = sphere_start(T)
     for transport in (RotationTransport(), ProjectionTransport())
@@ -421,6 +421,100 @@ end
         M === LBFGS ? (ms.γ = T(NaN)) : fill!(ms.Q, T(NaN))
         step!!(solver)
         @test agrees(solver.state.x, [0.25, 0.5])
+    end
+end
+
+@testset "LBFGS keeps its pairs where the direction does not descend, $T" for T in REAL_ELTYPES
+    f, g = weighted(one(T))
+    solver = start(f, g, T[1, 2], LBFGS(; linesearch = fixed(0.25)); g_reltol = 0)
+    points = [copy(solver.state.x)]
+    for k in 1:3
+        # a negative scale of the initial matrix, large enough to outweigh the pair
+        k == 2 && (solver.state.method_state.γ *= -100)
+        step!!(solver)
+        push!(points, copy(solver.state.x))
+        @test solver.state.method_state.steepest == (k < 3)
+        @test solver.state.method_state.npairs == k
+    end
+    @test points[3] ≈ points[2] - g(points[2]) / 4
+    # the third step uses the pairs of the first two
+    xs = [BigFloat.(x) for x in points]
+    pairs = [(d, [1, 3] .* d) for d in (xs[2] - xs[1], xs[3] - xs[2])]
+    θ = dot(pairs[2]...) / dot(pairs[2][2], pairs[2][2])
+    x₄ = xs[3] - textbook(LBFGS, θ, 2, pairs) * ([1, 3] .* xs[3]) / 4
+    @test norm(points[4] - x₄) ≤ 64 * eps(T)
+end
+
+@testset "A matrix whose direction round-off can decide, $T" for T in REAL_ELTYPES
+    f, g = weighted(one(T))
+    for M in (BFGS, DFP)
+        method = M(; linesearch = fixed(0.5))
+        # `yᵀQy / (‖Q‖ ‖y‖²)` is a quarter of `eps(T)`, or four times it
+        below = start(f, g, T[0, 2], method; g_reltol = 0)
+        copyto!(below.state.method_state.Q, T[1 0; 0 eps(T) / 4])
+        step!!(below)
+        @test agrees(below.state.x, [0, -1])
+        @test norm(below.state.method_state.Q - I / 3) ≤ 8 * eps(T)
+        @test !below.state.method_state.scale_due
+        above = start(f, g, T[0, 2], method; g_reltol = 0)
+        copyto!(above.state.method_state.Q, T[1 0; 0 4 * eps(T)])
+        step!!(above)
+        @test norm(above.state.x - T[0, 2]) ≤ 16 * eps(T)
+        @test above.state.method_state.Q[1, 1] == 1
+        @test !above.state.method_state.scale_due
+        # the bound does not depend on the scale of the objective
+        for σ in T[3e-8, 1, 3e8], (δ, due) in ((eps(T) / 4, true), (4 * eps(T), false))
+
+            solver = start(weighted(σ)..., T[0, 2], method; g_reltol = 0)
+            copyto!(solver.state.method_state.Q, T[1 0; 0 δ] ./ σ)
+            evaluate!!(solver)
+            GeometricOptimizers.direction!!(solver.state, solver.method)
+            @test solver.state.method_state.scale_due == due
+        end
+        # a `NaN`, also with a zero gradient
+        for p in T[1, 0]
+            solver = start(weighted(p)..., T[1, 2], method; g_reltol = 0)
+            ms = solver.state.method_state
+            fill!(ms.Q, T(NaN))
+            evaluate!!(solver)
+            GeometricOptimizers.direction!!(solver.state, solver.method)
+            @test ms.Q == I
+            @test ms.scale_due && ms.steepest
+        end
+        for x₀ in (T[], T[3])
+            solver = start(x -> sum(abs2, x) / 2, copy, x₀, method; g_reltol = 0)
+            step!!(solver)
+            @test !solver.state.method_state.scale_due
+        end
+    end
+end
+
+@testset "A zero gradient keeps the memory, $T" for T in REAL_ELTYPES
+    on, off = weighted(one(T)), weighted(zero(T))
+    for M in ALL, linesearch in (fixed(0.25), nothing)
+        # `p = 1, 1, 0, 1` against `p = 1, 1, 1`
+        solver = start(on..., T[1, 2], M(; linesearch); g_reltol = 0)
+        other = start(on..., T[1, 2], M(; linesearch); g_reltol = 0)
+        for s in (solver, solver, other, other, other)
+            step!!(s, on)
+        end
+        x, ms = copy(solver.state.x), deepcopy(solver.state.method_state)
+        @test step!!(solver, off).code === SUCCESS
+        @test solver.state.x == x
+        @test same_memory(solver.state.method_state, ms)
+        M === LBFGS && @test solver.state.method_state.npairs == 2
+        step!!(solver, on)
+        @test solver.state.x == other.state.x
+        # the scale that is due stays due
+        M === LBFGS && continue
+        solver = start(on..., T[1, 2], M(; linesearch); g_reltol = 0)
+        foreach(_ -> step!!(solver, on), 1:2)
+        ms = solver.state.method_state
+        ms.scale_due = true
+        x, Q = copy(solver.state.x), copy(ms.Q)
+        @test step!!(solver, off).code === SUCCESS
+        @test solver.state.x == x
+        @test ms.Q == Q && ms.scale_due
     end
 end
 

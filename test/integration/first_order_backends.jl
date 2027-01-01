@@ -88,6 +88,22 @@ end
     end
 end
 
+@testset "The bound on yᵀQy on a JLArray, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem((x, p) -> p * sum(abs2, x) / 2;
+        gradient = (g, x, p) -> (g .= p .* x; nothing))
+    for M in (BFGS, DFP), σ in T[3e-8, 1, 3e8],
+        (δ, due) in ((eps(T) / 4, true), (4 * eps(T), false))
+        solver = init(prob, JLArray(T[0, 2]),
+            M(; linesearch = GeometricSolvers.Static(0.5)), σ; g_reltol = 0)
+        ms = solver.state.method_state
+        copyto!(ms.Q, T[1 0; 0 δ] ./ σ)
+        GeometricOptimizers.evaluate!!(solver)
+        GeometricOptimizers.direction!!(solver.state, solver.method)
+        @test ms.Q isa JLArray{T, 2}
+        @test ms.scale_due == due
+    end
+end
+
 @testset "The methods on JLArray manifolds and trees, $T" for T in REAL_ELTYPES
     rng = Xoshiro(701)
     N, n = 6, 3

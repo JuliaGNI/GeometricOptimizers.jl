@@ -239,13 +239,21 @@ The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
   ``\theta`` as they are. On a vector space a step that meets the curvature condition of `StrongWolfe`
   has ``\delta^T\gamma \geq (1 - c_2)\alpha|\nabla{}f(x_k)^T\xi| > 0``. A step of `Static` or
   `Backtracking` can have a pair of negative curvature.
-- **Direction.** Where ``-Q\nabla{}f`` does not descend, or its slope is `NaN`, the step takes
-  ``-\nabla{}f``. In `LBFGS` the memory stays. In `BFGS` and `DFP` such a direction shows that ``Q`` is
-  not positive definite: where the eigenvalues of ``Q`` differ by more than the precision, round-off
-  can make one negative, and later updates can keep it. So the step also sets ``Q = I``, and the next
-  pair that passes the tests updates ``\theta{}I`` in place of ``I``, with the
+- **Direction.** In `LBFGS`, a direction that does not descend, or whose slope is `NaN`, gives a step
+  along ``-\nabla{}f``, and the memory stays. `BFGS` and `DFP` keep ``Q`` where the gradient
+  ``g = \nabla{}f`` in intrinsic coordinates meets
+  ``g^TQg \geq \epsilon\|Q\|_F\|g\|^2``, with the machine precision ``\epsilon`` of the element type.
+  Otherwise, and where ``g^TQg`` is `NaN`, the step sets ``Q = I`` and takes ``-\nabla{}f``. The next
+  pair that passes the tests then updates ``\theta{}I`` in place of ``I``, with the
   ``\theta = \delta^T\gamma / \gamma^T\gamma`` of `LBFGS`. At the start, and where ``Q`` becomes ``I``
   for another reason, the next pair updates ``I``.
+
+  The bound is there because a relative error ``\epsilon`` in the entries of ``Q`` can change
+  ``g^TQg`` by as much as ``\epsilon\|Q\|_F\|g\|^2``, and below it round-off can hide
+  the sign. Where the eigenvalues of ``Q`` differ by more than the precision, round-off can make one
+  negative, and later updates can keep it. A direction that still descends can therefore be replaced. Both sides of the bound scale
+  alike with ``f``, so it does not depend on the scale of ``f``. A zero gradient meets it, and keeps
+  the memory of all three methods.
 - **Restart.** Where the line search along a direction other than ``-\nabla{}f`` does not return
   `SUCCESS`, the step empties the memory and searches once more, along ``-\nabla{}f``. Each failed
   search adds 1 to `status.linesearch_failures`. A search along ``-\nabla{}f`` that returns `STALLED`
