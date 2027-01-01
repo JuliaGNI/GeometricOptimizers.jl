@@ -102,6 +102,7 @@ const TESTS = [
         "Optimizers                   " => "integration/optimizer_tests.jl",
         "Evaluations of a solve       " => "optimizers/evaluation_reuse.jl",
         "Parameter least squares      " => "optimization/least_squares.jl",
+        "Core: checkers               " => "optimization/checkers.jl",
         "Manifold Line Search         " => "integration/manifold_linesearch_tests.jl",
         "Grassmann Optimizers         " => "integration/grassmann_optimizer_tests.jl",
         "Symplectic Optimizers        " => "integration/symplectic_optimizer_tests.jl",

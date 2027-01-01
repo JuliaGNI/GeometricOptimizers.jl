@@ -233,6 +233,16 @@ end
     end
 end
 
+@testset "the checkers are public, documented and not exported" begin
+    documented = keys(Base.Docs.meta(GeometricOptimizers))
+    for s in (:check_gradient, :check_retraction, :check_hvp,
+        :OrderCheck, :RetractionCheck, :HVPCheck)
+        @test Base.ispublic(GeometricOptimizers, s)
+        @test !Base.isexported(GeometricOptimizers, s)
+        @test Base.Docs.Binding(GeometricOptimizers, s) in documented
+    end
+end
+
 @testset "the names of the solve core" begin
     for s in (:OptimizationProblem, :init, :ParameterLeastSquaresProblem, :HeldOutStopping)
         @test Base.isexported(GeometricOptimizers, s)
