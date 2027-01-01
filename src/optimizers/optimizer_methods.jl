@@ -77,8 +77,9 @@ a bare [`Manifold`](@ref) has no Riemannian Hessian to build, and for a
 
 # In a solve of an `OptimizationProblem`
 
-The start is an `AbstractVector` on the host. The Hessian is that of `AutoForwardDiff` at the iterate,
-evaluated once per step, so `f` must accept dual numbers, also where the problem has a `gradient`. A
+The start is an `AbstractVector` on the host. The Hessian is evaluated once per step, at the iterate: by
+the keyword `hessian` of the [`OptimizationProblem`](@ref) where it has one, and by `AutoForwardDiff`
+otherwise. Without a `hessian`, `f` must accept dual numbers, also where the problem has a `gradient`. A
 Hessian that is not finite ends the solve with [`GeometricOptimizers.NONFINITE`](@ref).
 
 `modification` selects the direction:

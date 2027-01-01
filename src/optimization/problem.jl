@@ -1,7 +1,7 @@
-# The problem of the solve core: the objective, its gradient, and how the core evaluates them.
+# The problem of the solve core: the objective, its gradient and its Hessian, and how the core evaluates them.
 
 """
-    OptimizationProblem(f; gradient = nothing, value_and_gradient = nothing)
+    OptimizationProblem(f; gradient = nothing, value_and_gradient = nothing, hessian = nothing)
 
 The minimisation of `f(x, p)` over `x`, with the parameters `p` given to the solve. The problem holds
 functions and an automatic-differentiation backend, and no array, parameter or counter.
@@ -14,15 +14,21 @@ functions and an automatic-differentiation backend, and no array, parameter or c
   `DifferentiationInterface`.
 - `value_and_gradient(g, x, p)` writes the Euclidean gradient into `g` and returns the value, for an
   objective whose value and gradient share their work, such as one with a reverse-mode gradient.
+- `hessian(H, x, p)` writes the Hessian at `x` into `H`, a `Matrix` of the element type of `x`, for
+  [`Newton`](@ref). Its return value is not read. Only the upper triangle of `H` with the diagonal is
+  read, so `hessian` writes each entry there, also a zero: `H` holds other values before the call.
+  Without `hessian`, `Newton` takes the Hessian of `AutoForwardDiff()`. A backend of `ADTypes` raises an
+  `ArgumentError`. A method that needs no Hessian ignores `hessian`.
 
-With neither keyword the gradient comes from `AutoForwardDiff()`, which supports host arrays and
-host [`StiefelManifold`](@ref)/[`GrassmannManifold`](@ref) starts. A start on a device needs a
-device-compatible gradient, and a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree has
-no automatic gradient and needs one of the two function keywords.
+With neither `gradient` nor `value_and_gradient` the gradient comes from `AutoForwardDiff()`, which
+supports host arrays and host [`StiefelManifold`](@ref)/[`GrassmannManifold`](@ref) starts. A start on a
+device needs a device-compatible gradient, and a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree has no automatic gradient and needs
+`gradient` or `value_and_gradient` as a function.
 
-`f`, `gradient` and `value_and_gradient` are functions of their arguments. A solve keeps the value and
-the gradient at its iterate and does not evaluate them again there, so a caller that changes what the
-functions read passes `p` to [`GeometricOptimizers.step!!`](@ref).
+`f`, `gradient`, `value_and_gradient` and `hessian` are functions of their arguments. A solve keeps the
+value and the gradient at its iterate and does not evaluate them again there, so a caller that changes
+what the functions read passes `p` to [`GeometricOptimizers.step!!`](@ref).
 
 # Which function a solve calls
 
@@ -33,7 +39,10 @@ value comes with the gradient: a search that asks for values only, such as `Back
 GeometricSolvers, then receives the value at the accepted step twice, once from `f` and once from
 `value_and_gradient`. With `gradient` beside `value_and_gradient` it receives that value once.
 
-# Example
+Each step of `Newton` calls `hessian` once, at its iterate and with the parameters of the step. With
+`hessian` and a gradient from functions alone, no dual number reaches `f`.
+
+# Examples
 
 ```jldoctest
 julia> prob = OptimizationProblem((x, p) -> sum(abs2, x .- p));
@@ -46,15 +55,41 @@ true
 julia> status.code
 SUCCESS::ReturnCode = 0x00
 ```
+
+With a Hessian for `Newton`:
+
+```jldoctest
+julia> f(x, p) = (x[1] - x[2])^2 + cosh(x[2] - p);
+
+julia> gradient!(g, x, p) = (g[1] = 2 * (x[1] - x[2]); g[2] = -g[1] + sinh(x[2] - p));
+
+julia> hessian!(H, x, p) = (H[1, 1] = 2; H[1, 2] = -2; H[2, 2] = 2 + cosh(x[2] - p));
+
+julia> prob = OptimizationProblem(f; gradient = gradient!, hessian = hessian!);
+
+julia> x, status = solve(prob, [3.0, 2.0], Newton(), 1.0);
+
+julia> isapprox(x, [1, 1]; atol = 1e-6)
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+```
 """
-struct OptimizationProblem{F, G, VG}
+struct OptimizationProblem{F, G, VG, H}
     f::F
     gradient::G
     value_and_gradient::VG
+    hessian::H
     # the only constructor, so that every problem has a source of its gradient
-    function OptimizationProblem(f; gradient = nothing, value_and_gradient = nothing)
+    function OptimizationProblem(
+            f; gradient = nothing, value_and_gradient = nothing, hessian = nothing)
+        hessian isa AbstractADType && throw(ArgumentError(
+            "`hessian` is a function `hessian(H, x, p)` or `nothing`, which takes the Hessian of " *
+            "`AutoForwardDiff()`, not the backend $(typeof(hessian))"))
         source = _gradient_source(gradient, value_and_gradient)
-        new{typeof(f), typeof(source), typeof(value_and_gradient)}(f, source, value_and_gradient)
+        new{typeof(f), typeof(source), typeof(value_and_gradient), typeof(hessian)}(
+            f, source, value_and_gradient, hessian)
     end
 end
 
@@ -104,6 +139,13 @@ value in the element type of `x`.
 """
 function value_and_gradient!!(g, prob::OptimizationProblem, x, p)
     convert(_leaf_eltype(x), prob.value_and_gradient(g, x, p))
+end
+
+# Write the Hessian at `x` into `H`, of which a function of the caller can leave the lower triangle
+# unwritten.
+hessian!!(H, prob::OptimizationProblem, x, p) = (prob.hessian(H, x, p); H)
+function hessian!!(H, prob::OptimizationProblem{<:Any, <:Any, <:Any, Nothing}, x, p)
+    DI.hessian!(prob.f, H, AutoForwardDiff(), x, DI.Constant(p))
 end
 
 # The preparation of an automatic gradient, for iterates like `x` and parameters of the type of `p`.
