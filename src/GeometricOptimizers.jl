@@ -315,6 +315,14 @@ include("optimization/solver.jl")
 include("optimization/heldout.jl")
 include("optimization/least_squares.jl")
 
+# The training loop on the solve core: the schedules of its step size, the step, and the state that a
+# caller saves and restores.
+export LinearDecay
+public export_state, import_state!!
+include("optimization/schedules.jl")
+include("optimization/training.jl")
+include("optimization/training_state.jl")
+
 # Register parameter types with `NeuralNetworkParameters.load` so deserialisation rebuilds each type
 # without a prototype. The registry lives in `NeuralNetworkParameters`, not its HDF5 extension, so
 # registration runs with no HDF5 dependency or load cost.
