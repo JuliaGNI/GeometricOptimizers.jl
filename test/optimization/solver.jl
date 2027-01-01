@@ -1186,12 +1186,16 @@ end
 # stays on the component of Y0), and the Rayleigh minimum is minus the sum of the n largest
 # eigenvalues of S.
 @testset "Geodesic solves on small manifolds, $T" for T in REAL_ELTYPES
-    method = GradientMethod(; representation = Lift(; retraction = Geodesic()))
     linear = OptimizationProblem((Y, C) -> -dot(C, Y.A); gradient = (g, Y, C) -> g .= .-C)
     rayleigh = OptimizationProblem((Y, S) -> -dot(Y.A, S * Y.A);
         gradient = (g, Y, S) -> g .= -2 .* (S * Y.A))
+    lift = Lift(; retraction = Geodesic())
+    ambient = Ambient(; retraction = Geodesic())
 
-    @testset "Stiefel linear ($N, $n)" for (N, n) in ((3, 1), (3, 2), (3, 3))
+    @testset "Stiefel linear ($N, $n), $(nameof(typeof(rep)))" for rep in (lift, ambient),
+        (N, n) in ((3, 1), (3, 2), (3, 3))
+
+        method = GradientMethod(; representation = rep)
         rng = Xoshiro(1)
         for _ in 1:20
             C = T.(10 .* randn(rng, N, n))
@@ -1207,7 +1211,10 @@ end
         end
     end
 
-    @testset "Stiefel Rayleigh ($N, $n)" for (N, n) in ((2, 1), (3, 1), (3, 2))
+    @testset "Stiefel Rayleigh ($N, $n), $(nameof(typeof(rep)))" for rep in (lift, ambient),
+        (N, n) in ((2, 1), (3, 1), (3, 2))
+
+        method = GradientMethod(; representation = rep)
         rng = Xoshiro(1)
         for _ in 1:20
             S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))
@@ -1221,6 +1228,7 @@ end
     end
 
     @testset "Grassmann ($N, $n)" for (N, n) in ((2, 1), (3, 1), (3, 2))
+        method = GradientMethod(; representation = lift)
         rng = Xoshiro(1)
         for _ in 1:20
             S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))
@@ -1400,4 +1408,67 @@ end
     _, st_v1 = solve(QUADRATIC, T[1, 1], GradientMethod(; linesearch = fixed_ls);
         reorthonormalize_every = 1, max_iterations = 3)
     @test (st_v1.f_calls, st_v1.g_calls) == (st_v0.f_calls, st_v0.g_calls)
+end
+
+@testset "GradientMethod in Ambient with a geodesic step, $T" for T in REAL_ELTYPES
+    # `f(Y) = ⟨G₀, Y⟩` falls as `-3 sin 3α` along the negative canonical gradient at this start, and
+    # as `-7 sin(√6 α)/√6` along the Euclidean one. Its minimum is minus the sum of the singular
+    # values of `G₀`.
+    Y₀ = StiefelManifold(T[1 0; 0 1; 0 0])
+    G₀ = T[0 1; -1 0; -1 -2]
+    linear = OptimizationProblem((Y, p) -> sum(p .* Y.A);
+        gradient = (g, Y, p) -> (copyto!(g, p); nothing))
+    geodesic(metric) = Ambient(; metric, retraction = Geodesic())
+    fixed(α) = GeometricSolvers.Static(T(α))
+
+    for (metric, f, stepnorm) in (
+        (CanonicalMetric(), -3 * sin(0.3), 0.3),
+        (EuclideanMetric(), -7 * sin(0.1 * sqrt(6)) / sqrt(6), 0.1 * sqrt(7)))
+        rep = geodesic(metric)
+        _, st = solve(
+            linear, Y₀, GradientMethod(; linesearch = fixed(0.1), representation = rep),
+            G₀; max_iterations = 1)
+        @test st.f isa T && st.iterations == 1
+        @test abs(st.f - f) ≤ 64 * eps(T)
+        @test abs(st.stepnorm - stepnorm) ≤ 64 * eps(T)
+
+        # the default search reads `slope` at its trials; no random number is drawn
+        rng = Xoshiro(41)
+        Y, st = solve(linear, Y₀, GradientMethod(; representation = rep), G₀; rng)
+        @test rng == Xoshiro(41)
+        @test Y isa StiefelManifold{T}
+        @test st.code === SUCCESS && st.linesearch_failures == 0
+        @test abs(st.f + 1 + sqrt(6)) ≤ (T === Float32 ? 1e-6 : 1e-12)
+
+        # five fixed steps evaluate the start and each new point once
+        _, st = solve(
+            linear, Y₀, GradientMethod(; linesearch = fixed(0.05), representation = rep),
+            G₀; max_iterations = 5)
+        @test (st.iterations, st.f_calls, st.g_calls) == (5, 6, 6)
+
+        # the projection of a drifted start
+        _, st = solve(linear, StiefelManifold(T(1.001) .* Y₀.A),
+            GradientMethod(; linesearch = fixed(0.05), representation = rep), G₀;
+            reorthonormalize_every = 2, max_iterations = 2)
+        @test st.iterations == 2 && st.drift ≤ 64 * eps(T)
+
+        # a manifold of no dimension is at its solution
+        for N in (3, 0)
+            _, st = solve(linear, StiefelManifold(zeros(T, N, 0)),
+                GradientMethod(; representation = rep), zeros(T, N, 0))
+            @test st.code === SUCCESS && st.iterations == 0
+        end
+    end
+
+    # The refusal of a Grassmann leaf comes before a call of `f`.
+    calls = Ref(0)
+    counted = OptimizationProblem((x, p) -> (calls[] += 1; zero(T));
+        gradient = (g, x, p) -> (calls[] += 1; nothing))
+    Z = rand(Xoshiro(42), GrassmannManifold{T}, 5, 2)
+    for start in (Z, NetworkParameters((Y = Y₀, Z = Z)))
+        @test_throws r"^ArgumentError: `Ambient` on `GrassmannManifold`" solve(
+            counted, start,
+            GradientMethod(; representation = geodesic(CanonicalMetric())))
+    end
+    @test calls[] == 0
 end

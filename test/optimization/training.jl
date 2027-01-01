@@ -387,6 +387,27 @@ end
     @test all(key -> start[key] != host_leaves(x)[key], keys(start))
 end
 
+@testset "a geodesic step in `Ambient` is the one in `Lift`, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem((Y, p) -> sum(abs2, Y.A .- p) / 2;
+        gradient = (g, Y, p) -> (g .= Y.A .- p; nothing))
+    for (N, n) in ((6, 3), (5, 5), (4, 1)),
+        M in (GradientMethod, MomentumMethod, ScalarMomentAdam)
+
+        Y = rand(Xoshiro(5), StiefelManifold{T}, N, n)
+        C = T.(randn(Xoshiro(6), N, n))
+        C .*= 3 / norm(C)
+        rotated, lifted = map((Ambient, Lift)) do R
+            method = M(; representation = R(; retraction = Geodesic()))
+            opt = TrainingOptimizer(prob, Y, method, C; step_size = 0.1, rng = Xoshiro(7))
+            status = step!!(opt, C)
+            @test status.code === MAXITERS && status.iterations == 1
+            iterate(opt)
+        end
+        @test rotated isa StiefelManifold{T} && norm(rotated.A - Y.A) > 0.01
+        @test norm(rotated.A - lifted.A) ≤ 64 * eps(T) * norm(lifted.A)
+    end
+end
+
 @testset "round-off does not restart a method in `Lift`: $(nameof(typeof(method))), $T" for T in REAL_ELTYPES,
     method in (GradientMethod(), MomentumMethod(), Adam(), AdamWithEuclideanDecay(),
         ScalarMomentAdam(; representation = Lift()))

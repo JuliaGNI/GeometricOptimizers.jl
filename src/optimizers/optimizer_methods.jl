@@ -344,9 +344,10 @@ numbers the solve converts to the element type of its iterate, and `nothing` sta
 [`GeometricOptimizers.Ambient`](@ref), which holds no section. In exact arithmetic the iterates on a
 [`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref) do not depend on the section, and
 `Lift(; retraction = Cayley())` and
-`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones. A start that
-holds a [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) raises an
-`ArgumentError`.
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones. On
+`StiefelManifold`, `Lift(; retraction = Geodesic())` and `Ambient(; retraction = Geodesic())` agree in
+the same way. A start that holds a [`SymplecticStiefelManifold`](@ref) or a
+[`BiorthogonalManifold`](@ref) raises an `ArgumentError`.
 
 The pairs are tangent vectors, with the metric as their inner product, and ``M = I``. The solve
 holds `memory` pairs and the buffers of one more. The curvature test, the restart and a change of the
@@ -522,7 +523,8 @@ step taken there restarts the momentum from `p = 0`, and a failed retry keeps `p
 [`GeometricOptimizers.Ambient`](@ref). `nothing` stands for `Lift()`. The iterates of `MomentumMethod`
 do not depend on the section chosen for `Lift` in exact arithmetic, on any of the four manifolds. On
 [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), `Lift(; retraction = Cayley())` agrees with
-`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`. On a
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`. On `StiefelManifold`,
+`Lift(; retraction = Geodesic())` agrees with `Ambient(; retraction = Geodesic())` in the same way. On a
 [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), `Ambient` is refused, and the
 norm of `p` in the metric can change while the section moves, which nothing corrects. The direction
 ``-p`` can ascend; a fixed step has no guard against it.
@@ -766,8 +768,10 @@ additionally caps the step length by `α_max / (riemannian_norm(geo, pt, ξ) + �
 default, for no cap. The iterates do not depend on the section chosen for `Lift` in exact arithmetic, on
 any of the four manifolds. On [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees with
-`Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse a
-`ScalarMomentAdam` with non-`nothing` `α_max`, `linesearch` or `representation`.
+`Lift(; retraction = Cayley())`. On `StiefelManifold`, `Ambient(; retraction = Geodesic())` agrees
+with `Lift(; retraction = Geodesic())` in the same way. [`Optimizer`](@ref) and
+[`TrainingOptimizer`](@ref)`(x; …)` refuse a `ScalarMomentAdam` with non-`nothing` `α_max`,
+`linesearch` or `representation`.
 """
 struct ScalarMomentAdam{
     T,
