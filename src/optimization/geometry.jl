@@ -95,9 +95,29 @@ _skew_from_matrix!(A::SkewSymMatrix, M::AbstractMatrix) = map_to_Skew!(A, M)
 """
     EuclideanGeometry{T}
 
-Geometry object for a plain vector-space `AbstractArray{T}` iterate.
+Geometry object for a plain vector-space `AbstractArray{T}` iterate, and for a packed leaf of a
+training step: a [`GeometricOptimizers.VectorStorageMatrix`](@ref), whose internal point is the
+vector of its storage. `view` maps the internal point to the user-facing iterate that shares its
+storage: `identity` for an array, and the constructor of the matrix for a packed leaf.
 """
-struct EuclideanGeometry{T <: AbstractFloat} end
+struct EuclideanGeometry{T <: AbstractFloat, W}
+    view::W
+end
+EuclideanGeometry{T}() where {T} = EuclideanGeometry{T, typeof(identity)}(identity)
+
+# The geometry of a packed leaf. `geometry` refuses one, because a solve does not take it.
+function _packed_geometry(x::VectorStorageMatrix{T}) where {T}
+    W = _packed_type(x)
+    EuclideanGeometry{T, Base.Fix2{Type{W}, Int}}(Base.Fix2(W, x.n))
+end
+_packed_type(::SymmetricMatrix) = SymmetricMatrix
+_packed_type(::SkewSymMatrix) = SkewSymMatrix
+_packed_type(::StrictlyLowerTriangular) = StrictlyLowerTriangular
+_packed_type(::StrictlyUpperTriangular) = StrictlyUpperTriangular
+
+# The array of the coordinates of a user-facing vector-space iterate.
+_storage_coordinates(x::AbstractArray) = x
+_storage_coordinates(x::VectorStorageMatrix) = parent(x)
 
 """
     LiftVector{T, VT, LT}
@@ -402,7 +422,8 @@ mutated. For [`GeometricOptimizers.LiftGeometry`](@ref), `rng` is threaded into
 [`GlobalSection`](@ref) without perturbing `Random.default_rng()`.
 """
 function point(::EuclideanGeometry, x::AbstractArray, ::AbstractRNG = Random.default_rng())
-    copyto!(similar(x), x)
+    c = _storage_coordinates(x)
+    copyto!(similar(c), c)
 end
 
 function _lift_point(geo::LiftGeometry{MT, T}, Y, rng::AbstractRNG) where {MT, T}
@@ -465,7 +486,7 @@ function _alloc_point_like(geo::TreeGeometry{T, <:NamedTuple{K}}, pt::NamedTuple
 end
 
 # User-facing iterate view sharing storage with an internal point `pt`.
-_point_view(::EuclideanGeometry, pt) = pt
+_point_view(geo::EuclideanGeometry, pt) = geo.view(pt)
 _point_view(::LiftGeometry, pt::GlobalSection) = pt.Y
 _point_view(::AmbientGeometry, pt) = pt
 _leaf_point_view(sub_geo::TreeGeometry, sub_pt) = _point_view_nt(sub_geo, sub_pt)
@@ -477,8 +498,11 @@ function _point_view(geo::TreeGeometry, pt::NamedTuple)
     NetworkParameters(_point_view_nt(geo, pt))
 end
 
-# Allocate a mutable Euclidean gradient buffer matching the user-facing iterate `x`.
-_euclidean_gradient(::EuclideanGeometry, x::AbstractArray) = similar(x)
+# Allocate a mutable Euclidean gradient buffer matching the user-facing iterate `x`. That of a packed
+# leaf is a plain vector, which takes the derivative with respect to the storage.
+function _euclidean_gradient(::EuclideanGeometry, x::AbstractArray)
+    similar(_storage_coordinates(x))
+end
 function _euclidean_gradient(::Union{LiftGeometry, AmbientGeometry},
         x::Union{StiefelManifold, GrassmannManifold})
     similar(x.A)
@@ -515,9 +539,9 @@ function _section_valid(pt::GlobalSection{T}, d::T) where {T}
 end
 
 # Refresh any `Lift` complement `pt.λ` invalidated by an external write to `state.x` and report
-# per leaf whether the frame changed relative to `ref` (either a point change `!(pt == ref)` on
-# manifold leaves or a replacement/invalidation of `pt.λ`). Passing `ref = nothing` refreshes
-# without comparing against a previous point.
+# per leaf whether the frame changed relative to `ref`. A section whose `Y` and `λ` both equal those of
+# `ref` is unchanged, and its `λ` is not tested: the round-off that many steps leave in `λ` is no edit.
+# Passing `ref = nothing` refreshes without comparing against a previous point.
 function _refresh_point_changed!!(
         pt::AbstractArray, ::EuclideanGeometry, ::AbstractRNG, ref)
     false
@@ -529,6 +553,7 @@ function _refresh_point_changed!!(pt::Union{StiefelManifold, GrassmannManifold},
 end
 function _refresh_point_changed!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T},
         rng::AbstractRNG, ref) where {MT, T}
+    ref !== nothing && pt.Y.A == ref.Y.A && pt.λ == ref.λ && return false
     λ_changed = false
     if !isempty(pt.λ)
         d = all(isfinite, pt.Y.A) ? _orthonormality_drift(geo.S, pt.Y.A) : T(NaN)
@@ -542,8 +567,7 @@ function _refresh_point_changed!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T}
             λ_changed = true
         end
     end
-    ref === nothing && return λ_changed
-    !(pt.Y.A == ref.Y.A) || λ_changed
+    ref !== nothing || λ_changed
 end
 function _refresh_point_changed!!(pt::NamedTuple, geo::TreeGeometry{T, <:NamedTuple{K}},
         rng::AbstractRNG, ref) where {T, K}
@@ -663,7 +687,7 @@ end
 Allocate a zero tangent vector in `geo`'s representation on the backend of `x`.
 """
 function zero_vector(::EuclideanGeometry{T}, x::AbstractArray) where {T}
-    fill!(similar(x), zero(T))
+    fill!(similar(_storage_coordinates(x)), zero(T))
 end
 function zero_vector(geo::LiftGeometry{MT, T}, x) where {MT, T}
     _lift_vector(_geo_backend(geo.S), MT, T, geo.ws.N, geo.ws.n)
@@ -885,6 +909,9 @@ Write the point reached from `x` along `α * ξ` under `geo` into `y`, and retur
 where `step` holds the factors read by [`GeometricOptimizers.transport!!`](@ref). On an
 [`GeometricOptimizers.AmbientGeometry`](@ref), `step` references `geo`'s retraction scratch buffers
 and remains valid until the next `retract!!` call on the same `geo`.
+
+In [`GeometricOptimizers.Lift`](@ref), every entry of `y` is `NaN` where `x`, `α * ξ` or the matrix of its
+retraction is not finite.
 """
 function retract!!(y::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ξ, α)
     y .= x .+ α .* ξ
@@ -907,25 +934,21 @@ end
 function retract!!(y::GlobalSection, geo::LiftGeometry{MT, T}, x::GlobalSection,
         ξ::LiftVector, α) where {MT, T}
     geo.scaled.v .= T(α) .* ξ.v
-    if geo.retraction isa Cayley
-        if !(isfinite(α) && all(isfinite, geo.scaled.v) && all(isfinite, x.Y.A) &&
-             all(isfinite, x.λ)) ||
-           !_checked_cayley_retract_matrix!(geo.ws, geo.scaled.D)
-            fill!(y.Y.A, T(NaN))
-            fill!(y.λ, T(NaN))
-            return (y, nothing)
-        end
-        ws = geo.ws
-        N, n = geo.scaled.D.N, geo.scaled.D.n
-        @views begin
-            mul!(ws.product, x.Y.A, ws.retracted[1:n, :])
-            mul!(ws.product, x.λ, ws.retracted[(n + 1):N, :], one(T), one(T))
-            y.Y.A .= ws.product[:, 1:n]
-            y.λ .= ws.product[:, (n + 1):N]
-        end
+    if !(isfinite(α) && all(isfinite, geo.scaled.v) && all(isfinite, x.Y.A) &&
+         all(isfinite, x.λ)) ||
+       !_checked_retraction_matrix!(geo.ws, geo.retraction, geo.scaled.D)
+        fill!(y.Y.A, T(NaN))
+        fill!(y.λ, T(NaN))
         return (y, nothing)
     end
-    _update_section!(geo.ws, y, x, geo.scaled.D, geo.retraction)
+    ws = geo.ws
+    N, n = geo.scaled.D.N, geo.scaled.D.n
+    @views begin
+        mul!(ws.product, x.Y.A, ws.retracted[1:n, :])
+        mul!(ws.product, x.λ, ws.retracted[(n + 1):N, :], one(T), one(T))
+        y.Y.A .= ws.product[:, 1:n]
+        y.λ .= ws.product[:, (n + 1):N]
+    end
     (y, nothing)
 end
 

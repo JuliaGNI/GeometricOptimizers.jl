@@ -244,13 +244,15 @@ end
 end
 
 @testset "the names of the solve core" begin
-    for s in (:OptimizationProblem, :init, :ParameterLeastSquaresProblem, :HeldOutStopping)
+    for s in (:OptimizationProblem, :init, :ParameterLeastSquaresProblem, :HeldOutStopping,
+        :LinearDecay)
         @test Base.isexported(GeometricOptimizers, s)
     end
     for s in (:Representation, :Lift, :Ambient, :GradientRegularization, :SpectralModification,
         :OptimizationOptions, :OptimizationStatus,
         :OptimizationSolver, :step!!, :ParameterLeastSquaresSolver, :reset!, :ReturnCode,
-        :SUCCESS, :STALLED, :MAXITERS, :NONFINITE, :LINESEARCH_FAILED)
+        :SUCCESS, :STALLED, :MAXITERS, :NONFINITE, :LINESEARCH_FAILED, :export_state,
+        :import_state!!)
         @test Base.ispublic(GeometricOptimizers, s)
         @test !Base.isexported(GeometricOptimizers, s)
     end
@@ -260,7 +262,7 @@ end
         :OptimizationOptions, :OptimizationStatus,
         :OptimizationSolver, :step!!, :ParameterLeastSquaresSolver, :reset!,
         :ReturnCode, :SUCCESS, :STALLED, :MAXITERS, :NONFINITE,
-        :LINESEARCH_FAILED)
+        :LINESEARCH_FAILED, :LinearDecay, :export_state, :import_state!!)
         @test Base.Docs.Binding(GeometricOptimizers, s) in documented
     end
     @test init === CommonSolve.init

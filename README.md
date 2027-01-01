@@ -46,8 +46,9 @@ builds on this package; an optional extension integrates with
   nonsmooth term on a Stiefel or Grassmann manifold, `ADTypes`/`DifferentiationInterface` gradients,
   `GeometricOptimizers.Lift` and `GeometricOptimizers.Ambient` tangent representations, and
   optional periodic re-orthonormalization; `ParameterLeastSquaresProblem` with `HeldOutStopping`,
-  weight decay, and variable projection; and `TrainingOptimizer` with `optimization_step!` for
-  minibatch updates.
+  weight decay, and variable projection; and `TrainingOptimizer` with `optimization_step!`, or with
+  `GeometricOptimizers.step!!` on an `OptimizationProblem`, for minibatch updates, with the
+  `LinearDecay` schedule and a saved state.
 - **Diagnostics and observability:** `EventLog`, `PhaseTimer`, `NoStepObserver`, and
   `observe_optimizer_phase` for per-phase instrumentation, alongside
   `GeometricOptimizers.OptimizationStatus` (convergence return codes and manifold drift) and

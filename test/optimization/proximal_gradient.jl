@@ -852,6 +852,18 @@ end
         Y; algorithm = method, linesearch = 0.1)
 end
 
+@testset "The training loop refuses the method, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem((x, p) -> zero(T);
+        gradient = (g, x, p) -> error("no start here reaches the gradient"))
+    Y = StiefelManifold(T[1 0; 0 1; 0 0])
+    method = ProximalGradient(RowNormSum(0.3); t = 1)
+    # `step_size` is given, because the method has no default one and that refusal comes first
+    for x₀ in (Y, NetworkParameters((a = Y,)))
+        @test_throws r"^ArgumentError: a training step runs .*, and not a `ProximalGradient`" TrainingOptimizer(
+            prob, x₀, method; step_size = 1)
+    end
+end
+
 @testset "The types, $name, $T" for T in REAL_ELTYPES, name in (:row, :abs, :stiefel_row)
 
     M, term = name === :stiefel_row ? (StiefelManifold, RowNormSum) : TERMS[name]
