@@ -213,7 +213,7 @@ solve!(solver::OptimizationSolver, args...) = CommonSolve.solve!(solver, args...
 function _check_parameters(
         ::OptimizationSolver{PR, M, O, S, P, RNG}, p) where {PR, M, O, S, P, RNG}
     p isa P || throw(ArgumentError(
-        "the parameters of this solver are of type $P, as given to `init`, not $(typeof(p))"))
+        "the parameters of this solver are of type $P, with which it was built, not $(typeof(p))"))
     nothing
 end
 
