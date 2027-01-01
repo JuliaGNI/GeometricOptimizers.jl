@@ -54,6 +54,17 @@ function planted(::Type{T}; support = 1:5, γ = 0.3, s = 1) where {T}
         x₀, L = T(s * 2 * λ[N]), γ = T(s * γ), support, N)
 end
 
+# Principal components of a dense covariance, from a start with no zero entry. All entries are built in
+# `BigFloat`.
+function cosine(::Type{T}, N, n; s = 1) where {T}
+    B = [cos(big(i * j^2)) for i in 1:N, j in 1:N]
+    C = B * B' / N
+    λ = eigvals(Symmetric(Float64.(C)))[N]
+    CT = T.(s * C)
+    (; f = x -> -tr(x' * CT * x), ∇f! = (g, x) -> (g .= -2 .* (CT * x)),
+        x₀ = T.(q_factor([sin(big(i * j^2)) for i in 1:N, j in 1:n])), L = T(s * 2 * λ), C)
+end
+
 const TERMS = (row = (GrassmannManifold, RowNormSum), abs = (StiefelManifold, AbsoluteSum))
 
 zero_rows(x) = [i for i in axes(x, 1) if all(iszero, view(x, i, :))]
@@ -250,20 +261,46 @@ end
     @test norm(solvers[1].state.x.A - problem.x₀) > 1e-3
 end
 
-@testset "A change of scale of the objective, $s, $T" for T in REAL_ELTYPES,
-    s in (3e8, 3e-8)
+@testset "A change of scale of the objective, $s, t = $c/L, $T" for T in REAL_ELTYPES,
+    s in (3e8, 3e-8), c in (1, 4)
 
+    # with 4/L two trials are rejected, so the floor of the step size is read
     runs = map((1, s)) do scale
         problem = planted(T; s = scale)
         solve(counted_problem(problem.f, problem.∇f!), GrassmannManifold(problem.x₀),
-            ProximalGradient(RowNormSum(problem.γ); t = 1 / problem.L))
+            ProximalGradient(RowNormSum(problem.γ); t = c / problem.L))
     end
     (x, status), (x_s, status_s) = runs
     @test status.code === status_s.code === SUCCESS
     @test eltype(x_s) === T
     @test status_s.iterations == status.iterations
+    @test status_s.f_calls - status_s.g_calls == status.f_calls - status.g_calls ==
+          (c == 4 ? 2 : 0)
     @test norm(x_s.A - x.A) ≤ 64eps(T)
     @test zero_rows(x_s.A) == 6:20
+end
+
+@testset "Every subproblem of a dense problem is solved, $N × $n, scale $s, $T" for T in REAL_ELTYPES,
+    (N, n, γ, s, F) in ((20, 10, 1, 1, 4.925449979), (20, 10, 1, 3e8, 4.925449979),
+        (20, 10, 1, 3e-8, 4.925449979), (30, 20, 1, 1, 9.738150107),
+        (20, 1, 0.5, 1, -0.186056993))
+
+    problem = cosine(T, N, n; s)
+    solver = init(counted_problem(problem.f, problem.∇f!), StiefelManifold(problem.x₀),
+        ProximalGradient(AbsoluteSum(s * γ); t = 1 / problem.L))
+    x, status = solve!(solver)
+    @test status.code === SUCCESS
+    @test eltype(x) === T
+    @test status.f_calls == status.g_calls
+    # a subproblem without a solution halves the step size
+    @test solver.state.method_state.t === solver.method.t
+    @test status.f / s≈F atol=max(1e-8, 64eps(T) * abs(F))
+    if n > 1
+        # the columns are unit vectors with n different supports, where F = s(n - ∑ Cᵢᵢ)
+        support = setdiff(1:N, zero_rows(x.A))
+        @test count(!iszero, x.A) == length(support) == n
+        @test status.f / s≈n - sum(i -> problem.C[i, i], support) rtol=64eps(T)
+    end
 end
 
 @testset "Re-orthonormalisation at every step $m, $T" for T in REAL_ELTYPES, m in (1, 3)
@@ -510,6 +547,23 @@ end
     @test x.A == start
     @test (status.f_calls, status.linesearch_failures) == (3, 1)
     @test solver.state.method_state.t === T(1 / 2)
+    # no trial belongs to the direction that replaced the rejected one
+    @test isnan(solver.state.last.α)
+end
+
+@testset "A minimiser with a nonzero tangent gradient, $name, $T" for T in REAL_ELTYPES,
+    name in keys(TERMS)
+
+    # the gradient lies inside the subdifferential of the term at the zero row, so V is exactly 0
+    M, term = TERMS[name]
+    G = T[0 0; 0 0; 0.5 -0.3]
+    prob = counted_problem(x -> dot(G, x), (g, x) -> copyto!(g, G))
+    x₀ = T[1 0; 0 1; 0 0]
+    x, status = solve(prob, M(x₀), ProximalGradient(term(1); t = 1))
+    @test status.code === SUCCESS
+    @test status.iterations == 0
+    @test status.gnorm === zero(T)
+    @test x.A == x₀
 end
 
 @testset "A start that is not finite keeps the step size, $T" for T in REAL_ELTYPES
@@ -645,6 +699,23 @@ end
     @test is_rotation_invariant(RowNormSum(1))
     @test !is_rotation_invariant(AbsoluteSum(1))
     @test !is_rotation_invariant(NaNTerm())
+end
+
+@testset "The rounding error of the value of a term, $(nameof(term)), $T" for T in REAL_ELTYPES,
+    (term, reference) in (
+        (RowNormSum, x -> sum(i -> sqrt(sum(abs2, x[i, :])), axes(x, 1))),
+        (AbsoluteSum, x -> sum(abs, x)))
+
+    h = term(one(T))
+    for N in (1, 10000)
+        x = T[cos(i * j) for i in 1:N, j in 1:4]
+        value = term_value(h, x)
+        @test value isa T
+        @test value ≈ reference(big.(x)) rtol=4eps(T)
+    end
+    for N in (5, 0)
+        @test term_value(h, zeros(T, N, 0)) === zero(T)
+    end
 end
 
 @testset "The generalised Jacobian of $(nameof(term)), $T" for T in REAL_ELTYPES,

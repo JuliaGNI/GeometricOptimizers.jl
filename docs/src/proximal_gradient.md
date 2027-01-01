@@ -85,15 +85,23 @@ The method takes no line search and no representation. `solve`, `init`, `solve!`
   element types are `Float32` and `Float64`. A vector, a matrix, a parameter tree and a device array raise an `ArgumentError`.
 - On a [`GrassmannManifold`](@ref), ``h`` must not depend on the basis that represents the subspace.
   `RowNormSum` does not, and `AbsoluteSum` does, so the latter raises an `ArgumentError` there.
-- From a start near a minimiser the relative test has no scale, and the solve can end with `STALLED` or
-  `MAXITERS`. Set `g_abstol` there.
-- A `t` far above ``1/L`` makes ``\|V\|_F/t`` at the start small, and with it the relative test strict.
-- With `AbsoluteSum` on a [`StiefelManifold`](@ref), the iterates can cross a region where each step lowers
-  ``F`` by less than its rounding error. The solve then ends with `STALLED`, or with `MAXITERS` at the cap,
-  and not with `SUCCESS`. The options `max_stalls` and `max_iterations` of
-  [`GeometricOptimizers.OptimizationOptions`](@ref) set how long it goes on.
-- Where ``f`` subtracts a large constant, its rounding error is larger than its value shows. A solve can then
-  end with `LINESEARCH_FAILED` near the minimiser.
+- From a start near a minimiser the relative test has no scale, and the solve can end with `STALLED`,
+  `MAXITERS` or `LINESEARCH_FAILED`. Set `g_abstol` there.
+- A `t` far above ``1/L`` makes ``\|V\|_F/t`` at the start small, and with it the relative test strict. It also
+  raises [the smallest step size](@ref "The smallest step size"), so the solve can end with `LINESEARCH_FAILED`.
+- ``V`` has a rounding error of about ``\sqrt{n}\,\epsilon``, so that of the measure is about
+  ``\sqrt{n}\,\epsilon/t``. For a `t` many orders of magnitude below ``1/L`` this exceeds the measure, and ``V`` can
+  round to zero. The solve then reports `SUCCESS` at a point that is not stationary. Choose `t` of the order of
+  ``1/L``.
+- The method is of first order, and a solve can need many steps, with either term. It then ends with `MAXITERS`
+  at the cap, or with `STALLED` where the steps change ``F`` by less than its rounding error. The options
+  `max_iterations` and `max_stalls` of [`GeometricOptimizers.OptimizationOptions`](@ref) set how long it goes on.
+- Where the iteration for the subproblem ends without a solution, `t` is halved and stays smaller for the rest of
+  the solve. `solver.state.method_state.t` shows this. A second `solve!` starts from the iterate with the `t` of the
+  method. Without a solution for any `t`, the solve ends with `LINESEARCH_FAILED` and a `gnorm` of `NaN`.
+- The acceptance of a step allows a rounding error of ``4\epsilon|f|`` in ``f``. That of an ``f`` that subtracts a
+  large constant, or that adds many terms in `Float32`, can be larger. Steps close to the minimiser are then
+  rejected, and the solve can end with `LINESEARCH_FAILED`.
 - [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) do not accept the method.
 
 ### A term of the caller
@@ -109,7 +117,7 @@ import GeometricOptimizers: term_value, prox!, prox_jacobian!
 struct WeightedRows{W} <: GeometricOptimizers.ProximalTerm
     w::W
 end
-term_value(h::WeightedRows, x) = sum(h.w .* abs.(x); init = zero(eltype(x)))
+term_value(h::WeightedRows, x) = sum(h.w .* abs.(x))
 prox!(P, h::WeightedRows, Z, t) = (P .= sign.(Z) .* max.(abs.(Z) .- t .* h.w, 0))
 prox_jacobian!(W, h::WeightedRows, Z, t, D) = (W .= (abs.(Z) .> t .* h.w) .* D)
 
@@ -266,12 +274,14 @@ The step length along ``d`` starts at 1 and is halved up to 30 times. A step ``\
 ``\|E\|`` is at most half the last one, or where
 
 ```math
-\psi(M + \sigma d) \leq \psi(M) - 10^{-4}\,\sigma\,\langle E, d\rangle .
+\psi(M + \sigma d) \leq \psi(M) - 10^{-4}\,\sigma\,\langle E, d\rangle
++ 4\epsilon\,\big(|\psi(M)| + \|Z(M)\|^2\big),
 ```
 
-The first condition serves close to the solution, where the change of ``\psi`` is below its rounding error. The
-iteration starts at ``M = 0`` and ends at ``\|E\| \leq 2\epsilon\sqrt{n}\max(1, \|Z\|)``, with the machine epsilon
-``\epsilon``, after at most 50 steps. The method is a regularised semismooth Newton method as in
+with the machine epsilon ``\epsilon``. The last term is the rounding error of ``\psi``. Close to the solution the
+decrease of ``\psi`` is smaller than this error. The iteration starts at ``M = 0`` and ends at
+``\|E\| \leq 2\epsilon\sqrt{n}\max(1, \|Z\|)``, after at most ``50 + 10n^2`` steps. Only this test on ``\|E\|``
+returns a solution. The method is a regularised semismooth Newton method as in
 [xiao2018regularized](@cite), with the line search on ``\psi`` in place of the projection steps there.
 
 The code relies on no rate of this iteration. Where it ends without a solution, the step size ``t`` is halved and
@@ -412,8 +422,8 @@ gives the same iterates up to rounding, because ``tH``, ``th`` and ``M`` do not 
   ``x + \alpha V`` with ``\alpha \leq 1``, and their Algorithm 2 also changes ``t`` between two steps. Here
   ``\alpha`` is 1 and ``t`` is halved. With the same retraction, and where no trial is rejected, the iterates are those
   of their Algorithm 1. For
-  ``\alpha < 1`` a row of ``x + \alpha V = (1 - \alpha)x + \alpha P`` is zero only where the rows of both ``x`` and ``P`` are, so
-  a shortened step makes no new exact zero.
+  ``\alpha < 1`` a row of ``x + \alpha V = (1 - \alpha)x + \alpha P`` is in general zero only where the rows of both ``x`` and
+  ``P`` are, so a shortened step makes in general no new exact zero.
 - **The Grassmann manifold.** The paper treats the Stiefel manifold. The equations for the Grassmann manifold are
   those of this page.
 - **The inner line search.** The Newton method for the multiplier decides its step length by the residual and the

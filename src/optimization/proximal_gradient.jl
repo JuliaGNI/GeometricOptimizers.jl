@@ -100,10 +100,11 @@ end
 
 is_rotation_invariant(::RowNormSum) = true
 
-function term_value(h::RowNormSum, x::AbstractMatrix)
-    h.γ * sum(norm, eachrow(x); init = zero(eltype(x)))
-end
-term_value(h::AbsoluteSum, x::AbstractMatrix) = h.γ * sum(abs, x; init = zero(eltype(x)))
+# `sum` of an array without `init` is pairwise, so its rounding error stays below the band of the acceptance
+# test for many rows. With `init` it adds the terms one after another, and without it `sum(norm, eachrow(x))`
+# throws for a matrix without rows.
+term_value(h::RowNormSum, x::AbstractMatrix) = h.γ * sum([norm(row) for row in eachrow(x)])
+term_value(h::AbsoluteSum, x::AbstractMatrix) = h.γ * sum(abs, x)
 
 # The comparison with the threshold `τ` is false for `NaN`, so that a `NaN` stays in the result.
 function prox!(P, h::RowNormSum, Z, t)
@@ -196,14 +197,25 @@ the start. The step then fails with [`GeometricOptimizers.LINESEARCH_FAILED`](@r
   [`GeometricOptimizers.is_rotation_invariant`](@ref). A start that is no such point, one on a device,
   and a term that is not invariant raise an `ArgumentError`. The iterates on a `GrassmannManifold` do not
   depend on the basis that represents a subspace, up to rounding.
-- At a start near a minimiser the measure has no scale, and the relative test is strict: set `g_abstol`.
-- A `t` far above ``1/L`` makes the measure at the start small, and with it the relative test strict.
-- With [`GeometricOptimizers.AbsoluteSum`](@ref) on a `StiefelManifold`, the iterates can cross a region
-  where each step lowers ``F`` by less than its rounding error. The solve then ends with
-  [`GeometricOptimizers.STALLED`](@ref), or with [`GeometricOptimizers.MAXITERS`](@ref) at the cap, and
-  not with `SUCCESS`. The options `max_stalls` and `max_iterations` set how long it goes on.
-- An ``f`` that subtracts a large constant has a rounding error that its value does not show. A solve can
-  then end with `LINESEARCH_FAILED` near the minimiser.
+- At a start near a minimiser the measure has no scale, and the relative test is strict. The solve can then
+  end with [`GeometricOptimizers.STALLED`](@ref), [`GeometricOptimizers.MAXITERS`](@ref) or
+  `LINESEARCH_FAILED`: set `g_abstol`.
+- A `t` far above ``1/L`` makes the measure ``r`` at the start small. The relative test is then strict, and
+  the halving ends at a larger `t`, so the solve can end with `LINESEARCH_FAILED`.
+- ``V`` has a rounding error of about ``\sqrt{n}\,\epsilon``, so that of the measure is about
+  ``\sqrt{n}\,\epsilon/t``. For a `t` many orders of magnitude below ``1/L`` this exceeds the measure, and
+  ``V`` can round to zero. The solve then reports `SUCCESS` at a point that is not stationary. Choose `t` of
+  the order of ``1/L``.
+- The method is of first order, and a solve can need many steps, with either term. It then ends with
+  `MAXITERS` at the cap, or with `STALLED` where the steps change ``F`` by less than its rounding error.
+  `max_iterations` and `max_stalls` set how long it goes on.
+- Where the iteration for the subproblem ends without a solution, `t` is halved and stays smaller for the
+  rest of the solve. `solver.state.method_state.t` shows this. A second `solve!` starts from the iterate with
+  the `t` of the method. Without a solution for any `t`, the solve ends with `LINESEARCH_FAILED` and a `gnorm`
+  of `NaN`.
+- The acceptance of a step allows a rounding error of ``4\epsilon|f|`` in ``f``. That of an ``f`` that
+  subtracts a large constant, or that adds many terms in `Float32`, can be larger. Steps close to the
+  minimiser are then rejected, and the solve can end with `LINESEARCH_FAILED`.
 - [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref) do not accept the method.
 
 # Example
@@ -430,10 +442,13 @@ function _solve_subproblem!(V, ws, x, h, t::T) where {T}
     mul!(xᵀx, x.A', x.A)
     fill!(M, zero(T))
     e = _residual!(V, ws, x, h, t, M)
-    for step in 0:50
+    cap = 50 + 10 * length(M)
+    for step in 0:cap
         e ≤ 2 * eps(T) * sqrt(T(size(x, 2))) * max(one(T), norm(Z)) && return true
-        isfinite(e) && step < 50 || return false
+        isfinite(e) && step < cap || return false
         ψ = _dual_value(ws, h, t, M)
+        # the rounding error of `ψ`, which exceeds its decrease close to the solution
+        band = 4 * eps(T) * (abs(ψ) + dot(Z, Z))
         _newton_direction!(ws, x, h, t, e)
         descent = dot(E, d)
         σ = one(T)
@@ -442,7 +457,7 @@ function _solve_subproblem!(V, ws, x, h, t::T) where {T}
             M_trial .= M .+ σ .* d
             e_trial = _residual!(V, ws, x, h, t, M_trial)
             if e_trial ≤ e / 2 ||
-               _dual_value(ws, h, t, M_trial) ≤ ψ - T(1e-4) * σ * descent
+               _dual_value(ws, h, t, M_trial) ≤ ψ - T(1e-4) * σ * descent + band
                 e = e_trial
                 accepted = true
                 break
@@ -550,6 +565,7 @@ function accept!!(state, method::ProximalGradient, prob, p)
         ms.t / 2 ≥ t_min || break
         _solve_tangent_step!(state, method, ms.t / 2, t_min)
         direction!!(state, method)
+        clear_trials!!(state)
     end
     state.linesearch_failures += 1
     isfinite(F_trial) ? LINESEARCH_FAILED : NONFINITE
