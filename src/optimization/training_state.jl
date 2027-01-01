@@ -5,8 +5,10 @@
 
 The state of a training loop as a `NamedTuple` `(; x, method, iterations, epoch, f_calls, g_calls)` of
 host `Array`s, numbers and nested `NamedTuple`s. It shares no array with `opt`, and the caller chooses
-the file format. [`GeometricOptimizers.import_state!!`](@ref) reads it back, and the steps after it then
-equal those of `opt` bit for bit, on the same machine and package versions.
+the file format. [`GeometricOptimizers.import_state!!`](@ref) reads it back, and every accepted step and
+all subsequent steps after it equal those of `opt` bit for bit, on the same machine and package versions
+(`stepnorm` resets to zero on import, so any `NONFINITE` batch before the next accepted step reports
+`stepnorm = 0`).
 
 - `x` has the keys of the iterate. A manifold leaf in [`GeometricOptimizers.Lift`](@ref) is `(; Y, λ)`,
   the point and its complement; a packed leaf is the vector of its storage; every other leaf is its
@@ -42,7 +44,9 @@ state does not name its method, so an import cannot tell two methods with one la
 sure that the method and its coefficients are the same. The values are not tested: after the import of a
 `NaN` the next step returns `NONFINITE`. The exception is a `NaN` only in the complement `λ` of a leaf in
 `Lift`: the next step takes it for an edit, completes the point with a new `λ` from `rng`, and starts the
-moments of the leaf again.
+moments of the leaf again. `stepnorm` is reset to zero on import, so any `NONFINITE` batch before the
+next accepted step reports `stepnorm = 0`, while every accepted step and all subsequent steps match bit
+for bit.
 """
 function import_state!!(opt::TrainingSolver, s)
     (; state, method) = opt.solver

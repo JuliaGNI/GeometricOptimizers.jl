@@ -435,26 +435,33 @@ function _checked_retraction_matrix!(ws::RetractionWorkspace, R::AbstractRetract
         B::AbstractLieAlgHorMatrix)
     all(isfinite, retraction_matrix!(ws, R, B))
 end
-function _checked_retraction_matrix!(ws::RetractionWorkspace, R::Geodesic,
-        B::AbstractLieAlgHorMatrix)
-    _exponential_in_range!(ws, B, R.algorithm) &&
-        all(isfinite, retraction_matrix!(ws, R, B))
+function _checked_retraction_matrix!(ws::RetractionWorkspace{T}, R::Geodesic,
+        B::AbstractLieAlgHorMatrix{T}) where {T}
+    _checked_geodesic_matrix!(ws, B, R.algorithm)
 end
 
-# Whether the argument of the exponential is small enough for the algorithm. All but `TaylorSeries` throw
-# for one that is not finite. The scaling algorithms and `AugmentedPade` take the exponent of the one-norm
-# of the `2n × 2n` product, and the sum of all entries bounds that norm without a buffer.
-function _exponential_in_range!(ws::RetractionWorkspace, B::AbstractLieAlgHorMatrix,
-        ::AbstractExponentialAlgorithm)
+# `Geodesic` retraction for a finite lift, or `false` where the argument or the result is not
+# finite. All algorithms but `TaylorSeries` throw for an argument that is not finite; the scaling
+# algorithms and `AugmentedPade` take the exponent of the one-norm of the `2n × 2n` product `ws.X`,
+# and the sum of all entries bounds that norm without a buffer.
+function _checked_geodesic_matrix!(
+        ws::RetractionWorkspace{T}, B::AbstractLieAlgHorMatrix{T},
+        algorithm::AbstractExponentialAlgorithm) where {T}
     lift_factors!(ws, B)
-    isfinite(sum(abs, mul!(ws.X, ws.B̄ᵗ, ws.B̂)))
+    isfinite(sum(abs, mul!(ws.X, ws.B̄ᵗ, ws.B̂))) || return false
+    mul!(ws.B̂C, ws.B̂, 𝔄!(ws, ws.X, algorithm))
+    copyto!(ws.retracted, ws.𝕀_big)
+    mul!(ws.retracted, ws.B̂C, ws.B̄ᵗ, one(T), one(T))
+    all(isfinite, ws.retracted)
 end
 # `ProjectedSkew` forms `M - Mᵀ` for the lift `M` in an orthonormal basis. Every sum in it is at most
 # four times the Frobenius norm of the lift factor; the other factor of two is for the eigensolver.
-function _exponential_in_range!(ws::RetractionWorkspace{T}, B::AbstractLieAlgHorMatrix,
-        ::ProjectedSkew) where {T}
+function _checked_geodesic_matrix!(
+        ws::RetractionWorkspace{T}, B::AbstractLieAlgHorMatrix{T},
+        algorithm::ProjectedSkew) where {T}
     lift_factors!(ws, B)
-    isfinite(T(8) * norm(ws.B̂))
+    isfinite(T(8) * norm(ws.B̂)) || return false
+    all(isfinite, _geodesic_matrix!(ws, B, algorithm))
 end
 
 function _checked_cayley_retract_matrix!(ws::RetractionWorkspace{T, Matrix{T}},
