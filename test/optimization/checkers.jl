@@ -371,9 +371,11 @@ end
         test_no_order(check.retraction, T, true)
         @test check.passed === true
     end
-    # the verdict needs both tests: the linear function does not resolve its slope here
-    check = check_retraction(T[1, 0], T[0, 1]; rng = Xoshiro(6))
-    @test check.passed === (check.retraction.passed && check.slope.passed)
+    # at 0 the rounding error of the linear function scales with the direction
+    for x in (x₃(T), zeros(T, 3))
+        @test count(seed -> check_retraction(x, d₃(T); rng = Xoshiro(seed)).passed,
+            1:200) == 200
+    end
 end
 
 # One `OrderCheck` with the given verdict.

@@ -120,6 +120,12 @@ check_gradient(cancelling, [1.3]; rtol = 1024 * eps()).passed
   | `Float64` | 13000 of 13000 | 0 of 13000 |
   | `Float32` | 12866 of 13000 | 99 of 13000 |
 
+- **A right input can fail in `Float32`.** Where the error counts at one or two steps alone, the check
+  fails with an empty `window` and the order `NaN`. For a right retraction this happens mostly in the
+  test `slope`. Over 1000 random points with a random tangent vector each, `check_retraction` passes at
+  991 to 995 points of size ``6 \times 3`` and at 850 to 907 of size ``40 \times 8``, depending on the
+  manifold and the representation, and at all of them in `Float64`, on the same machine as the table.
+  Another `rng` or a check in `Float64` decides.
 - **Element types.** The checks are for `Float32` and `Float64`. `Float16` has too few steps and gives
   `passed = false`.
 - **Steps up to 1.** The largest step moves an array by its own norm. An objective returns `Inf` or `NaN`
@@ -240,7 +246,7 @@ rule with other sizes:
 |:--|:--|:--|
 | `check_gradient` | as above | `rtol` |
 | `retraction` | ``\|x\|`` | `eps(T)` |
-| `slope` | the largest of ``|\psi(\alpha \pm h)|`` and ``\|C\| \|x\|`` | `eps(T)` |
+| `slope` | the largest of ``|\psi(\alpha \pm h)|`` and ``\|C\| \max(\|x\|, (\alpha + h) \|\xi\|)`` | `eps(T)` |
 | `product` | the largest of ``\|\nabla f(x \pm hv)\|`` and ``\|Hv\|`` | `rtol` |
 
 The window holds the three smallest consecutive steps ``4h, 2h, h`` whose errors count, where the

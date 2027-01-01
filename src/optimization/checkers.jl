@@ -418,11 +418,11 @@ function check_retraction(x, ξ; representation::Representation = Lift(),
     Ξ = _given_direction(geo, pt, x₀, ξ)
     η = _leafwise(_represent, geo, pt, x₀, Ξ)
     γ = _leafwise(_geodesic_acceleration, geo, x₀, Ξ)
-    normx = _storage_norm(geo, x₀)
+    normx, normΞ = _storage_norm(geo, x₀), _storage_norm(geo, Ξ)
     trial = _alloc_point_like(geo, pt)
     R(α) = _point_view(geo, first(retract!!(trial, geo, pt, η, α)))
 
-    retraction = _order_check(_storage_norm(geo, Ξ), eps(T), 1) do h
+    retraction = _order_check(normΞ, eps(T), 1) do h
         residuals = _leafwise(geo, R(h), x₀, Ξ, γ) do _, y, a, B, C
             norm(_storage(y) .- _storage(a) .- h .* B .- (h^2 / 2) .* C)
         end
@@ -436,7 +436,8 @@ function check_retraction(x, ξ; representation::Representation = Lift(),
     ψ(β) = _storage_dot(geo, C, R(β))
     slope_check = _order_check(s, eps(T), 2) do h
         ψ₊, ψ₋ = ψ(α + h), ψ(α - h)
-        abs((ψ₊ - ψ₋) / (2 * h) - s), max(abs(ψ₊), abs(ψ₋), normC * normx)
+        abs((ψ₊ - ψ₋) / (2 * h) - s),
+        max(abs(ψ₊), abs(ψ₋), normC * max(normx, (α + h) * normΞ))
     end
     RetractionCheck(retraction, slope_check)
 end
