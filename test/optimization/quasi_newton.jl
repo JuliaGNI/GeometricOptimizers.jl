@@ -347,11 +347,14 @@ end
     @test isapprox(Y.A[1], T(-0.648274); rtol = max(1e-5, 64 * eps(T)))
 end
 
-@testset "LBFGS with each transport, $T" for T in REAL_ELTYPES
+@testset "LBFGS with each retraction and transport, $T" for T in REAL_ELTYPES
     p = standard_problem("procrustes_stiefel")
-    for transport in (
-        RotationTransport(), ProjectionTransport(), DifferentiatedCayleyTransport())
-        representation = Ambient(; transport)
+    for representation in (
+        Ambient(; transport = RotationTransport()),
+        Ambient(; transport = ProjectionTransport()),
+        Ambient(; transport = DifferentiatedCayleyTransport()),
+        Ambient(; retraction = Geodesic(), transport = RotationTransport()),
+        Ambient(; retraction = Geodesic(), transport = ProjectionTransport()))
         x, status = run_solve(p.f(T), p.g(T), p.x₀(T), LBFGS(; representation))
         @test status.code === SUCCESS
         @test p.f(T)(flat_storage(x)) ≈ p.fmin(T)
