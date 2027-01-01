@@ -1,17 +1,19 @@
-# The training loop on the solve core: one step per batch, with a scheduled step size and no stop test,
-# and a method for the whole iterate or one per leaf of a parameter tree.
+# The training loop on the solve core: one step per batch, with a step size from a schedule or a rule and
+# no stop test, and a method for the whole iterate or one per leaf of a parameter tree.
 
 """
     TrainingSolver
 
 The training loop that [`TrainingOptimizer`](@ref)`(prob, x₀, method, p)` prepares: an
 [`GeometricOptimizers.OptimizationSolver`](@ref) `solver`, whose iterate is `solver.state.x`, the
-schedule `step_size`, and the last `epoch` that a step was given.
+schedule or the rule `step_size`, the last `epoch` that a step was given, and `search_start`, the step at
+which the next search of a [`StochasticArmijo`](@ref) starts, and `NaN` for any other `step_size`.
 """
-mutable struct TrainingSolver{S <: OptimizationSolver, H}
+mutable struct TrainingSolver{S <: OptimizationSolver, H, T <: AbstractFloat}
     const solver::S
     const step_size::H
     epoch::Int
+    search_start::T
 end
 
 """
@@ -35,10 +37,12 @@ its iterate is `opt.solver.state.x`.
   a tree, a [`CompositeMethod`](@ref). Its `representation` holds the retraction. A `method` with a
   `linesearch` raises an `ArgumentError`. The first four run on a [`SymplecticStiefelManifold`](@ref) and
   a [`BiorthogonalManifold`](@ref) too.
-- `step_size` is a finite positive number or a schedule: an `isbits` callable from the schedule index
-  to the step size, such as [`LinearDecay`](@ref) or [`DecayingStatic`](@ref). All leaves take the same
-  step size. The cap `α_max` of a method shortens the step of its own leaf; that of a single method on
-  a tree shortens the step of the whole tree.
+- `step_size` is a finite positive number, a schedule or a rule. A schedule is an `isbits` callable from
+  the schedule index to the step size, such as [`LinearDecay`](@ref) or [`DecayingStatic`](@ref). A rule
+  finds the step size from the batch of the step: [`StochasticPolyak`](@ref) or
+  [`StochasticArmijo`](@ref). All leaves take the same step size. The cap `α_max` of a method shortens the
+  step of its own leaf; that of a single method on a tree shortens the step of the whole tree. Under a
+  `StochasticArmijo`, each of these caps bounds the one step of all leaves.
 - `rng` completes the sections of [`GeometricOptimizers.Lift`](@ref).
 
 A start that the loop or a method does not take raises an `ArgumentError`, which names the leaf of a
@@ -72,8 +76,8 @@ function TrainingOptimizer(prob::OptimizationProblem, x₀, method, p = nothing;
     pt = point(geo, x₀, rng)
     ad = prepare_gradient(prob, _point_view(geo, pt), p)
     state = OptimizationState(geo, pt, ad, _training_state(core, geo, pt))
-    TrainingSolver(
-        OptimizationSolver(prob, core, OptimizationOptions(T), state, p, rng), schedule, 0)
+    TrainingSolver(OptimizationSolver(prob, core, OptimizationOptions(T), state, p, rng),
+        schedule, 0, _first_search_start(T, schedule))
 end
 
 """
@@ -158,9 +162,9 @@ function _training_method(
     LeafMethods(methods), _training_geometry(T, methods, params(x₀), ())
 end
 
-# The loop evaluates once per step, at the iterate. A quasi-Newton method would read the same gradient at
-# both ends of a step, and `Newton` forms its direction where a solve accepts a trial. Every method is
-# therefore refused that is not known to run on one evaluation.
+# The loop evaluates the gradient once per step, at the iterate. A quasi-Newton method would read the same
+# gradient at both ends of a step, and `Newton` forms its direction where a solve accepts a trial. Every
+# method is therefore refused that is not known to run on one gradient.
 function _core_training_method(::Type{T}, method) where {T}
     throw(ArgumentError(
         "a training step runs `GradientMethod`, `MomentumMethod`, `Adam`, `ScalarMomentAdam`, " *
@@ -249,6 +253,12 @@ function update_method!!(state, m::LeafMethods, α, step, prev_pt, prev_g)
     _foreach_leaf((s, mᵢ, stepᵢ, prevᵢ, gᵢ) -> update_method!!(s, mᵢ, α, stepᵢ, prevᵢ, gᵢ),
         state, m, step, prev_pt, prev_g)
 end
+# The smallest cap of all leaves, for one step of the whole tree.
+function _method_αmax(state, m::LeafMethods)
+    cap = Ref(typemax(state.f))
+    _foreach_leaf((s, mᵢ) -> (cap[] = min(cap[], _method_αmax(s, mᵢ))), state, m)
+    cap[]
+end
 
 # Shorten the direction of each method whose step `α` is above its cap.
 function _cap_direction!!(state, method, α)
@@ -270,17 +280,20 @@ Take one training step on the batch `p` and return its
 [`GeometricOptimizers.OptimizationStatus`](@ref).
 
 The step size is that of the schedule at the index `epoch`, or, without one, at the number of the step,
-`iterations + 1`. [`epoch_number`](@ref)`(opt)` then returns `epoch`.
+`iterations + 1`. [`epoch_number`](@ref)`(opt)` then returns `epoch`. A [`StochasticPolyak`](@ref) or a
+[`StochasticArmijo`](@ref) finds the step size from `p` and does not read the index.
 
-A step evaluates the value and the gradient once, at the iterate and with `p`, and nothing at the new
-point. `f` and `gnorm` of the status therefore belong to the iterate before the step, and `stepnorm`
-and `drift` to the step. The code is `MAXITERS`, also at a zero gradient, because the loop has no stop
-test. Where the value, the gradient or the new point is not finite, the code is `NONFINITE`, and the
-iterate, the state of the method, `iterations` and the epoch stay as they were; the next batch continues
-from there. The same holds for a new point on a [`SymplecticStiefelManifold`](@ref) or a
-[`BiorthogonalManifold`](@ref) whose [`GeometricOptimizers.drift`](@ref) is 1 or more, and for a step
-whose [`GeometricOptimizers.riemannian_norm`](@ref) is `NaN`. They also stay
-where the objective throws. In a status with the code `NONFINITE`, `stepnorm`
+A step evaluates the value and the gradient once, at the iterate and with `p`. Only a `StochasticArmijo`
+evaluates more: the value at each trial of its search, with the same `p`. `f` and `gnorm` of the status
+therefore belong to the iterate before the step, and `stepnorm` and `drift` to the step.
+`linesearch_failures` counts the searches that did not accept a step. The code is `MAXITERS`, also at a
+zero gradient, because the loop has no stop test. Where the value, the gradient or the new point is not
+finite, the code is `NONFINITE`, and the iterate, the state of the method, `iterations` and the epoch stay
+as they were; the next batch continues from there. The same holds for a new point on a
+[`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) whose
+[`GeometricOptimizers.drift`](@ref) is 1 or more, for a step whose
+[`GeometricOptimizers.riemannian_norm`](@ref) is `NaN`, and for a search whose slope or last trial is not
+finite. They also stay where the objective throws. In a status with the code `NONFINITE`, `stepnorm`
 is that of the last step taken (or zero after [`GeometricOptimizers.import_state!!`](@ref) until the
 next accepted step), and `drift` that of the iterate.
 
@@ -295,7 +308,7 @@ function step!!(opt::TrainingSolver, p, epoch::Union{Nothing, Integer} = nothing
     (; state, method) = solver
     e = _check_epoch(epoch)
     t = e === nothing ? state.iterations + 1 : e
-    α = _step_size_at(typeof(state.f), opt.step_size, t)
+    step_size = _step_size_at(typeof(state.f), opt.step_size, t)
     _check_parameters(solver, p)
     solver.p = p
     evaluate!!(solver; refresh = true)
@@ -303,8 +316,7 @@ function step!!(opt::TrainingSolver, p, epoch::Union{Nothing, Integer} = nothing
     state.held = false
     _is_finite(state) || return _training_status(state, NONFINITE)
     direction!!(state, method)
-    _cap_direction!!(state, method, α)
-    code = _move!!(state, method, α)
+    code = _take_step!!(opt, step_size, p)
     if code !== NONFINITE
         state.iterations += 1
         e === nothing || (opt.epoch = e)
@@ -329,6 +341,7 @@ function _move!!(state, method, α)
 end
 
 function _training_status(state, code)
-    OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls, 0, state.f,
-        state.gnorm, state.stepnorm, drift(state.geo, state.pt))
+    OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,
+        state.linesearch_failures, state.f, state.gnorm, state.stepnorm,
+        drift(state.geo, state.pt))
 end

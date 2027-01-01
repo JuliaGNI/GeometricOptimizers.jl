@@ -736,6 +736,33 @@ if Metal.functional()
         compare(device, host)
         compare(restored, host)
     end
+
+    # The two sides can count different trials where a trial passes the test within its rounding error,
+    # so the steps are compared and not the counts.
+    @testset "a mixed composite tree trains on Metal with $(nameof(typeof(rule))) and matches the host" for rule in (
+        StochasticPolyak(; α_max = 1e-1), StochasticArmijo(; α_max = 1))
+        include(joinpath(@__DIR__, "..", "helpers", "training_fixtures.jl"))
+        T = Float32
+        allowscalar(false)
+        build(place) = TrainingOptimizer(MIXED, mixed_tree(T; place),
+            CompositeMethod(FactoredStiefelAdam(), Adam()), mixed_batch(T, 1; place);
+            step_size = rule, rng = Random.Xoshiro(3))
+        host, device = build(identity), build(MtlArray)
+        start = host_leaves(host.solver.state.x)
+        for k in 1:10
+            s_h = GeometricOptimizers.step!!(host, mixed_batch(T, k))
+            s_d = GeometricOptimizers.step!!(device, mixed_batch(T, k; place = MtlArray))
+            @test s_d.code === s_h.code === GeometricOptimizers.MAXITERS
+            @test s_d.f ≈ s_h.f rtol = 1e-3
+            @test s_d.stepnorm ≈ s_h.stepnorm rtol = 1e-3
+        end
+        d, h = host_leaves(device.solver.state.x), host_leaves(host.solver.state.x)
+        for k in keys(h)
+            @test norm(d[k] - h[k]) ≤ T(1e-3) * max(1, norm(h[k]))
+            @test norm(d[k] - start[k]) > 1e-2
+        end
+        @test all(x -> coordinates(x) isa MtlArray{T}, mixed_leaves(device.solver.state.x))
+    end
 else
     @test_skip Metal.functional()
 end

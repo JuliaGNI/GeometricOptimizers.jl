@@ -95,6 +95,8 @@ function _schedule(::Type{T}, step_size) where {T}
         "$(typeof(s))"))
     s
 end
+# A rule is no callable: a step gets its length from the rule after the evaluation of its batch.
+_schedule(::Type{T}, rule::StepSizeRule) where {T} = _convert_rule(T, rule)
 function _convert_schedule(::Type{T}, η::Real) where {T}
     _check_step_size("step_size", T, η)
     Returns(T(η))
@@ -114,3 +116,4 @@ function _step_size_at(::Type{T}, schedule::S, t::Int) where {T, S}
         "the step size at the schedule index $(t) must be finite and nonnegative in $(T), got $(η)"))
     α
 end
+_step_size_at(::Type, rule::StepSizeRule, ::Int) = rule

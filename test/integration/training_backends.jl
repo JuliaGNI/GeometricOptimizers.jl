@@ -59,6 +59,38 @@ const LIFT = Lift(; retraction = Geodesic())
     @test host_leaves(restored.solver.state.x) == host_leaves(device.solver.state.x)
 end
 
+@testset "$(nameof(typeof(rule))) on JLArray, $T" for T in REAL_ELTYPES,
+    rule in (StochasticPolyak(; α_max = 1e-1), StochasticArmijo(; α_max = 1))
+
+    method = CompositeMethod(ScalarMomentAdam(; representation = LIFT), Adam())
+    build(place; seed = 11) = TrainingOptimizer(MIXED, mixed_tree(T; seed, place), method,
+        mixed_batch(T, 1; place); step_size = rule, rng = Xoshiro(3))
+    host, device = build(identity), build(JLArray)
+    compare() = begin
+        h, d = host_leaves(host.solver.state.x), host_leaves(device.solver.state.x)
+        for k in keys(h)
+            @test norm(d[k] - h[k]) ≤ 256 * eps(T) * norm(h[k])
+        end
+    end
+    for k in 1:5
+        s_h = step!!(host, mixed_batch(T, k))
+        s_d = step!!(device, mixed_batch(T, k; place = JLArray))
+        @test s_d.code === s_h.code === GeometricOptimizers.MAXITERS
+        @test s_d.stepnorm > 0
+        @test (s_d.f_calls, s_d.linesearch_failures) ==
+              (s_h.f_calls, s_h.linesearch_failures)
+        compare()
+    end
+    @test all(x -> coordinates(x) isa JLArray{T}, mixed_leaves(device.solver.state.x))
+
+    s = export_state(device)
+    @test all(a -> a isa Array{T}, arrays(s))
+    restored = import_state!!(build(JLArray; seed = 12), s)
+    batch = mixed_batch(T, 6; place = JLArray)
+    @test step!!(restored, batch) === step!!(device, batch)
+    @test host_leaves(restored.solver.state.x) == host_leaves(device.solver.state.x)
+end
+
 @testset "a device takes up a saved state of views, $T" for T in REAL_ELTYPES
     quad = OptimizationProblem((x, p) -> sum(abs2, x .- p) / 2;
         gradient = (g, x, p) -> (g .= x .- p; nothing))
