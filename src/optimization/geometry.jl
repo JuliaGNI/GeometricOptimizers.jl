@@ -56,6 +56,15 @@ struct Ambient{M <: StiefelMetric, TR <: AbstractVectorTransport} <: Representat
     end
 end
 
+# The keyword constructors, which the printed form of a method holds. Printing the type itself
+# qualifies its name where it is not visible.
+function Base.show(io::IO, rep::Lift)
+    print(io, Lift, "(; retraction = ", rep.retraction, ")")
+end
+function Base.show(io::IO, rep::Ambient)
+    print(io, Ambient, "(; metric = ", rep.metric, ", transport = ", rep.transport, ")")
+end
+
 _geo_backend(::Array) = CPU()
 _geo_backend(x::AbstractArray) = KernelAbstractions.get_backend(x)
 _geo_backend(x::Manifold) = _geo_backend(x.A)
@@ -1237,9 +1246,9 @@ Copy tangent vector `src` into `dest` under `geo` and return `dest`.
 """
 function copy!!(dest::AbstractArray, ::Union{EuclideanGeometry, AmbientGeometry},
         src::AbstractArray)
-    (copyto!(dest, src); dest)
+    _copy_tangent!!(dest, src)
 end
-copy!!(dest::LiftVector, ::LiftGeometry, src::LiftVector) = (copyto!(dest.v, src.v); dest)
+copy!!(dest::LiftVector, ::LiftGeometry, src::LiftVector) = _copy_tangent!!(dest, src)
 function copy!!(dest, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, src) where {K}
     dest_nt = _check_tree_container(Val(K), dest)
     src_nt = _check_tree_container(Val(K), src)

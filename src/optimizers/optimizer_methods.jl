@@ -871,6 +871,7 @@ end
 function DirectMomentum(;
         α = DEFAULT_MOMENTUM_α, metric::StiefelMetric = CanonicalMetric(),
         transport::AbstractVectorTransport = ProjectionTransport())
+    _check_not_bool("α", α)
     DirectMomentum{typeof(float(α))}(float(α), metric, transport)
 end
 
@@ -937,6 +938,10 @@ end
 function DirectScalarMomentAdam(; β₁ = 9.0e-1, β₂ = 9.9e-1, δ = 1.0e-8, α_max = 1.0,
         metric::StiefelMetric = CanonicalMetric(),
         transport::AbstractVectorTransport = ProjectionTransport())
+    _check_not_bool("β₁", β₁)
+    _check_not_bool("β₂", β₂)
+    _check_not_bool("δ", δ)
+    _check_not_bool("α_max", α_max)
     β₁, β₂, δ, α_max = promote(float(β₁), float(β₂), float(δ), float(α_max))
     DirectScalarMomentAdam{typeof(δ)}(β₁, β₂, δ, α_max, metric, transport)
 end
@@ -1311,45 +1316,55 @@ function change_precision(::Type{T}, m::CompositeMethod) where {T}
     CompositeMethod(change_precision(T, m.manifold), change_precision(T, m.array))
 end
 
-function _show_core_options!(parts::Vector{String}, alg)
-    alg.linesearch === nothing || push!(parts, "linesearch = $(alg.linesearch)")
-    if hasfield(typeof(alg), :representation) && alg.representation !== nothing
-        push!(parts, "representation = $(alg.representation)")
+# The first-order methods below print as a call of their keyword constructor that gives an
+# equal method. `repr` keeps the element type of a `Float16` or `Float32` number: `0.9f0`, not `0.9`.
+# A `BigFloat` number prints as its digits, which evaluate to a `Float64`.
+function _show_core_options(io::IO, alg, has_prior::Bool)
+    if alg.linesearch !== nothing
+        print(io, has_prior ? ", " : "; ", "linesearch = ", alg.linesearch)
+        has_prior = true
     end
-    parts
+    if hasfield(typeof(alg), :representation) && alg.representation !== nothing
+        print(io, has_prior ? ", " : "; ", "representation = ", alg.representation)
+    end
+    nothing
 end
 
 function Base.show(io::IO, alg::GradientMethod)
-    parts = _show_core_options!(String[], alg)
-    print(io, "GradientMethod(", isempty(parts) ? "" : "; " * join(parts, ", "), ")")
+    print(io, "GradientMethod(")
+    _show_core_options(io, alg, false)
+    print(io, ")")
 end
 function Base.show(io::IO, alg::MomentumMethod)
-    parts = ["α = $(alg.α)"]
-    _show_core_options!(parts, alg)
-    print(io, "MomentumMethod(; ", join(parts, ", "), ")")
+    print(io, "MomentumMethod(; α = ", repr(alg.α))
+    _show_core_options(io, alg, true)
+    print(io, ")")
 end
 function Base.show(io::IO, alg::Adam)
-    parts = ["β₁ = $(alg.β₁)", "β₂ = $(alg.β₂)", "δ = $(alg.δ)"]
-    _show_core_options!(parts, alg)
-    print(io, "Adam(; ", join(parts, ", "), ")")
+    print(io, "Adam(; β₁ = ", repr(alg.β₁), ", β₂ = ", repr(alg.β₂), ", δ = ", repr(alg.δ))
+    _show_core_options(io, alg, true)
+    print(io, ")")
 end
 function Base.show(io::IO, alg::ScalarMomentAdam)
-    parts = ["β₁ = $(alg.β₁)", "β₂ = $(alg.β₂)", "δ = $(alg.δ)"]
-    alg.ambient_norm && push!(parts, "ambient_norm = true")
-    alg.α_max === nothing || push!(parts, "α_max = $(alg.α_max)")
-    _show_core_options!(parts, alg)
-    print(io, "ScalarMomentAdam(; ", join(parts, ", "), ")")
+    print(io, "ScalarMomentAdam(; β₁ = ", repr(alg.β₁), ", β₂ = ", repr(alg.β₂),
+        ", δ = ", repr(alg.δ))
+    alg.ambient_norm && print(io, ", ambient_norm = true")
+    alg.α_max === nothing || print(io, ", α_max = ", repr(alg.α_max))
+    _show_core_options(io, alg, true)
+    print(io, ")")
 end
 function Base.show(io::IO, alg::AdamWithEuclideanDecay)
-    parts = ["β₁ = $(alg.β₁)", "β₂ = $(alg.β₂)", "δ = $(alg.δ)", "λ = $(alg.λ)"]
-    _show_core_options!(parts, alg)
-    print(io, "AdamWithEuclideanDecay(; ", join(parts, ", "), ")")
+    print(io, "AdamWithEuclideanDecay(; β₁ = ", repr(alg.β₁), ", β₂ = ", repr(alg.β₂),
+        ", δ = ", repr(alg.δ), ", λ = ", repr(alg.λ))
+    _show_core_options(io, alg, true)
+    print(io, ")")
 end
 function Base.show(io::IO, alg::FactoredStiefelAdam)
-    parts = ["β₁ = $(alg.β₁)", "β₂ = $(alg.β₂)", "δ = $(alg.δ)", "α_max = $(alg.α_max)",
-        "metric = $(alg.metric)", "transport = $(alg.transport)"]
-    _show_core_options!(parts, alg)
-    print(io, "FactoredStiefelAdam(; ", join(parts, ", "), ")")
+    print(io, "FactoredStiefelAdam(; β₁ = ", repr(alg.β₁), ", β₂ = ", repr(alg.β₂),
+        ", δ = ", repr(alg.δ), ", α_max = ", repr(alg.α_max),
+        ", metric = ", alg.metric, ", transport = ", alg.transport)
+    _show_core_options(io, alg, true)
+    print(io, ")")
 end
 Base.show(io::IO, alg::Newton) = print(io, "Newton")
 function Base.show(io::IO, alg::Union{BFGS, DFP})
