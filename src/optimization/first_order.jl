@@ -83,6 +83,15 @@ function _grad_rep_tmp!!(geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry}
     gradient_rep!!(geo.grad_tmp, geo, pt, G)
 end
 
+# The derivative of the objective with respect to the coordinates of a tangent vector at `pt`, from the
+# Euclidean gradient `G`, in the scratch tangent of `geo`. It is the gradient of `gradient_rep!!` where
+# the inner product is the dot product of the coordinates, and `SectionGeometry` has a method of its own.
+_derivative_rep!!(geo, pt, G) = _grad_rep_tmp!!(geo, pt, G)
+function _derivative_rep!!(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt, G) where {K}
+    _tree_map(_derivative_rep!!, Val(K), geo.leaves, _check_tree_container(Val(K), pt),
+        _check_tree_container(Val(K), G))
+end
+
 function _core_bias_weights(β::T, t::Int) where {T <: AbstractFloat}
     βt = β^t
     denom = one(T) - βt
@@ -401,9 +410,9 @@ function direction!!(state, method::Adam)
     t = ms.t + 1
     c₁₁, c₁₂ = _core_bias_weights(method.β₁, t)
     c₂₁, c₂₂ = _core_bias_weights(method.β₂, t)
-    g_tan = _grad_rep_tmp!!(state.geo, state.pt, state.g)
+    d = _derivative_rep!!(state.geo, state.pt, state.g)
     _adam_direction!!(
-        state.ξ, state.geo, ms.m₁, ms.rms₂, g_tan, c₁₁, c₁₂, c₂₁, c₂₂, method.δ)
+        state.ξ, state.geo, ms.m₁, ms.rms₂, d, c₁₁, c₁₂, c₂₁, c₂₂, method.δ)
     state
 end
 
@@ -425,8 +434,8 @@ function update_method!!(state, method::Union{Adam, AdamWithEuclideanDecay},
     t = ms.t + 1
     c₁₁, c₁₂ = _core_bias_weights(method.β₁, t)
     c₂₁, c₂₂ = _core_bias_weights(method.β₂, t)
-    g_tan = _grad_rep_tmp!!(state.geo, prev_pt, prev_g)
-    _adam_update!!(ms.m₁, ms.rms₂, state.geo, g_tan, c₁₁, c₁₂, c₂₁, c₂₂)
+    d = _derivative_rep!!(state.geo, prev_pt, prev_g)
+    _adam_update!!(ms.m₁, ms.rms₂, state.geo, d, c₁₁, c₁₂, c₂₁, c₂₂)
     ms.t = t
     state
 end
