@@ -233,6 +233,27 @@ end
     @test solver.state.preconditioner.failures == 1
 end
 
+@testset "Products of P⁻¹ whose squares leave the range, $T" for T in REAL_ELTYPES
+    # the Hessian is `σP`, so one pair gives the direction `-x`. At the first step the slope underflows
+    # too, which is no failure of `P`.
+    cases = T === Float32 ? ((1.0f-23, 1.0f0), (1.0f25, 1.0f-5)) :
+            ((1.0e-165, 1.0), (1.0e165, 1.0e-5))
+    for (σ, r) in cases
+        f, g = weighted(σ .* T[1, 2])
+        x₀ = r .* T[1, 3]
+        # the squares underflow to 0 or overflow
+        @test !(floatmin(T) ≤ dot(g(x₀), g(x₀)) < Inf)
+        solver = start(f, g, x₀, LBFGS(; linesearch = fixed(1 / (4 * σ))); g_reltol = 0,
+            preconditioner = Diagonal(T[1, 2]))
+        step!!(solver)
+        @test solver.state.preconditioner.failures == 0
+        @test solver.state.x != x₀ && solver.state.method_state.npairs == 1
+        GeometricOptimizers.direction!!(solver.state, solver.method)
+        @test isapprox(solver.state.ξ, -solver.state.x; rtol = 64 * eps(T))
+        @test solver.state.preconditioner.failures == 0
+    end
+end
+
 @testset "A zero gradient is no failure of P, $T" for T in REAL_ELTYPES
     f, g = weighted(T[1, 2])
     solver = start(f, g, T[0, 0], LBFGS(); preconditioner = Diagonal(T[1, 2]))

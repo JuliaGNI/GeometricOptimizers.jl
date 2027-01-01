@@ -357,7 +357,8 @@ _is_positive(a) = a > 0 && isfinite(a)
 
 # Replace the vector `q` in `state.ξ` by `H₀q`, and return whether `H₀` is usable. Without a
 # preconditioner `H₀ = γI`, and with `P` it is `γP⁻¹` with the scale of the newest pair in the metric of
-# `P⁻¹`. The products with `q = 0` say nothing about `P`.
+# `P⁻¹`. The products with `q = 0` say nothing about `P`. Each product has one factor of unit norm, because
+# `yᵀP⁻¹y` and `qᵀP⁻¹q` can underflow to 0 or overflow for a usable `P`.
 function _initial_inverse!!(state, method::LBFGS)
     (; geo, pt, preconditioner) = state
     ms = state.method_state
@@ -369,13 +370,16 @@ function _initial_inverse!!(state, method::LBFGS)
     γ = one(ms.γ)
     if method.initial === :scaled && ms.npairs > 0
         s, y = ms.S[ms.newest], ms.Y[ms.newest]
+        ny = riemannian_norm(geo, pt, y)
         LinearAlgebra.ldiv!(z, P, y)
+        z ./= ny
         yz = inner(geo, pt, y, z)
-        γ = inner(geo, pt, s, y) / yz
+        γ = (inner(geo, pt, s, y) / ny) / yz
         _is_positive(yz) && isfinite(γ) || return false
     end
     iszero(state.ξ) && return true
     LinearAlgebra.ldiv!(z, P, state.ξ)
+    state.ξ ./= riemannian_norm(geo, pt, state.ξ)
     _is_positive(inner(geo, pt, state.ξ, z)) || return false
     state.ξ = scale!!(copy!!(state.ξ, geo, z), geo, γ)
     true
