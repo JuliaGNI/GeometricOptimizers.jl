@@ -31,7 +31,7 @@ The gradient can have one of four forms:
 - `value_and_gradient`, a function `(g, x, p)` that writes the gradient into `g` and returns the value,
   for an objective whose value and gradient share their work;
 - `gradient`, a backend of ADTypes such as `AutoZygote()`;
-- no keyword, for `AutoForwardDiff()`.
+- neither `gradient` nor `value_and_gradient`, for `AutoForwardDiff()`.
 
 `AutoForwardDiff()` runs on the host and supports plain host arrays as well as host
 [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) starts (differentiating with respect to
