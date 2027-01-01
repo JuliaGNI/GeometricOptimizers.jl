@@ -1,5 +1,5 @@
-# `OptimizationProblem`, its options and its status: the forms of a gradient, the kernel types, and the
-# starts that need a gradient.
+# `OptimizationProblem`, its options and its status: the forms of a gradient and of a Hessian, the kernel
+# types, and the starts that need a gradient.
 
 using ADTypes: AutoForwardDiff, AutoZygote
 using GeometricOptimizers
@@ -66,6 +66,27 @@ end
     @test OptimizationProblem(rosenbrock).gradient === AutoForwardDiff()
 end
 
+@testset "The form of a Hessian" begin
+    hessian!(H, x, p) = error("a method that needs no Hessian evaluates it")
+    given = OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!,
+        hessian = hessian!)
+    @test given.hessian === hessian!
+    @test OptimizationProblem(rosenbrock).hessian === nothing
+    @test OptimizationProblem(rosenbrock; hessian = nothing).hessian === nothing
+    # a `hessian` is no source of the gradient
+    @test OptimizationProblem(rosenbrock; hessian = hessian!).gradient === AutoForwardDiff()
+    for backend in (AutoForwardDiff(), AutoZygote())
+        @test_throws r"^ArgumentError: `hessian` is a function `hessian\(H, x, p\)` or `nothing`" OptimizationProblem(
+            rosenbrock; hessian = backend)
+    end
+    # a method that needs no Hessian ignores it
+    reference = OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!)
+    for T in REAL_ELTYPES
+        x = iterates(given, T)
+        @test x isa Vector{Vector{T}} && x == iterates(reference, T)
+    end
+end
+
 @testset "The value is converted to the element type of the iterate, $T" for T in REAL_ELTYPES
     wide(x, p) = rosenbrock(Float64.(x), p)
     @test wide(T[1, 2], nothing) isa Float64
@@ -103,6 +124,7 @@ end
     @test isbits(OptimizationProblem(rosenbrock))
     @test isbits(OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!))
     @test isbits(OptimizationProblem(rosenbrock; value_and_gradient = rosenbrock_combined!))
+    @test isbits(OptimizationProblem(rosenbrock; hessian = (H, x, p) -> fill!(H, 0)))
     @test isbits(Lift())
     @test isbits(Lift(; retraction = Geodesic()))
     @test isbits(Ambient())

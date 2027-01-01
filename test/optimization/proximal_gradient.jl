@@ -221,6 +221,21 @@ end
     end
 end
 
+@testset "A Hessian of the problem is ignored, $T" for T in REAL_ELTYPES
+    problem = planted(T)
+    reference = counted_problem(problem.f, problem.∇f!)
+    given = OptimizationProblem(reference.f; gradient = reference.gradient,
+        hessian = (H, x, p) -> error("a method that needs no Hessian evaluates it"))
+    for (M, term) in TERMS
+        method = ProximalGradient(term(problem.γ); t = 1 / problem.L)
+        x₀ = M(problem.x₀)
+        x, status = solve(given, x₀, method)
+        x_reference, status_reference = solve(reference, x₀, method)
+        @test x isa M{T} && x.A == x_reference.A
+        @test status === status_reference
+    end
+end
+
 @testset "The iterates without a nonsmooth term are those of GradientMethod, $T" for T in REAL_ELTYPES
     # the direction of `GradientMethod`, then an independent QR; the eigenvectors are stationary here,
     # so the start is another one
