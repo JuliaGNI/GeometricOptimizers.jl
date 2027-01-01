@@ -15,7 +15,8 @@ function core_method(::Type{T}, method) where {T}
     throw(ArgumentError(
         "a solve of an `OptimizationProblem` runs a first-order method " *
         "(`GradientMethod`, `MomentumMethod`, `Adam`, `ScalarMomentAdam`, " *
-        "`AdamWithEuclideanDecay`, or `FactoredStiefelAdam`), not $method"))
+        "`AdamWithEuclideanDecay`, or `FactoredStiefelAdam`), a quasi-Newton method " *
+        "(`BFGS`, `DFP`, or `LBFGS`), or `Newton`, not $method"))
 end
 function core_method(::Type{T}, method::GradientMethod) where {T}
     GradientMethod(;
@@ -35,7 +36,8 @@ _method_representation(method::GradientMethod) = _representation(method.represen
 _method_representation(_) = Lift()
 
 # Raise an `ArgumentError` for a method that does not run from `x₀`: first for the manifolds of
-# `SectionManifold`, which every method shares, and then for the requirements of the method.
+# `SectionManifold`, and then for the requirements of the method. `Newton`, which takes vectors only, has a
+# method of its own.
 function _check_method_start(method, x₀)
     name = _section_manifold_name(x₀)
     name === nothing || _check_section_method(method, name)

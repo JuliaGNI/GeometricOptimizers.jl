@@ -406,7 +406,7 @@ The slope of the line search is ``\langle{}d, W(\alpha)\rangle`` with the deriva
 
 Every eigenvalue of ``\frac{\alpha}{2}\xi`` then has a modulus of at most ``\frac{1}{2}``, so the eigenvalues of ``\mathbb{I}\mp\frac{\alpha}{2}\xi`` stay at least ``\frac{1}{2}`` away from zero, and the bound is at most half the distance to the first pole. The exponential has no pole, and under the same bound no eigenvalue of ``\exp(\alpha\xi)`` exceeds ``e`` in modulus. A change of the section maps ``\xi`` to ``h^{-1}\xi{}h``, which has the same eigenvalues, so the bound does not depend on the section. With the factors ``\xi = \hat{B}\bar{B}^T`` of [`GeometricOptimizers.lift_factors`](@ref), the nonzero eigenvalues of ``\xi`` are those of the small matrix ``\bar{B}^T\hat{B}``, and no ``N\times{}N`` matrix is decomposed. A nilpotent ``\xi`` has ``\rho(\xi) = 0`` and no bound in exact arithmetic. Where it is not triangular, its computed eigenvalues can be rounding errors, and the computed bound is then large and finite.
 
-On the Stiefel and the Grassmann manifold the bound is ``2\pi/\|\xi\|``. It does not carry over, because the norm of ``\xi`` in the metric says nothing about the poles: at ``U = \mathbb{I}_2\in{}Sp(2, 2)`` the lift ``\xi = \mathrm{diag}(1, -1)`` has its first pole at ``\alpha = 2``, and ``2\pi/\|\xi\| = 2\pi`` in the metric.
+On the Stiefel and the Grassmann manifold the bound is ``c/\|\xi\|``, with ``c = 2\pi`` for [`Cayley`](@ref) and ``c = \pi/2`` for [`Geodesic`](@ref). It does not carry over, because the norm of ``\xi`` in the metric says nothing about the poles: at ``U = \mathbb{I}_2\in{}Sp(2, 2)`` the lift ``\xi = \mathrm{diag}(1, -1)`` has its first pole at ``\alpha = 2``, and ``2\pi/\|\xi\| = 2\pi`` in the metric.
 
 ## Library functions
 

@@ -1,10 +1,11 @@
-# `JLArray` backend tests for first-order methods on the solve core under `allowscalar(false)`.
+# `JLArray` backend tests for the first-order and the quasi-Newton methods on the solve core under
+# `allowscalar(false)`.
 
 using GeometricOptimizers
-using GeometricOptimizers: GeometricSolvers, Lift, LiftVector, step!!
+using GeometricOptimizers: Ambient, GeometricSolvers, Lift, LiftVector, step!!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
-using LinearAlgebra: norm, tr
+using LinearAlgebra: Diagonal, Symmetric, diag, eigvecs, norm, qr, svd, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Xoshiro
 using Test
@@ -32,6 +33,14 @@ function _assert_value_backend(v::NamedTuple, ::Type{AT}, ::Type{T}) where {AT, 
     end
 end
 _assert_value_backend(_, ::Type, ::Type) = nothing
+# the pairs of `LBFGS` are on the device, and their scalars on the host
+function _assert_method_state_backend(
+        ms::GeometricOptimizers.LimitedMethodState, ::Type{AT}, ::Type{T}) where {AT, T}
+    for v in [ms.S; ms.Y]
+        _assert_value_backend(v, AT, T)
+    end
+    @test ms.ρ isa Vector{T} && ms.a isa Vector{T}
+end
 
 @testset "JLArray vector backend keeps method state on device, $T" for T in REAL_ELTYPES
     prob = OptimizationProblem(
@@ -46,7 +55,9 @@ _assert_value_backend(_, ::Type, ::Type) = nothing
         ScalarMomentAdam(; linesearch = ls),
         ScalarMomentAdam(; δ = zero(T), ambient_norm = true, linesearch = ls),
         AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls),
-        AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls))
+        AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls),
+        BFGS(; linesearch = ls), DFP(; linesearch = ls), LBFGS(; linesearch = ls),
+        LBFGS(; memory = 2, linesearch = ls, representation = Ambient()))
         s_h = init(prob, x0, m, d)
         s_d = init(prob, JLArray(copy(x0)), m, JLArray(copy(d)))
         _assert_method_state_backend(s_d.state.method_state, JLArray, T)
@@ -78,7 +89,23 @@ _assert_value_backend(_, ::Type, ::Type) = nothing
     end
 end
 
-@testset "First-order methods on JLArray manifolds and trees, $T" for T in REAL_ELTYPES
+@testset "The bound on yᵀQy on a JLArray, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem((x, p) -> p * sum(abs2, x) / 2;
+        gradient = (g, x, p) -> (g .= p .* x; nothing))
+    for M in (BFGS, DFP), σ in T[3e-8, 1, 3e8],
+        (δ, due) in ((eps(T) / 4, true), (4 * eps(T), false))
+        solver = init(prob, JLArray(T[0, 2]),
+            M(; linesearch = GeometricSolvers.Static(0.5)), σ; g_reltol = 0)
+        ms = solver.state.method_state
+        copyto!(ms.Q, T[1 0; 0 δ] ./ σ)
+        GeometricOptimizers.evaluate!!(solver)
+        GeometricOptimizers.direction!!(solver.state, solver.method)
+        @test ms.Q isa JLArray{T, 2}
+        @test ms.scale_due == due
+    end
+end
+
+@testset "The methods on JLArray manifolds and trees, $T" for T in REAL_ELTYPES
     rng = Xoshiro(701)
     N, n = 6, 3
     C_h = T.(randn(rng, N, n))
@@ -87,12 +114,20 @@ end
     Y_h = rand(rng, StiefelManifold{T}, N, n)
     Z_h = rand(rng, GrassmannManifold{T}, N, n)
     v_h = T[1, -2, 3]
+    # The starts of the quasi-Newton methods are near the minimisers, where the Hessian is positive
+    # definite: a secant pair of a small curvature enlarges the round-off of the two backends.
+    top = eigvecs(Symmetric(M_h))[:, (N - n + 1):N]
+    Z_near = GrassmannManifold(Matrix(qr(top + Z_h.A / 4).Q))
+    U, _, V = svd(C_h)
+    near = qr(U * V' + Y_h.A / 4)
+    Y_near = StiefelManifold(Matrix(near.Q) * Diagonal(sign.(diag(near.R))))
 
     C_d = JLArray(copy(C_h))
     M_d = JLArray(copy(M_h))
-    Y_d = StiefelManifold(JLArray(copy(Y_h.A)))
-    Z_d = GrassmannManifold(JLArray(copy(Z_h.A)))
-    v_d = JLArray(copy(v_h))
+    on_device(x::StiefelManifold) = StiefelManifold(JLArray(copy(x.A)))
+    on_device(x::GrassmannManifold) = GrassmannManifold(JLArray(copy(x.A)))
+    on_device(x::AbstractVector) = JLArray(copy(x))
+    Y_d = on_device(Y_h)
 
     procrustes_f(Y, p) = sum(abs2, Y.A .- p) / 2
     procrustes_g!(g, Y, p) = (g .= Y.A .- p; nothing)
@@ -109,8 +144,6 @@ end
     prob_st = OptimizationProblem(procrustes_f; gradient = procrustes_g!)
     prob_gr = OptimizationProblem(gr_f; gradient = gr_g!)
     prob_tr = OptimizationProblem(tree_f; gradient = tree_g!)
-    ps_h = NetworkParameters((Y = Y_h, Z = Z_h, v = v_h))
-    ps_d = NetworkParameters((Y = Y_d, Z = Z_d, v = v_d))
 
     ls = GeometricSolvers.Static(T(1e-2))
     rep = Lift(; retraction = Geodesic())
@@ -123,10 +156,17 @@ end
         ("ScalarMomentAdam ambient_norm",
             ScalarMomentAdam(; ambient_norm = true, linesearch = ls, representation = rep)),
         ("AdamWithEuclideanDecay",
-            AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls, representation = rep))
+            AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls, representation = rep)),
+        ("BFGS", BFGS(; linesearch = ls, representation = rep)),
+        ("DFP", DFP(; linesearch = ls, representation = rep)),
+        ("LBFGS", LBFGS(; linesearch = ls, representation = rep))
     )
 
     @testset "$name" for (name, method) in methods
+        quasi_newton = method isa Union{BFGS, DFP, LBFGS}
+        Z₀ = quasi_newton ? Z_near : Z_h
+        tree₀ = (Y = quasi_newton ? Y_near : Y_h, Z = Z₀, v = v_h)
+
         # StiefelManifold
         s_st_h = init(prob_st, Y_h, method, C_h; rng = Xoshiro(71))
         s_st_d = init(prob_st, Y_d, method, C_d; rng = Xoshiro(71))
@@ -139,8 +179,8 @@ end
         @test norm(Array(s_st_d.state.x.A) - s_st_h.state.x.A) ≤ 64 * eps(T)
 
         # GrassmannManifold
-        s_gr_h = init(prob_gr, Z_h, method, M_h; rng = Xoshiro(72))
-        s_gr_d = init(prob_gr, Z_d, method, M_d; rng = Xoshiro(72))
+        s_gr_h = init(prob_gr, Z₀, method, M_h; rng = Xoshiro(72))
+        s_gr_d = init(prob_gr, on_device(Z₀), method, M_d; rng = Xoshiro(72))
         _assert_method_state_backend(s_gr_d.state.method_state, JLArray, T)
         for _ in 1:5
             step!!(s_gr_h)
@@ -150,8 +190,10 @@ end
         @test norm(Array(s_gr_d.state.x.A) - s_gr_h.state.x.A) ≤ 64 * eps(T)
 
         # NetworkParameters tree
-        s_tr_h = init(prob_tr, ps_h, method, (C = C_h, M = M_h); rng = Xoshiro(73))
-        s_tr_d = init(prob_tr, ps_d, method, (C = C_d, M = M_d); rng = Xoshiro(73))
+        s_tr_h = init(prob_tr, NetworkParameters(tree₀), method, (C = C_h, M = M_h);
+            rng = Xoshiro(73))
+        s_tr_d = init(prob_tr, NetworkParameters(map(on_device, tree₀)), method,
+            (C = C_d, M = M_d); rng = Xoshiro(73))
         _assert_method_state_backend(s_tr_d.state.method_state, JLArray, T)
         for _ in 1:5
             step!!(s_tr_h)

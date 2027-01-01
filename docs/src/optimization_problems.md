@@ -32,7 +32,7 @@ The gradient can have one of four forms:
 - `value_and_gradient`, a function `(g, x, p)` that writes the gradient into `g` and returns the value,
   for an objective whose value and gradient share their work;
 - `gradient`, a backend of ADTypes such as `AutoZygote()`;
-- no keyword, for `AutoForwardDiff()`.
+- neither `gradient` nor `value_and_gradient`, for `AutoForwardDiff()`.
 
 `AutoForwardDiff()` runs on the host and supports plain host arrays as well as host points of the
 four manifolds (differentiating with respect to the underlying matrix `Y.A` into a plain Euclidean
@@ -40,6 +40,9 @@ gradient buffer `g`); other `ADTypes` backends
 such as `AutoZygote()` work on arrays and manifolds through the same wrapper. A start on a device
 with `AutoForwardDiff()` or a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree with any
 `ADTypes` backend needs a function `gradient` or `value_and_gradient`.
+
+The keyword `hessian` gives [`Newton`](@ref) a Hessian in place of the automatic one, as
+[A Hessian from the caller](@ref) describes. The other methods ignore it.
 
 ## First-order methods and representations
 
@@ -133,6 +136,7 @@ Grassmann leaf and `Lift()` on these two. A representation that is given holds f
 These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree:
 
 - [`AdamWithEuclideanDecay`](@ref) and [`FactoredStiefelAdam`](@ref);
+- the [Quasi-Newton methods](@ref) [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref);
 - `Ambient`, and `Geodesic(ProjectedSkew())`, whose lift must be skew-symmetric;
 - `reorthonormalize_every > 0`, because there is no projection onto these manifolds;
 - an element type other than `Float16`, `Float32` and `Float64`;
@@ -165,6 +169,457 @@ the symplectic Stiefel manifold, so a step size that is small enough at one poin
 ``\alpha\leq1/\rho(\xi)`` keeps the step away from the poles of the Cayley transform. It does not make
 the loss decrease.
 
+## Quasi-Newton methods
+
+[`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) take the direction ``-Q\nabla{}f(x)``, where ``Q``
+approximates the inverse of the Hessian. They build ``Q`` from the gradients of the steps, and a step
+needs no second derivative. They accept the starts of [`GradientMethod`](@ref) that hold no
+[`SymplecticStiefelManifold`](@ref) and no [`BiorthogonalManifold`](@ref), and the keywords `linesearch`
+and `representation` of the first-order methods:
+
+| method | default `linesearch` | `representation` on manifolds | memory for ``d`` intrinsic coordinates |
+|:--|:--|:--|:--|
+| [`BFGS`](@ref) | `StrongWolfe(; approximate = true)` | `Lift` only (`Ambient` throws `ArgumentError`) | one ``d \times d`` matrix |
+| [`DFP`](@ref) | `StrongWolfe(; c₂ = 0.1, approximate = true)` | `Lift` only (`Ambient` throws `ArgumentError`) | one ``d \times d`` matrix |
+| [`LBFGS`](@ref) | `StrongWolfe(; approximate = true)` | `Lift` (default), `Ambient` | `2 memory` tangent vectors and the two of the next pair |
+
+In exact arithmetic the iterates on a [`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref) do
+not depend on the section of `Lift`, and those of `LBFGS` with `Lift(; retraction = Cayley())` and
+with `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agree.
+
+### The secant pairs
+
+A step of length ``\alpha`` along ``\xi`` from ``x_k`` to ``x_{k+1}`` gives the pair
+
+```math
+\delta = \alpha\xi, \qquad \gamma = \nabla{}f(x_{k+1}) - \nabla{}f(x_k), \qquad \rho = \frac{1}{\delta^T\gamma}.
+```
+
+For a quadratic ``f`` with the Hessian ``B``, ``\gamma = B\delta``. So the next ``Q_+`` has to meet the
+*secant equation* ``Q_+\gamma = \delta``.
+
+On a manifold both vectors are tangent vectors at ``x_{k+1}``, and the metric replaces the Euclidean
+inner product. In `Lift` they are coordinates in the moving frame of the section, which do not change
+along the step. In `Ambient` the solve transports ``\xi``, the old gradient and all stored pairs to
+``x_{k+1}``.
+
+### The update of BFGS
+
+The BFGS update is the symmetric ``Q_+`` that meets the secant equation and is nearest to ``Q`` in a
+weighted Frobenius norm [nocedal2006numerical; Section 6.1](@cite):
+
+```math
+\min_{Q_+} \|W^{1/2}(Q_+ - Q)W^{1/2}\|_F \quad \text{subject to} \quad Q_+ = Q_+^T, \quad Q_+\gamma = \delta,
+```
+
+with any symmetric positive definite ``W`` for which ``W\delta = \gamma``. Such a ``W`` exists where
+``\delta^T\gamma > 0``. Set ``\hat{Q} = W^{1/2}QW^{1/2}`` and ``v = W^{1/2}\delta = W^{-1/2}\gamma``. The
+secant equation becomes ``\hat{Q}_+v = v``. In an orthonormal basis that begins with ``v/\|v\|`` it fixes
+the first row and the first column of ``\hat{Q}_+``, and the nearest matrix keeps all other entries of
+``\hat{Q}``:
+
+```math
+\hat{Q}_+ = P\hat{Q}P + \frac{vv^T}{v^Tv}, \qquad P = I - \frac{vv^T}{v^Tv}.
+```
+
+With ``v^Tv = \delta^T\gamma`` and ``W^{-1/2}PW^{1/2} = I - \rho\delta\gamma^T``, this is
+
+```math
+Q_+ = (I - \rho\delta\gamma^T)\,Q\,(I - \rho\gamma\delta^T) + \rho\delta\delta^T
+    = Q - \rho\left(\delta(Q\gamma)^T + (Q\gamma)\delta^T\right) + \rho\left(1 + \rho\gamma^TQ\gamma\right)\delta\delta^T.
+```
+
+The solve evaluates the second form, with one product ``Q\gamma``. The first form shows that ``Q_+`` is
+positive definite where ``Q`` is and ``\rho > 0``: ``z^TQ_+z = w^TQw + \rho(\delta^Tz)^2`` with
+``w = z - \rho(\delta^Tz)\gamma``, and both terms vanish only for ``z = 0``.
+
+```jldoctest quasi-newton
+julia> using GeometricOptimizers
+
+julia> using GeometricOptimizers: Ambient, GeometricSolvers
+
+julia> rosenbrock = OptimizationProblem((x, p) -> 100 * (x[2] - x[1]^2)^2 + (1 - x[1])^2);
+
+julia> x, status = solve(rosenbrock, [-1.2, 1.0], BFGS());
+
+julia> status.code, round.(x; digits = 4)
+(GeometricSolvers.SUCCESS, [1.0, 1.0])
+```
+
+### The update of DFP
+
+DFP solves the same problem for the approximate Hessian ``B = Q^{-1}``, with ``B_+\delta = \gamma``. The
+derivation above, with ``\delta`` and ``\gamma`` exchanged, gives
+
+```math
+B_+ = (I - \rho\gamma\delta^T)\,B\,(I - \rho\delta\gamma^T) + \rho\gamma\gamma^T,
+```
+
+and the Sherman–Morrison–Woodbury formula gives its inverse,
+
+```math
+Q_+ = Q - \frac{(Q\gamma)(Q\gamma)^T}{\gamma^TQ\gamma} + \frac{\delta\delta^T}{\delta^T\gamma}.
+```
+
+The update also divides by ``\gamma^TQ\gamma``, so a pair with ``\gamma^TQ\gamma \leq 0`` is not used.
+
+```jldoctest quasi-newton
+julia> x, status = solve(rosenbrock, [-1.2, 1.0], DFP());
+
+julia> status.code, round.(x; digits = 4)
+(GeometricSolvers.SUCCESS, [1.0, 1.0])
+```
+
+### The two loops of LBFGS
+
+`LBFGS` holds the last `memory` pairs and applies the ``Q`` that they give from ``Q_0 = \theta{}I``,
+without forming it. One BFGS update applied to a vector ``q`` is
+
+```math
+Q_+q = z + (a - b)\delta, \qquad a = \rho\delta^Tq, \quad z = Q(q - a\gamma), \quad b = \rho\gamma^Tz.
+```
+
+The product with ``Q`` is the same step with the pair before it. So a first loop runs from the newest
+pair to the oldest, stores each ``a_i`` and replaces ``q`` by ``q - a_i\gamma_i``. Then ``z = \theta{}q``,
+and a second loop runs from the oldest pair to the newest and replaces ``z`` by ``z + (a_i - b_i)\delta_i``
+[nocedal2006numerical; Algorithm 7.4](@cite), [nocedal1980updating](@cite).
+
+With `initial = :scaled`, ``\theta`` comes from the newest pair. It is the minimiser of
+``\|\theta\gamma - \delta\|``, the scalar that is nearest to the secant equation:
+
+```math
+\theta = \frac{\delta^T\gamma}{\gamma^T\gamma}.
+```
+
+With `initial = :bfgs`, ``\theta = 1``. In exact arithmetic the directions are then those of `BFGS`, as
+long as the memory holds every pair.
+
+```jldoctest quasi-newton
+julia> x, status = solve(rosenbrock, [-1.2, 1.0], LBFGS(; memory = 5));
+
+julia> status.code, round.(x; digits = 4)
+(GeometricSolvers.SUCCESS, [1.0, 1.0])
+
+julia> rayleigh = OptimizationProblem((Y, p) -> -sum(p .* Y.A .^ 2) / 2);
+
+julia> Y₀ = StiefelManifold(fill(0.5, 4, 1));
+
+julia> Y, status = solve(rayleigh, Y₀, LBFGS(; representation = Ambient()), [1.0, 2.0, 3.0, 4.0]);
+
+julia> status.code, round(status.f; digits = 8)
+(GeometricSolvers.SUCCESS, -2.0)
+```
+
+### The tests and the restarts
+
+The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
+
+- **Curvature test.** A pair is used only where ``\delta^T\gamma > 10^{-8}\|\delta\|\|\gamma\|``. The test
+  does not depend on the scale of ``f`` or of ``x``. A pair that fails it leaves the memory and
+  ``\theta`` as they are. On a vector space a step that meets the curvature condition of `StrongWolfe`
+  has ``\delta^T\gamma \geq (1 - c_2)\alpha|\nabla{}f(x_k)^T\xi| > 0``. A step of `Static` or
+  `Backtracking` can have a pair of negative curvature.
+- **Direction.** In `LBFGS`, a direction that does not descend, or whose slope is `NaN`, gives a step
+  along ``-\nabla{}f``, and the memory stays. `BFGS` and `DFP` keep ``Q`` where the gradient
+  ``g = \nabla{}f`` in intrinsic coordinates meets
+  ``g^TQg \geq \epsilon\|Q\|_F\|g\|^2``, with the machine precision ``\epsilon`` of the element type.
+  Otherwise, and where ``g^TQg`` is `NaN`, the step sets ``Q = I`` and takes ``-\nabla{}f``. The next
+  pair that passes the tests then updates ``\theta{}I`` in place of ``I``, with the
+  ``\theta = \delta^T\gamma / \gamma^T\gamma`` of `LBFGS`. At the start, and where ``Q`` becomes ``I``
+  for another reason, the next pair updates ``I``.
+
+  The bound is there because a relative error ``\epsilon`` in the entries of ``Q`` can change
+  ``g^TQg`` by as much as ``\epsilon\|Q\|_F\|g\|^2``, and below it round-off can hide the sign. Where
+  the eigenvalues of ``Q`` differ by more than the precision, round-off can make one negative, and
+  later updates can keep it. A direction that still descends can therefore be replaced. Both sides of
+  the bound scale alike with ``f``, so it does not depend on the scale of ``f``. A zero gradient meets
+  it, and keeps the memory of all three methods.
+- **Restart.** Where the line search along a direction other than ``-\nabla{}f`` does not return
+  `SUCCESS`, the step empties the memory and searches once more, along ``-\nabla{}f``. Each failed
+  search adds 1 to `status.linesearch_failures`. A search along ``-\nabla{}f`` that returns `STALLED`
+  ends the solve with that code. Where the gradient is zero, no search except `Static` returns
+  `SUCCESS`, so a `step!!` there also adds 1, although the gradient test holds and its code is `SUCCESS`.
+- **Changes by the caller.** Where the caller changes a manifold leaf of `solver.state.x`, the whole
+  memory empties, because a pair couples all leaves. A change of an array leaf and a change of the
+  parameters by `step!!(solver, p)` keep it. The step evaluates the gradient again first, so both
+  gradients of a pair belong to one `p`.
+
+### Transports that change the inner product
+
+[`RotationTransport`](@ref) keeps the inner product of two transported vectors, and a stored pair keeps
+its ``\delta^T\gamma``. [`ProjectionTransport`](@ref) and [`DifferentiatedCayleyTransport`](@ref) do not,
+and two more rules hold for them in `LBFGS`:
+
+- The solve computes ``\rho`` again after each transport. A stored pair that fails the curvature test at
+  the new point has no effect in that step.
+- **The cautious guard.** A new pair also has to meet
+  ``\delta^T\gamma \geq \varepsilon\|\mathrm{grad} f(x_k)\|\|\delta\|^2`` with ``\varepsilon = 10^{-4}``.
+  Li and Fukushima introduce this test on vector spaces [li2001global](@cite), and Huang, Absil and
+  Gallivan on manifolds [huang2018riemannian](@cite). The value of ``\varepsilon`` is a choice of this
+  package.
+
+### When the methods converge
+
+Each statement is about exact arithmetic on ``\mathbb{R}^n``, and about step lengths that meet the Wolfe
+conditions.
+
+- **BFGS.** Let ``f`` be twice continuously differentiable, with a convex level set of ``x_0`` on which
+  the eigenvalues of the Hessian are between two positive constants. Then the iterates converge to the
+  minimiser from every symmetric positive definite ``Q_0``
+  [nocedal2006numerical; Section 6.4](@cite). Where the Hessian is also Lipschitz continuous at the
+  minimiser, and the line search tries ``\alpha = 1`` first, the rate is superlinear
+  [nocedal2006numerical; Section 6.4](@cite).
+- **DFP.** Byrd, Nocedal and Yuan prove the convergence on such functions for the convex combinations of
+  the two updates, but not for DFP itself [byrd1987global](@cite). On a quadratic with a positive
+  definite Hessian and with exact line searches, DFP and BFGS end after at most ``n`` steps
+  [nocedal2006numerical; Section 6.3](@cite).
+- **LBFGS.** Under the conditions of the first item, the iterates converge R-linearly, if the initial
+  matrices and their inverses are bounded [liu1989limited](@cite).
+- **Functions that are not convex.** None of these statements holds there. Li and Fukushima show
+  ``\liminf \|\nabla{}f(x_k)\| = 0`` for BFGS *with the cautious test*, where the level set of ``x_0`` is
+  bounded and the gradient is Lipschitz continuous on it [li2001global](@cite). Huang, Absil and
+  Gallivan give a Riemannian form, for a compact level set and an isometric transport
+  [huang2018riemannian](@cite). The solve uses the cautious test only for a transport that is not
+  isometric, so neither result covers it.
+
+### The range of the objective
+
+The tests solve eleven problems, on vectors, manifolds and a parameter tree, in `Float32` and
+`Float64`. `LBFGS` is tested on all of them with the objective multiplied by ``3 \cdot 10^{-8}`` and by
+``3 \cdot 10^{8}``. `BFGS` is tested on all of them at ``3 \cdot 10^{8}``, and at
+``3 \cdot 10^{-8}`` on the Rosenbrock function.
+
+`BFGS` has a limit at a small scale. The inverse Hessian of ``\sigma{}f`` is that of ``f`` divided by
+``\sigma``, so for a small ``\sigma`` the first matrix ``Q_0 = I`` is much smaller than the inverse
+Hessian. A solve can then need several times the iterations, and in `Float32` it can end with
+`STALLED`. In `LBFGS(; initial = :scaled)` the matrix ``\theta{}I`` takes the place of ``I`` from the
+first pair on, and it has the scale of the inverse Hessian.
+
+There is no claim for `DFP`. No method has one for a scaled ``x``: the first step is ``-\nabla{}f``,
+whose length depends on the units of ``x`` and ``f``.
+
+## Newton's method
+
+[`Newton`](@ref)`(; linesearch = nothing, modification = nothing)` steps with the exact Hessian
+``\nabla^2 f``. Its start is an `AbstractVector` on the host; a matrix, a manifold point, a parameter
+tree and a device array raise an `ArgumentError`. The Hessian is evaluated once per step, at the iterate
+and with the current parameters: by the `hessian` of the problem where it has one, and by
+`AutoForwardDiff` otherwise. Without a `hessian`, `f` must accept dual numbers, also where the problem has
+a `gradient`. A step therefore needs one Hessian and, where it takes the unit step, one value and one
+gradient.
+
+| `modification` | step ``s`` at the iterate ``x`` with the gradient ``g`` | `linesearch` |
+|:--|:--|:--|
+| `nothing` (default) | ``\nabla^2 f(x) s = -g`` where it descends, else ``s = -g`` | `StrongWolfe(; approximate = true)` by default |
+| [`GeometricOptimizers.SpectralModification`](@ref)`()` | ``B s = -g`` with the modified Hessian ``B`` below | `StrongWolfe(; approximate = true)` by default |
+| [`GeometricOptimizers.GradientRegularization`](@ref)`(; H)` | ``(\nabla^2 f(x) + \lambda I) s = -g``, ``\lambda = \sqrt{H \|g\|_2}`` | none: the unit step |
+
+All three run in `Float32` and `Float64`. The first and the third also run in `BigFloat`; the second
+uses the eigenvalue decomposition of LAPACK and refuses other element types. Where the Hessian of a step
+is not finite, the solve ends with `NONFINITE` at the iterate. A solve whose start meets the gradient test
+takes no step, so it evaluates no Hessian and ends with `SUCCESS`.
+
+### Without a modification
+
+The step minimises the quadratic model ``m(s) = f(x) + g^T s + \frac{1}{2} s^T \nabla^2 f(x) s`` where
+``\nabla^2 f(x)`` is positive definite, and it then descends, ``g^T s = -s^T \nabla^2 f(x) s < 0``.
+Where the Hessian is indefinite, the solution of ``\nabla^2 f(x) s = -g`` is a stationary point of the
+model that can ascend. The solve keeps it where ``g^T s`` is finite and negative, and takes ``s = -g``
+otherwise, as for a singular Hessian. A solution that descends can still lead to a saddle point.
+
+Near a minimiser ``x_*`` where ``\nabla^2 f \succeq \mu I`` and ``\nabla^2 f`` has the Lipschitz constant
+``L``, the unit step gives
+
+```math
+x + s - x_* = \nabla^2 f(x)^{-1} \int_0^1 \left(\nabla^2 f(x) - \nabla^2 f(x_* + t (x - x_*))\right)
+    (x - x_*) \, \mathrm{d}t ,
+\qquad
+\|x + s - x_*\| \leq \frac{L}{2\mu} \|x - x_*\|^2 ,
+```
+
+which is local quadratic convergence. The line search tries the unit step first.
+
+```jldoctest
+julia> using GeometricOptimizers
+
+julia> prob = OptimizationProblem((x, p) -> sum(cosh, x) - p * x[1]);
+
+julia> x, status = solve(prob, [2.0, -1.0], Newton(), 1.0);
+
+julia> x ≈ [asinh(1), 0]
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+```
+
+### The spectral modification
+
+With the decomposition ``\nabla^2 f(x) = V \operatorname{diag}(\lambda_i) V^T`` and the machine epsilon
+``\varepsilon`` of the element type, the step is
+
+```math
+s = -V \operatorname{diag}(d_i)^{-1} V^T g , \qquad
+d_i = \max\left(|\lambda_i|, \sqrt{\varepsilon} \, \max_j |\lambda_j|\right) .
+```
+
+All ``d_i`` are positive unless the Hessian is zero, and ``\max_i d_i = \max_j |\lambda_j|``, so the step
+descends for every ``g \neq 0``, whatever the signs of the ``\lambda_i``:
+
+```math
+g^T s = -\sum_i \frac{(v_i^T g)^2}{d_i} \leq -\frac{\|g\|^2}{\max_j |\lambda_j|} < 0 .
+```
+
+Along an eigenvector of negative curvature the step has the opposite sign of the Newton step, so it
+leads away from a saddle point, and the same length where the lower bound on ``d_i`` is not active. That
+bound is relative, so the step does not change when `f` is scaled. A zero Hessian gives ``s = -g``. Where
+all ``\lambda_i`` are at least ``\sqrt{\varepsilon} \max_j |\lambda_j|``, the step is the Newton step,
+with its local convergence. Each step needs an eigenvalue decomposition of an ``n \times n`` matrix for
+``n`` unknowns.
+
+The Hessian of this objective is indefinite at the start, near the saddle point ``(0, 0)``. The
+minimisers are ``(0, \pm 1)``:
+
+```jldoctest
+julia> using GeometricOptimizers
+
+julia> prob = OptimizationProblem((x, p) -> x[1]^2 + x[2]^4 / 4 - x[2]^2 / 2);
+
+julia> method = Newton(; modification = GeometricOptimizers.SpectralModification());
+
+julia> x, status = solve(prob, [1.0, 0.1], method);
+
+julia> isapprox(x, [0, 1]; atol = 1e-6)
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+```
+
+### The gradient regularization
+
+The method of Mishchenko [mishchenko2023regularized](@cite) shifts the Hessian by
+``\lambda = \sqrt{H \|g\|_2}`` and takes the unit step. Its assumptions are that `f` is convex and that its
+Hessian has the Lipschitz constant ``2H``. Then the third-order remainders of ``f`` and ``\nabla f`` at
+``x + s`` are at most ``\frac{H}{3} \|s\|^3`` and ``H \|s\|^2``. From ``\nabla^2 f(x) \succeq 0`` follow
+``\|s\| \leq \|g\| / \lambda`` and ``H \|s\| \leq H \|g\| / \lambda = \lambda``, and with
+``g = -(\nabla^2 f(x) + \lambda I) s``
+
+```math
+f(x + s) \leq f(x) - \frac{1}{2} s^T \nabla^2 f(x) s - \lambda \|s\|^2 + \frac{H}{3} \|s\|^3
+    \leq f(x) - \frac{2}{3} \lambda \|s\|^2 .
+```
+
+Every unit step therefore lowers `f`, which is why the method needs no line search. Under the same
+assumptions, and with a bounded sublevel set of the start, the method converges globally with
+``f(x_k) - \min f = O(1/k^2)`` [mishchenko2023regularized](@cite). For a strongly convex `f`,
+``\nabla^2 f \succeq \mu I``, also ``\|s\| \leq \|g\| / \mu`` holds, and with
+``g + \nabla^2 f(x) s = -\lambda s``
+
+```math
+\|\nabla f(x + s)\| \leq \lambda \|s\| + H \|s\|^2
+    \leq \frac{\sqrt{H}}{\mu} \|g\|^{3/2} + \frac{H}{\mu^2} \|g\|^2 ,
+```
+
+which is local superlinear convergence with the order 3/2. The shift vanishes more slowly than the error
+of the quadratic model, so the convergence is not quadratic.
+
+`H` is required and stays fixed during the solve. It scales with `f`: for ``c f`` it is ``c H``. The
+smallest `H` that the assumptions allow is half the Lipschitz constant of the Hessian, and a larger one
+gives shorter steps. Doikov, Mishchenko and Nesterov [doikov2024superuniversal](@cite) study the shifts
+proportional to a power of ``\|g\|`` with an adaptive search for the coefficient, which this
+package does not have.
+
+Two tests detect that the assumptions fail at an iterate. The solve ends with `LINESEARCH_FAILED`, one
+count in `linesearch_failures` and the iterate unchanged where ``\nabla^2 f(x) + \lambda I`` is not
+positive definite, or where ``f(x + s) > f(x) + 4 \varepsilon |f(x)|``. The second term is an allowance for
+the rounding error of the two values.
+
+For ``f(x) = \sqrt{1 + x^2}`` the third derivative is at most 0.86 in absolute value, so `H = 0.5` meets
+the assumptions. Each step takes one value and one gradient:
+
+```jldoctest
+julia> using GeometricOptimizers
+
+julia> prob = OptimizationProblem((x, p) -> sqrt(1 + x[1]^2));
+
+julia> method = Newton(; modification = GeometricOptimizers.GradientRegularization(; H = 0.5));
+
+julia> x, status = solve(prob, [2.0], method);
+
+julia> abs(x[1]) < 1e-7
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+
+julia> status.f_calls == status.g_calls == status.iterations + 1
+true
+```
+
+### A Hessian from the caller
+
+`OptimizationProblem(f; gradient, hessian)` passes the function `hessian(H, x, p)`, which writes
+``\nabla^2 f(x)`` into `H`, a `Matrix` of the element type of `x`. All three variants then use it in place
+of the automatic Hessian. Its return value is not read. The formulas above take the symmetric matrix whose
+upper triangle, with the diagonal, is that of `H`. The lower triangle is neither read nor tested for
+finite values. `H` holds other values before the call, so `hessian` writes every entry of the upper
+triangle, also a zero.
+
+With `hessian` and a gradient from functions alone, `f` receives no dual numbers, so it can call code that
+accepts `Float64` alone. A backend of `ADTypes` as `hessian` raises an `ArgumentError`. The convergence
+statements above hold for the exact Hessian. With an approximation the solve still ends with `SUCCESS`
+only where the gradient test holds, but the order of convergence can be lower, and a unit step of
+[`GeometricOptimizers.GradientRegularization`](@ref) can raise `f`, which ends the solve with
+`LINESEARCH_FAILED`.
+
+One use is an objective that is itself a minimum over inner unknowns ``y``,
+
+```math
+f(x) = \min_y F(x, y) = F(x, y(x)) , \qquad \nabla_y F(x, y(x)) = 0 .
+```
+
+Where ``F`` is twice continuously differentiable, ``y(x)`` is continuous and ``F_{yy}`` is positive
+definite at ``(x, y(x))``, the implicit function theorem gives a differentiable ``y(x)``, and the
+derivative of the condition on the right is ``F_{yx} + F_{yy} \, y'(x) = 0``. The gradient has no term with
+``y'``, because ``\nabla_y F`` vanishes, and its derivative is the Schur complement of ``F_{yy}`` in the
+Hessian of ``F``:
+
+```math
+\nabla f(x) = \nabla_x F(x, y(x)) , \qquad
+\nabla^2 f(x) = F_{xx} + F_{xy} \, y'(x) = F_{xx} - F_{xy} F_{yy}^{-1} F_{yx} .
+```
+
+Here ``F(x, y) = \sum_i \cosh x_i - p^T x + \frac{1}{2} \|x - y\|^2 + \frac{1}{2} y^T C y``, so
+``F_{xx} = \operatorname{diag}(\cosh x_i) + I``, ``F_{xy} = -I`` and ``F_{yy} = I + C``:
+
+```jldoctest
+julia> using GeometricOptimizers, LinearAlgebra
+
+julia> const Fyy = [3.0 1.0; 1.0 2.0];  # I + C
+
+julia> inner(x) = Fyy \ x;
+
+julia> function f(x::Vector{Float64}, p)
+           y = inner(x)
+           sum(cosh, x) - dot(p, x) + sum(abs2, x - y) / 2 + dot(y, Fyy - I, y) / 2
+       end;
+
+julia> gradient!(g, x, p) = (g .= sinh.(x) .- p .+ x .- inner(x));
+
+julia> hessian!(H, x, p) = (H .= Diagonal(cosh.(x)) + I - inv(Fyy));
+
+julia> prob = OptimizationProblem(f; gradient = gradient!, hessian = hessian!);
+
+julia> x, status = solve(prob, [2.0, -1.0], Newton(), [1.0, 0.5]);
+
+julia> norm(sinh.(x) + x - inner(x) - [1.0, 0.5]) < 1e-6
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+```
+
 ## Manifold drift and periodic re-orthonormalisation
 
 `status.drift` reports the distance of the iterate from its manifold constraint: `0` on vector
@@ -194,8 +649,8 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, and on the symplectic Stiefel manifold where the norm of the gradient or of the step is `NaN` |
-| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective |
+| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`); on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, and on the symplectic Stiefel manifold where the norm of the gradient or of the step is `NaN` |
+| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
 with the start ``x_0`` of the solve. By default `g_abstol` is 0 and `g_reltol` is the square root of
@@ -247,7 +702,8 @@ gradient test of the steps that follow is relative to the gradient at that itera
 
 ## The line search
 
-First-order methods on the solve core hold a line search of GeometricSolvers: `Static`,
+First-order and quasi-Newton methods on the solve core, and [`Newton`](@ref) without a
+[`GeometricOptimizers.GradientRegularization`](@ref), hold a line search of GeometricSolvers: `Static`,
 `Backtracking`, `Bisection` or `StrongWolfe`. The searches that this package exports under the same
 names are those of SimpleSolvers, which [`Optimizer`](@ref) takes, so the ones here are qualified:
 
@@ -257,9 +713,9 @@ x, status = solve(prob, [-1.2, 1.0], method, [10.0, 1.0]; g_reltol = 1e-4)
 status.code, status.f_calls, status.g_calls
 ```
 
-The default for `GradientMethod` is `StrongWolfe(; approximate = true)` (see the table above for
-the defaults of the other first-order methods). The searches differ in what they evaluate at a trial
-and in what they can decide:
+The default for `GradientMethod`, `BFGS`, `DFP`, `LBFGS`, and `Newton` (without
+`GradientRegularization`) is `StrongWolfe(; approximate = true)` (see the tables above for the defaults
+of the other methods). The searches differ in what they evaluate at a trial and in what they can decide:
 
 - `Static` takes a fixed step and evaluates nothing before it. Its step does not adapt to the objective.
 - `Backtracking` evaluates values. Where the decrease along the direction is below the rounding error of
@@ -269,7 +725,8 @@ and in what they can decide:
   accepts a step by its slope where the change of the value is within its rounding error. With a
   `value_and_gradient` it takes both at every trial.
 
-`status.linesearch_failures` counts the searches that did not reach their own condition.
+`status.linesearch_failures` counts the searches that did not reach their own condition, and a refused
+unit step of a [`GeometricOptimizers.GradientRegularization`](@ref).
 
 ## Reference
 
@@ -277,5 +734,6 @@ and in what they can decide:
 Modules = [GeometricOptimizers]
 Pages = ["/optimization/problem.jl", "/optimization/options.jl", "/optimization/geometry.jl",
     "/optimization/section_geometry.jl", "/optimization/linefunction.jl", "/optimization/gradient.jl",
-    "/optimization/first_order.jl", "/optimization/solver.jl"]
+    "/optimization/first_order.jl", "/optimization/quasi_newton.jl", "/optimization/newton.jl",
+    "/optimization/solver.jl"]
 ```

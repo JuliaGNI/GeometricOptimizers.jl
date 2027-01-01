@@ -377,6 +377,15 @@ on one. A composite is for a training loop: [`solve!`](@ref) finds one step leng
 of the whole set, and [`Optimizer`](@ref) does not take one. The training loop of an
 [`OptimizationProblem`](@ref) takes a composite too, as [The Training Step](@ref) describes.
 
+## Quasi-Newton methods for an objective without noise
+
+[`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) build an approximate inverse Hessian from the
+differences of successive gradients. Such a difference measures the curvature only where both gradients
+belong to one objective, so these methods are for a full objective and not for minibatches. They run
+in an [`Optimizer`](@ref) and in the solve of an [`OptimizationProblem`](@ref). The section
+[Quasi-Newton methods](@ref) derives their updates, and states their safeguards and the conditions of
+their convergence.
+
 ## Library functions
 
 [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref), [`ScalarMomentAdam`](@ref),

@@ -70,8 +70,9 @@ using GeometricSolvers: GeometricSolvers
 using KernelAbstractions: KernelAbstractions, @index, @kernel, CPU
 using Random: Random, AbstractRNG, rand!, randn!
 using LinearAlgebra: Adjoint, Transpose, qr, norm, I, mul!, rmul!, dot
-using LinearAlgebra: cholesky, issuccess, Symmetric
-using LinearAlgebra: Hermitian, eigen
+using LinearAlgebra: cholesky, cholesky!, issuccess, Symmetric
+using LinearAlgebra: Hermitian, eigen, eigen!
+using LinearAlgebra: bunchkaufman!, diagind, ldiv!
 import LinearAlgebra
 import ChainRulesCore
 using ChainRulesCore: ProjectTo
@@ -235,6 +236,8 @@ import SimpleSolvers: solve!, solve
 # method". `DFPState` is an alias for `BFGSState`. Only the *caches* stay internal, for every method alike: they are
 # `solver_step!` scratch, and nothing outside a step should be reading one.
 export solve!, solve, Newton, BFGS, DFP, LBFGS, BFGSState, DFPState, LBFGSState
+# The two opt-in modifications of `Newton` in a solve of an `OptimizationProblem`.
+public GradientRegularization, SpectralModification
 public value, gradient
 # What `solve!` returns, and the status a caller reads off it. Its accessors `solution`, `status` and
 # `trace` stay internal.
@@ -312,6 +315,8 @@ include("optimization/options.jl")
 include("optimization/linefunction.jl")
 include("optimization/gradient.jl")
 include("optimization/first_order.jl")
+include("optimization/quasi_newton.jl")
+include("optimization/newton.jl")
 include("optimization/solver.jl")
 include("optimization/heldout.jl")
 include("optimization/least_squares.jl")
@@ -323,6 +328,11 @@ public export_state, import_state!!
 include("optimization/schedules.jl")
 include("optimization/training.jl")
 include("optimization/training_state.jl")
+
+# The checks of a gradient, a retraction and a Hessian-vector product against difference quotients.
+public check_gradient, check_retraction, check_hvp
+public OrderCheck, RetractionCheck, HVPCheck
+include("optimization/checkers.jl")
 
 # Register parameter types with `NeuralNetworkParameters.load` so deserialisation rebuilds each type
 # without a prototype. The registry lives in `NeuralNetworkParameters`, not its HDF5 extension, so

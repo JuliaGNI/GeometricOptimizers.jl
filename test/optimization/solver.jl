@@ -5,7 +5,7 @@ using CommonSolve: CommonSolve
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, GeometricSolvers, Lift, MAXITERS, NONFINITE,
                            OptimizationOptions, STALLED, SUCCESS, step!!
-using LinearAlgebra: Diagonal, I, norm, tr
+using LinearAlgebra: Diagonal, I, Symmetric, det, dot, eigvals, norm, svdvals, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Random, Xoshiro
 using Test
@@ -120,8 +120,8 @@ end
     @test_throws r"^ArgumentError: `max_stalls` is at least 1" start(; max_stalls = 0)
     @test start(; g_abstol = 0, g_reltol = 0, max_iterations = 0, max_stalls = 1).options ===
           OptimizationOptions(T; g_reltol = 0, max_iterations = 0, max_stalls = 1)
-    for method in (BFGS(), DFP(), LBFGS(), Newton(), 0.1)
-        @test_throws r"^ArgumentError: a solve of an `OptimizationProblem` runs a first-order method" init(
+    for method in (0.1, :bogus)
+        @test_throws r"^ArgumentError: a solve of an `OptimizationProblem` runs a first-order method .*, a quasi-Newton method \(`BFGS`, `DFP`, or `LBFGS`\), or `Newton`, not" init(
             QUADRATIC, T[1, 1], method)
     end
 
@@ -1176,6 +1176,61 @@ end
         @test st_h.code === NONFINITE && st_h.iterations == 0
         @test (st_h.f_calls, st_h.g_calls) == (1, 1)
         @test s_h.state.x.A == Y_huge_orth.A
+    end
+end
+
+# On these shapes a geodesic returns to its start — or, for an even objective on a Stiefel manifold,
+# to an equivalent antipodal point — at a multiple of π. A search that can take such a step ends at
+# a point that is not a minimiser. The linear minimum is minus the sum of the singular values of C
+# (with the smallest singular value negated on St(3, 3) when det(Y0) * det(C) < 0, because exp(A)
+# stays on the component of Y0), and the Rayleigh minimum is minus the sum of the n largest
+# eigenvalues of S.
+@testset "Geodesic solves on small manifolds, $T" for T in REAL_ELTYPES
+    method = GradientMethod(; representation = Lift(; retraction = Geodesic()))
+    linear = OptimizationProblem((Y, C) -> -dot(C, Y.A); gradient = (g, Y, C) -> g .= .-C)
+    rayleigh = OptimizationProblem((Y, S) -> -dot(Y.A, S * Y.A);
+        gradient = (g, Y, S) -> g .= -2 .* (S * Y.A))
+
+    @testset "Stiefel linear ($N, $n)" for (N, n) in ((3, 1), (3, 2), (3, 3))
+        rng = Xoshiro(1)
+        for _ in 1:20
+            C = T.(10 .* randn(rng, N, n))
+            Y0 = rand(rng, StiefelManifold{T}, N, n)
+            Y, status = solve(linear, Y0, method, C; rng)
+            @test status.code === SUCCESS
+            YᵀC = Y.A' * C
+            @test norm(YᵀC - YᵀC') ≤ 10 * sqrt(eps(T)) * norm(C)
+            σ = svdvals(C)
+            expected = n < N ? sum(σ) :
+                       σ[1] + σ[2] + (det(Y0.A) * det(C) ≥ zero(T) ? σ[3] : -σ[3])
+            @test dot(C, Y.A) ≈ expected rtol=100 * eps(T)
+        end
+    end
+
+    @testset "Stiefel Rayleigh ($N, $n)" for (N, n) in ((2, 1), (3, 1), (3, 2))
+        rng = Xoshiro(1)
+        for _ in 1:20
+            S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))
+            Y0 = rand(rng, StiefelManifold{T}, N, n)
+            Y, status = solve(rayleigh, Y0, method, S; rng)
+            @test status.code === SUCCESS
+            @test dot(Y.A, S * Y.A)≈sum(eigvals(Symmetric(S))[(end - n + 1):end]) atol=100 *
+                                                                                       eps(T) *
+                                                                                       norm(S)
+        end
+    end
+
+    @testset "Grassmann ($N, $n)" for (N, n) in ((2, 1), (3, 1), (3, 2))
+        rng = Xoshiro(1)
+        for _ in 1:20
+            S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))
+            Y0 = rand(rng, GrassmannManifold{T}, N, n)
+            Y, status = solve(rayleigh, Y0, method, S; rng)
+            @test status.code === SUCCESS
+            @test dot(Y.A, S * Y.A)≈sum(eigvals(Symmetric(S))[(end - n + 1):end]) atol=100 *
+                                                                                       eps(T) *
+                                                                                       norm(S)
+        end
     end
 end
 
