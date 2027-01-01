@@ -506,7 +506,7 @@ function _section_valid(pt::GlobalSection{T}, d::T) where {T}
 end
 
 # Refresh any `Lift` complement `pt.λ` invalidated by an external write to `state.x` and report
-# per leaf whether the frame changed relative to `ref` (either a point change `!(pt == ref)` on
+# per leaf whether the frame changed relative to `ref` (either a point change `pt != ref` on
 # manifold leaves or a replacement/invalidation of `pt.λ`). Passing `ref = nothing` refreshes
 # without comparing against a previous point.
 function _refresh_point_changed!!(
@@ -516,7 +516,7 @@ end
 function _refresh_point_changed!!(pt::Union{StiefelManifold, GrassmannManifold},
         ::AmbientGeometry, ::AbstractRNG, ref)
     ref === nothing && return false
-    !(pt.A == ref.A)
+    pt.A != ref.A
 end
 function _refresh_point_changed!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T},
         rng::AbstractRNG, ref) where {MT, T}
@@ -534,7 +534,7 @@ function _refresh_point_changed!!(pt::GlobalSection{T}, geo::LiftGeometry{MT, T}
         end
     end
     ref === nothing && return λ_changed
-    !(pt.Y.A == ref.Y.A) || λ_changed
+    pt.Y.A != ref.Y.A || λ_changed
 end
 function _refresh_point_changed!!(pt::NamedTuple, geo::TreeGeometry{T, <:NamedTuple{K}},
         rng::AbstractRNG, ref) where {T, K}

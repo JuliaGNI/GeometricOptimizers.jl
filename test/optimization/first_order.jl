@@ -1046,7 +1046,7 @@ end
     end
 end
 
-@testset "ScalarMomentAdam on the solve core (K53 and K54), $T" for T in REAL_ELTYPES
+@testset "ScalarMomentAdam on the solve core, $T" for T in REAL_ELTYPES
     cm = core_method(T, ScalarMomentAdam())
     @test cm.linesearch === GeometricSolvers.Static(T(1e-3))
     @test cm.representation === Ambient(; transport = RotationTransport())
@@ -1247,6 +1247,17 @@ end
     st_cap = step!!(s_cap)
     @test st_cap.stepnorm ≤ α_cap * (one(T) + 2 * eps(T))
     @test norm(s_cap.state.y_step.Δ) ≤ α_cap + 8 * eps(T)
+
+    # Infinite `α_max` with infinite `δ` keeps `_method_αmax` infinite (not `Inf / Inf = NaN`).
+    s_inf = init(PROB_RAY_ST, fx.Y_st,
+        FactoredStiefelAdam(; δ = T(Inf), α_max = T(Inf),
+            linesearch = GeometricSolvers.Static(T(1e-2))),
+        p_st)
+    GeometricOptimizers.evaluate!!(s_inf; refresh = false)
+    GeometricOptimizers.direction!!(s_inf.state, s_inf.method)
+    @test GeometricOptimizers._method_αmax(s_inf.state, s_inf.method) === typemax(T)
+    st_inf = step!!(s_inf)
+    @test st_inf.code === MAXITERS && st_inf.iterations == 1 && isfinite(st_inf.f)
 
     # Non-StiefelManifold starts throw ArgumentError.
     refusal = r"^ArgumentError: `FactoredStiefelAdam` runs on `StiefelManifold` only"

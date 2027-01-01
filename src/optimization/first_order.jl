@@ -68,13 +68,6 @@ function _similar_tangent(v::NamedTuple{K}) where {K}
     _tree_map(_similar_tangent, Val(K), v)
 end
 
-_copy_tangent!!(dest::AbstractArray, src::AbstractArray) = (copyto!(dest, src); dest)
-_copy_tangent!!(dest::LiftVector, src::LiftVector) = (copyto!(dest.v, src.v); dest)
-function _copy_tangent!!(dest::NamedTuple{K}, src::NamedTuple{K}) where {K}
-    _tree_foreach(_copy_tangent!!, Val(K), dest, src)
-    dest
-end
-
 _grad_rep_tmp!!(::EuclideanGeometry, pt, G) = G
 function _grad_rep_tmp!!(geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry}, pt, G)
     gradient_rep!!(geo.grad_tmp, geo, pt, G)
@@ -186,8 +179,8 @@ function _alloc_method_state_like(ms::MomentumMethodState)
     MomentumMethodState(_similar_tangent(ms.p), ms.restarted)
 end
 
-function _copy_method_state!!(dest::MomentumMethodState, src::MomentumMethodState)
-    _copy_tangent!!(dest.p, src.p)
+function _copy_method_state!!(dest::MomentumMethodState, geo, src::MomentumMethodState)
+    copy!!(dest.p, geo, src.p)
     dest.restarted = src.restarted
     dest
 end
@@ -293,9 +286,9 @@ function _alloc_method_state_like(ms::AdamMethodState)
     AdamMethodState(_similar_tangent(ms.m₁), _similar_tangent(ms.rms₂), ms.t)
 end
 
-function _copy_method_state!!(dest::AdamMethodState, src::AdamMethodState)
-    _copy_tangent!!(dest.m₁, src.m₁)
-    _copy_tangent!!(dest.rms₂, src.rms₂)
+function _copy_method_state!!(dest::AdamMethodState, geo, src::AdamMethodState)
+    copy!!(dest.m₁, geo, src.m₁)
+    copy!!(dest.rms₂, geo, src.rms₂)
     dest.t = src.t
     dest
 end
@@ -460,8 +453,8 @@ function _alloc_method_state_like(ms::ScalarMomentAdamMethodState)
 end
 
 function _copy_method_state!!(
-        dest::ScalarMomentAdamMethodState, src::ScalarMomentAdamMethodState)
-    _copy_tangent!!(dest.m₁, src.m₁)
+        dest::ScalarMomentAdamMethodState, geo, src::ScalarMomentAdamMethodState)
+    copy!!(dest.m₁, geo, src.m₁)
     dest.rms₂ = src.rms₂
     dest.t = src.t
     dest
@@ -586,18 +579,17 @@ function reset_method!!(state, ::FactoredStiefelAdam)
     state
 end
 
+# Snapshot allocates only the four state arrays; scratch buffers are not copied or restored.
 function _alloc_method_state_like(ms::FactoredStiefelAdamMethodState{
         T, AT, ST, VT}) where {
         T, AT, ST, VT}
     FactoredStiefelAdamMethodState{T, AT, ST, VT}(
         similar(ms.A₁), similar(ms.K₁), similar(ms.V_W), similar(ms.v_K),
-        similar(ms.S), similar(ms.A), similar(ms.Ã), similar(ms.K),
-        similar(ms.n²), similar(ms.d), similar(ms.A₁_tmp), similar(ms.V_W_tmp),
-        similar(ms.v_K_tmp), ms.t)
+        ms.S, ms.A, ms.Ã, ms.K, ms.n², ms.d, ms.A₁_tmp, ms.V_W_tmp, ms.v_K_tmp, ms.t)
 end
 
 function _copy_method_state!!(
-        dest::FactoredStiefelAdamMethodState, src::FactoredStiefelAdamMethodState)
+        dest::FactoredStiefelAdamMethodState, geo, src::FactoredStiefelAdamMethodState)
     copyto!(dest.A₁, src.A₁)
     copyto!(dest.K₁, src.K₁)
     copyto!(dest.V_W, src.V_W)
@@ -620,6 +612,7 @@ function _factored_grad_parts!(A, K, S, Y::StiefelManifold{T}, G, metric) where 
 end
 
 function _method_αmax(state, method::FactoredStiefelAdam{T}) where {T}
+    isfinite(method.α_max) || return typemax(T)
     n² = sum(abs2, state.ξ)
     n = floatmin(n²) ≤ n² < typemax(T) ? sqrt(n²) : T(norm(state.ξ))
     denom = n + method.δ
@@ -666,8 +659,12 @@ function update_method!!(state, method::FactoredStiefelAdam{T}, α, step::Ambien
     else
         mul!(ms.A, state.pt.A', prev_pt.A)
         _transport_vertical!(ms.A₁, ms.S, ms.A, method.transport)
-        _transport_horizontal!(
-            ms.K₁, state.pt, prev_pt, step.Δ, method.transport, state.geo.ws)
+        if method.transport isa DifferentiatedCayleyTransport
+            _differentiated_cayley_transport!(ms.K₁, prev_pt, ms.K₁, state.geo.ws, step.F)
+        else
+            _transport_horizontal!(
+                ms.K₁, state.pt, prev_pt, step.Δ, method.transport, state.geo.ws)
+        end
     end
     mul!(ms.S, state.pt.A', ms.K₁)
     _horizontal_part!(ms.K₁, ms.S, state.pt.A)

@@ -223,7 +223,7 @@ function _restore_step!(state, prev_pt, prev_g, prev_f, prev_gnorm, prev_stepnor
         copy_point!!(state.prev_pt, state.geo, prev_pt)
     end
     _copy_euclidean!!(state.g, state.geo, prev_g)
-    _copy_method_state!!(state.method_state, prev_ms)
+    _copy_method_state!!(state.method_state, state.geo, prev_ms)
     state.f = prev_f
     state.gnorm = prev_gnorm
     state.stepnorm = prev_stepnorm
@@ -236,7 +236,7 @@ function _accept_and_reorthonormalize!!(solver::OptimizationSolver)
     prev_pt = copy_point!!(_alloc_point_like(state.geo, state.pt), state.geo, state.pt)
     prev_g = _copy_euclidean!!(_euclidean_gradient(state.geo, state.x), state.geo, state.g)
     prev_ms = _alloc_method_state_like(state.method_state)
-    _copy_method_state!!(prev_ms, state.method_state)
+    _copy_method_state!!(prev_ms, state.geo, state.method_state)
     prev_f = state.f
     prev_gnorm = state.gnorm
     prev_stepnorm = state.stepnorm

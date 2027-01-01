@@ -64,7 +64,7 @@ gradient `prev_g`) to `state.pt` along retraction factors `step`.
 update_method!!(state, _, α, step, prev_pt, prev_g) = state
 
 _alloc_method_state_like(::Nothing) = nothing
-_copy_method_state!!(::Nothing, ::Nothing) = nothing
+_copy_method_state!!(::Nothing, geo, ::Nothing) = nothing
 _invalidate_method_frame!!(state, _, changed) = state
 
 _method_αmax(state, _) = typemax(state.f)
