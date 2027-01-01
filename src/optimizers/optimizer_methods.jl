@@ -1031,7 +1031,7 @@ const AdamFamily = Union{
 The methods whose `update!` needs the *method* rather than a
 [`SimpleSolvers.Hessian`](@extref), because they carry state of their own out of which the
 direction is built — a momentum or a pair of moments. The (quasi-)Newton methods are the
-complement: their direction comes from the Hessian and the method object holds nothing.
+complement: their direction comes from the Hessian and the method object carries no state.
 
 [`GradientMethod`](@ref) has no Hessian *and* no state; with these methods it forms the
 [`FirstOrderMethod`](@ref)s, whose `update!` takes the method. The three members of
