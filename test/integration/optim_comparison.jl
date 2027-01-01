@@ -71,7 +71,9 @@ end
 
 @testset "an interrupt is not a row" begin
     m = stand_in((args...) -> throw(InterruptException()))
-    @test_throws r"^InterruptException:$" comparison_row(QUADRATIC, m, Float64, 1e-2)
+    # `@test_throws` rethrows an interrupt that a pattern expects, so the type stands here
+    # ast-grep-ignore: test-throws-bare-type
+    @test_throws InterruptException comparison_row(QUADRATIC, m, Float64, 1e-2)
 end
 
 @testset "`reached` comes from the measure, $T" for T in REAL_ELTYPES
