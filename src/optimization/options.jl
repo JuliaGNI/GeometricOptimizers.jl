@@ -60,7 +60,8 @@ The stop tests and periodic manifold maintenance of a solve in the element type 
 
 - `g_abstol`, `g_reltol`: the solve ends with `SUCCESS` where
   `‖∇f(x)‖ ≤ max(g_abstol, g_reltol · ‖∇f(x₀)‖)`. From a start near a minimiser `‖∇f(x₀)‖` is small
-  and the relative test is strict; set `g_abstol` there.
+  and the relative test is strict; set `g_abstol` there. The keyword `gradient_norm` of
+  [`init`](@ref CommonSolve.init) replaces the norm.
 - `max_iterations`: the cap on the iterations, `MAXITERS`.
 - `max_stalls`: the solve ends with `STALLED` after this many consecutive iterations that change `f` by
   at most `4 eps(T) |f|` and do not lower the smallest gradient norm of the solve.
@@ -125,9 +126,11 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
   `value_and_gradient` counts once in each, and an automatic gradient counts once in `g_calls`.
 - `linesearch_failures`: the line searches that ended with another code than `SUCCESS`. The solve goes
   on where the step of such a search keeps or lowers `f`.
+- `preconditioner_failures`: the steps of [`LBFGS`](@ref) at which the preconditioner was not positive
+  definite or gave a scale that is not finite. Such a step goes along the negative gradient.
 - `f`: the value at the iterate.
 - `gnorm`: the measure of stationarity that the gradient test reads, by default the norm of the
-  gradient at the iterate.
+  gradient at the iterate, or the caller's `gradient_norm` of it.
 - `stepnorm`: the length of the last step, 0 before the first one.
 - `drift`: the distance of the iterate from its manifold constraint (`0` on vector spaces,
   ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the
@@ -139,6 +142,7 @@ struct OptimizationStatus{T <: AbstractFloat}
     f_calls::Int
     g_calls::Int
     linesearch_failures::Int
+    preconditioner_failures::Int
     f::T
     gnorm::T
     stepnorm::T

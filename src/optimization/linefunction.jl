@@ -28,23 +28,41 @@ function _dummy_step(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
     _tree_map(_dummy_step, Val(K), geo.leaves)
 end
 
+# The preconditioner `P` of the caller, the buffer `z` for its products, and the number of steps at which
+# `P` was not usable. A solve without a preconditioner holds `nothing` in its place.
+mutable struct PreconditionerState{P, V}
+    const P::P
+    const z::V
+    failures::Int
+end
+
+_preconditioner_failures(::Nothing) = 0
+_preconditioner_failures(pc::PreconditionerState) = pc.failures
+_reset_preconditioner!(::Nothing) = nothing
+_reset_preconditioner!(pc::PreconditionerState) = (pc.failures = 0; nothing)
+_refresh_preconditioner!(::Nothing, x, p) = nothing
+_refresh_preconditioner!(pc::PreconditionerState, x, p) = (refresh!(pc.P, x, p); nothing)
+
 """
-    OptimizationState(geo, pt, ad, method_state = nothing)
+    OptimizationState(geo, pt, ad, method_state = nothing;
+        preconditioner = nothing, gradient_norm = nothing)
 
 What a solve carries from step to step: the user-facing iterate view `x` backed by the internal
 geometry point `pt`, with its value `f` and Euclidean gradient `g`, which are valid where `held` is
 `true`; `needs_refresh`, which is `true` while a point refresh is pending; the tangent direction
 `ξ`; the geometry buffer object `geo`; the method-specific state `method_state`, with `prev_pt`, a copy
 of the point it belongs to, which shows a change of `x` by the caller (both are `nothing` for a method
-without state); the counters; and the reference values of the stop tests. `ad` is the preparation of
-an automatic gradient, or `nothing`.
+without state); the `preconditioner` of the caller with its buffer and its count of failures, or `nothing`;
+the caller's `gradient_norm`, or `nothing`; the counters; and the reference values of the stop tests.
+`gnorm` is the norm of the gradient that the stop test reads. `ad` is the preparation of an automatic
+gradient, or `nothing`.
 
 The two [`TrialRecord`](@ref GeometricOptimizers.trial!!)s, the trial point `y` (with its
 user-facing view `y_x`), reached with the step `yα` and retraction factors `y_step`, belong to the
 line function. An accepted trial becomes the new triple by an exchange of its gradient with `g`, so
 `g` is read from the state after each step and never kept.
 """
-mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS}
+mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS, PC, GN}
     const x::X
     const pt::PT
     f::T
@@ -63,6 +81,8 @@ mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS}
     const geo::GEO
     const ad::D
     method_state::MS
+    const preconditioner::PC
+    const gradient_norm::GN
     iterations::Int
     f_calls::Int
     g_calls::Int
@@ -74,7 +94,8 @@ mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS}
     stalls::Int
 end
 
-function OptimizationState(geo, pt, ad, method_state = nothing)
+function OptimizationState(geo, pt, ad, method_state = nothing;
+        preconditioner = nothing, gradient_norm = nothing)
     T = _geo_eltype(geo)
     nan = T(NaN)
     x = _point_view(geo, pt)
@@ -85,13 +106,15 @@ function OptimizationState(geo, pt, ad, method_state = nothing)
     ST = typeof(_dummy_step(geo))
     g = _euclidean_gradient(geo, x)
     ξ = zero_vector(geo, pt)
+    pc = preconditioner === nothing ? nothing :
+         PreconditionerState(preconditioner, zero_vector(geo, pt), 0)
     OptimizationState{
         T, typeof(x), typeof(pt), typeof(g), typeof(ξ), typeof(geo), typeof(ad), ST,
-        typeof(prev_pt), typeof(method_state)}(
+        typeof(prev_pt), typeof(method_state), typeof(pc), typeof(gradient_norm)}(
         x, pt, nan, g, nan, false, false, ξ, y, y_x, nan, nothing, prev_pt,
         TrialRecord(T, _euclidean_gradient(geo, x)),
         TrialRecord(T, _euclidean_gradient(geo, x)),
-        geo, ad, method_state, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
+        geo, ad, method_state, pc, gradient_norm, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
 end
 
 ## Counted evaluations
@@ -120,6 +143,20 @@ function both_at!!(g, state, prob, y, p)
     state.f_calls += 1
     state.g_calls += 1
     value_and_gradient!!(g, prob, y, p)
+end
+
+# The norm of the Euclidean gradient `g` at `pt` that the stop test reads: the one of the geometry, or
+# the caller's. A gradient that is not finite has a norm that is not finite, whatever the caller's says.
+function _stop_norm(state, pt, g)
+    gnorm = _riemannian_gradient_norm(state.geo, pt, g)
+    state.gradient_norm === nothing || !isfinite(gnorm) ? gnorm :
+    _caller_norm(state.gradient_norm, g, gnorm)
+end
+function _caller_norm(gradient_norm, g, ::T) where {T}
+    value = gradient_norm(g)
+    value < 0 && throw(ArgumentError(
+        "`gradient_norm` returned $value, and a norm is not negative"))
+    convert(T, value)::T
 end
 
 ## The trials along one direction
@@ -178,8 +215,13 @@ function trial_point!!(state, trial)
     state.y_x
 end
 
+# A value that is not finite is recorded as `Inf`, so that no search takes `-Inf` for a decrease.
 _record_value!!(trial, ::Nothing) = trial
-_record_value!!(trial, f) = (trial.f = f; trial.has_f = true; trial)
+function _record_value!!(trial, f)
+    trial.f = isfinite(f) ? f : oftype(trial.f, Inf)
+    trial.has_f = true
+    trial
+end
 
 function _record_slope!!(state, trial)
     trial.has_g = true
@@ -218,9 +260,8 @@ function GeometricSolvers.φ(line::ObjectiveLine, α)
     (; state, prob, p) = line
     trial = trial!!(state, α, false)
     trial.has_f && return trial.f
-    f = value_at(state, prob, trial_point!!(state, trial), p)
-    _record_value!!(trial, f)
-    f
+    _record_value!!(trial, value_at(state, prob, trial_point!!(state, trial), p))
+    trial.f
 end
 
 function GeometricSolvers.φ′(line::ObjectiveLine, α)
@@ -262,8 +303,8 @@ end
 
 Move `state` to the point at the step `α` along its direction, update `state.method_state` via
 [`GeometricOptimizers.update_method!!`](@ref) when `method` carries state, and return the
-`ReturnCode`: `SUCCESS`, or `NONFINITE` where the trial point, value, or gradient there is not
-finite, which leaves both the iterate and `state.method_state` as they were.
+`ReturnCode`: `SUCCESS`, or `NONFINITE` where the trial point, value, gradient, or the norm of the
+gradient there is not finite, which leaves both the iterate and `state.method_state` as they were.
 
 The value and the gradient of the trial at `α` become those of the new iterate, and what no trial has is
 evaluated. `φα` is the value at `α` where a search returned it, and `NaN` otherwise.
@@ -274,7 +315,7 @@ function take_step!!(state, method, prob, p, α, φα = oftype(α, NaN))
     trial_point!!(state, trial)
     _finite_point(state.geo, state.y) || return NONFINITE
     complete!!(state, trial, prob, p)
-    gnorm = _riemannian_gradient_norm(state.geo, state.y, trial.g)
+    gnorm = _stop_norm(state, state.y, trial.g)
     isfinite(trial.f) && isfinite(gnorm) || return NONFINITE
     state.stepnorm = α * riemannian_norm(state.geo, state.pt, state.ξ)
     if state.method_state !== nothing

@@ -304,6 +304,7 @@ include("optimizers/composite_method.jl")
 export OptimizationProblem, init
 export ParameterLeastSquaresProblem, HeldOutStopping
 public OptimizationOptions, OptimizationStatus, OptimizationSolver, step!!
+public refresh!
 public ParameterLeastSquaresSolver, reset!
 public ReturnCode, SUCCESS, STALLED, MAXITERS, NONFINITE, LINESEARCH_FAILED
 include("optimization/problem.jl")
