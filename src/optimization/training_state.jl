@@ -42,7 +42,8 @@ state does not name its method, so an import cannot tell two methods with one la
 sure that the method and its coefficients are the same. The values are not tested: after the import of a
 `NaN` the next step returns `NONFINITE`. The exception is a `NaN` only in the complement `λ` of a leaf in
 `Lift`: the next step takes it for an edit, completes the point with a new `λ` from `rng`, and starts the
-moments of the leaf again.
+moments of the leaf again. `stepnorm` is reset to zero on import, so an immediately following `NONFINITE`
+batch reports `stepnorm = 0` while every accepted step and all subsequent steps match bit for bit.
 """
 function import_state!!(opt::TrainingSolver, s)
     (; state, method) = opt.solver
