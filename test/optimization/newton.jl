@@ -1,5 +1,6 @@
 # `Newton` on the solve core: the step of its three variants against closed forms and the old core, the
-# codes of a step that it refuses, its evaluation counts, its range, and the starts that it refuses.
+# codes of a step that it refuses, its evaluation counts, its range, its entry points, and the starts that
+# it refuses.
 
 using ForwardDiff: ForwardDiff
 using GeometricOptimizers
@@ -97,6 +98,8 @@ end
     singular = OptimizationProblem((x, p) -> (x[1] + x[2] - 1)^2;
         gradient = (g, x, p) -> (g .= 2 * (x[1] + x[2] - 1); nothing))
     @test is_close(one_step(singular, T[1, 2], unit_step()), T[-3, -2])
+    # also where the slope of the solution is `−Inf` instead of `NaN`
+    @test is_close(quadratic_step(T, Diagonal([1, 0]), [0, 1], unit_step()), T[0, -1])
 end
 
 @testset "The spectral modification, $T" for T in REAL_ELTYPES
@@ -104,6 +107,10 @@ end
     # the eigenvalues −1 and 3 with the eigenvectors (−0.8, 0.6) and (0.6, 0.8)
     A = [0.44 1.92; 1.92 1.56]
     @test is_close(quadratic_step(T, A, [1, 0], method), T[-0.76, 0.32])
+    # the eigenvalues −9, 18 and 36 with the eigenvectors (2, −2, 1)/3, (1, 2, 2)/3 and (2, 1, −2)/3,
+    # whose matrix is symmetric for no choice of their signs
+    A = [14 16 -14; 16 8 2; -14 2 23]
+    @test is_close(quadratic_step(T, A, [162, 0, 0], method), T[-11, 5, -4])
     x = quadratic_step(T, Diagonal([1, -1e-12, -2]), [1, 1, 1], method)
     @test is_close(x, T[-1, -1 / (2 * sqrt(eps(T))), -0.5])
     @test x[[1, 3]]≈T[-1, -0.5] rtol=16*eps(T)
@@ -131,6 +138,7 @@ end
         gnorm ≤ 1 / (4 * H) && bound > 1000 * eps(T) * g₀ || continue
         checked += 1
         @test solver.state.gnorm ≤ bound
+        @test solver.state.x isa Vector{T} && solver.state.gnorm isa T
     end
     @test checked ≥ 1
 
@@ -139,6 +147,7 @@ end
     x, status = solve(saddle, T[1, 0.1], regularized(1))
     @test status.code === LINESEARCH_FAILED
     @test status.linesearch_failures == 1 && status.iterations == 0
+    @test x isa Vector{T}
     @test x == T[1, 0.1]
 
     # a unit step that raises the value, and an `H` for which none does
@@ -146,6 +155,7 @@ end
     x, status = solve(root, T[2], regularized(1e-6))
     @test status.code === LINESEARCH_FAILED
     @test status.linesearch_failures == 1 && status.iterations == 0
+    @test x isa Vector{T}
     @test x == T[2]
     x, status = solve(root, T[2], regularized(0.5))
     @test status.code === SUCCESS && status.linesearch_failures == 0
@@ -157,6 +167,7 @@ end
         gradient = (g, x, p) -> (g[1] = 1 - 1 / x[1]; nothing))
     x, status = solve(barrier, T[3], regularized(1e-6))
     @test status.code === NONFINITE && status.linesearch_failures == 0
+    @test x isa Vector{T}
     @test x == T[3]
 end
 
@@ -170,6 +181,7 @@ end
         p = T[offset, rise * eps(T), sqrt(eps(T)) / 16]
         solver = init(bump, [sqrt(eps(T)) / 8], regularized(1e-6), p)
         step!!(solver)
+        @test solver.state.x isa Vector{T}
         @test solver.state.iterations == taken
         @test solver.state.linesearch_failures == !taken
         @test (abs(solver.state.x[1]) < p[3]) == taken
@@ -187,7 +199,16 @@ end
         x, status = solve(prob, T[0, 3], method)
         @test status.code === NONFINITE
         @test status.iterations == 0 && status.linesearch_failures == 0
+        @test x isa Vector{T}
         @test x == T[0, 3]
+
+        # at a stationary point a step reads the Hessian, and a solve stops before it
+        solver = init(prob, T[0, 1], method)
+        @test step!!(solver).code === NONFINITE
+        @test solver.state.x isa Vector{T} && solver.state.x == T[0, 1]
+        x, status = solve(prob, T[0, 1], method)
+        @test status.code === SUCCESS && status.iterations == 0
+        @test x isa Vector{T} && x == T[0, 1]
     end
 end
 
@@ -204,8 +225,27 @@ end
         for s in (3e-8, 3e8)
             x, status = solve(FC, fc_start(T), method(s), T(s))
             @test status.code === SUCCESS
+            @test x isa Vector{T}
             @test norm(x - x₁) ≤ 64 * eps(T) * norm(x₁)
         end
+    end
+end
+
+@testset "The entry points, $T" for T in REAL_ELTYPES
+    for method in (NEWTON, SPECTRAL, regularized(5))
+        x₁, status₁ = solve(FC, fc_start(T), method, one(T))
+        # a solver that starts at its own iterate, and then again from another start with other parameters
+        solver = init(FC, zeros(T, 5), method, T(0.5))
+        x, status = solve!(solver)
+        @test status.code === SUCCESS && status.iterations ≥ 1
+        @test x isa Vector{T}
+        @test norm(x - x₁) ≤ 2 * sqrt(eps(T)) * norm(fc_gradient(fc_start(T)))
+        y = fc_start(T)
+        x, status = solve!(solver, y, one(T))
+        @test x === y
+        @test status.code === SUCCESS && status.iterations == status₁.iterations
+        @test norm(x - x₁) ≤ 64 * eps(T) * norm(x₁)
+        @test status.f ≈ status₁.f
     end
 end
 
@@ -227,7 +267,8 @@ end
             (OptimizationProblem(f; value_and_gradient = pair!), false))
 
         foreach(c -> c[] = 0, (values, hessians, gradients, pairs))
-        _, status = solve(prob, fc_start(T), method, one(T))
+        x, status = solve(prob, fc_start(T), method, one(T))
+        @test x isa Vector{T}
         k = status.iterations
         @test status.code === SUCCESS && k ≥ 3
         @test status.f_calls == status.g_calls == k + 1
@@ -262,6 +303,7 @@ end
         @test solver.state.x isa Vector{T} && solver.state.x == x₀
         x, status = solve(prob, x₀, method)
         @test status.code === SUCCESS && status.iterations == 0
+        @test x isa Vector{T}
         @test x == x₀
     end
 end
