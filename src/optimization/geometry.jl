@@ -1156,8 +1156,9 @@ function αmax(geo::Union{LiftGeometry{MT, T}, AmbientGeometry{MT, T}}, x, ξ) w
     (isfinite(n) && n > zero(n)) ? T(_step_length_bound(geo)) / n : T(Inf)
 end
 
-_step_length_bound(::AmbientGeometry) = 2π
-_step_length_bound(geo::LiftGeometry) = _step_length_bound(geo.retraction)
+function _step_length_bound(geo::Union{LiftGeometry, AmbientGeometry})
+    _step_length_bound(geo.retraction)
+end
 _step_length_bound(::AbstractRetraction) = 2π
 _step_length_bound(::Geodesic) = π / 2
 

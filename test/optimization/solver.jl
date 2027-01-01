@@ -1190,12 +1190,16 @@ end
 # stays on the component of Y0), and the Rayleigh minimum is minus the sum of the n largest
 # eigenvalues of S.
 @testset "Geodesic solves on small manifolds, $T" for T in REAL_ELTYPES
-    method = GradientMethod(; representation = Lift(; retraction = Geodesic()))
     linear = OptimizationProblem((Y, C) -> -dot(C, Y.A); gradient = (g, Y, C) -> g .= .-C)
     rayleigh = OptimizationProblem((Y, S) -> -dot(Y.A, S * Y.A);
         gradient = (g, Y, S) -> g .= -2 .* (S * Y.A))
+    lift = Lift(; retraction = Geodesic())
+    ambient = Ambient(; retraction = Geodesic())
 
-    @testset "Stiefel linear ($N, $n)" for (N, n) in ((3, 1), (3, 2), (3, 3))
+    @testset "Stiefel linear ($N, $n), $(nameof(typeof(rep)))" for rep in (lift, ambient),
+        (N, n) in ((3, 1), (3, 2), (3, 3))
+
+        method = GradientMethod(; representation = rep)
         rng = Xoshiro(1)
         for _ in 1:20
             C = T.(10 .* randn(rng, N, n))
@@ -1211,7 +1215,10 @@ end
         end
     end
 
-    @testset "Stiefel Rayleigh ($N, $n)" for (N, n) in ((2, 1), (3, 1), (3, 2))
+    @testset "Stiefel Rayleigh ($N, $n), $(nameof(typeof(rep)))" for rep in (lift, ambient),
+        (N, n) in ((2, 1), (3, 1), (3, 2))
+
+        method = GradientMethod(; representation = rep)
         rng = Xoshiro(1)
         for _ in 1:20
             S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))
@@ -1225,6 +1232,7 @@ end
     end
 
     @testset "Grassmann ($N, $n)" for (N, n) in ((2, 1), (3, 1), (3, 2))
+        method = GradientMethod(; representation = lift)
         rng = Xoshiro(1)
         for _ in 1:20
             S = Matrix(Symmetric(T.(10 .* randn(rng, N, N))))

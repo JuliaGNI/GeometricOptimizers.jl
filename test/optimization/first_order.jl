@@ -1475,7 +1475,8 @@ end
 
     for (N, n) in ((6, 3), (5, 5), (4, 1))
         fx = _make_manifold_fixtures(T, N, n, 900 + N)
-        # The gradient at the start has a norm of at most 3, below the bound `2π` of a step.
+        # The gradient at the start has a norm of at most 3, so the step with `α = 0.05` along it
+        # is shorter than the bound `π/2` of a geodesic step.
         C = T(3) .* fx.C ./ norm(fx.C)
         rotated = methods_with(Ambient(; retraction = Geodesic()))
         lifted = methods_with(Lift(; retraction = Geodesic()))
