@@ -106,8 +106,9 @@ step, one value and one gradient.
 | [`GeometricOptimizers.GradientRegularization`](@ref)`(; H)` | ``(\nabla^2 f(x) + \lambda I) s = -g``, ``\lambda = \sqrt{H \|g\|_2}`` | none: the unit step |
 
 All three run in `Float32` and `Float64`. The first and the third also run in `BigFloat`; the second
-uses the eigenvalue decomposition of LAPACK and refuses other element types. Where the Hessian is not
-finite, the solve ends with `NONFINITE` at the iterate.
+uses the eigenvalue decomposition of LAPACK and refuses other element types. Where the Hessian of a step
+is not finite, the solve ends with `NONFINITE` at the iterate. A solve whose start meets the gradient test
+takes no step, so it evaluates no Hessian and ends with `SUCCESS`.
 
 ### Without a modification
 
