@@ -15,7 +15,7 @@ function core_method(::Type{T}, method) where {T}
     throw(ArgumentError(
         "a solve of an `OptimizationProblem` runs a first-order method " *
         "(`GradientMethod`, `MomentumMethod`, `Adam`, `ScalarMomentAdam`, " *
-        "`AdamWithEuclideanDecay`, or `FactoredStiefelAdam`), not $method"))
+        "`AdamWithEuclideanDecay`, `FactoredStiefelAdam`, or `ProximalGradient`), not $method"))
 end
 function core_method(::Type{T}, method::GradientMethod) where {T}
     GradientMethod(;

@@ -14,7 +14,9 @@ const ReturnCode = GeometricSolvers.ReturnCode
     SUCCESS
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose gradient test holds at the iterate it
-returns: `‖∇f(x)‖ ≤ max(g_abstol, g_reltol · ‖∇f(x₀)‖)`. No other test gives it.
+returns: `‖∇f(x)‖ ≤ max(g_abstol, g_reltol · ‖∇f(x₀)‖)`. No other test gives it. A method with its own
+[`GeometricOptimizers.stationarity`](@ref), such as [`ProximalGradient`](@ref), puts that measure in
+place of `‖∇f‖`.
 """
 const SUCCESS = GeometricSolvers.SUCCESS
 
@@ -23,8 +25,8 @@ const SUCCESS = GeometricSolvers.SUCCESS
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve that makes no more progress while its gradient
 test fails: `max_stalls` consecutive iterations changed `f` within its rounding error and did not lower
-the smallest gradient norm, or the line search found no decrease above that error. `gnorm` of the
-status says how far the gradient test is from holding.
+the smallest measure of stationarity, by default the gradient norm, or the line search found no decrease
+above that error. `gnorm` of the status says how far the gradient test is from holding.
 """
 const STALLED = GeometricSolvers.STALLED
 
@@ -48,7 +50,8 @@ const NONFINITE = GeometricSolvers.NONFINITE
     LINESEARCH_FAILED
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose line search found no step that keeps or
-lowers `f`, such as one along a direction that does not descend.
+lowers `f`, such as one along a direction that does not descend, and of a [`ProximalGradient`](@ref)
+solve in which no step size gives an accepted step.
 """
 const LINESEARCH_FAILED = GeometricSolvers.LINESEARCH_FAILED
 
@@ -60,10 +63,12 @@ The stop tests and periodic manifold maintenance of a solve in the element type 
 
 - `g_abstol`, `g_reltol`: the solve ends with `SUCCESS` where
   `‖∇f(x)‖ ≤ max(g_abstol, g_reltol · ‖∇f(x₀)‖)`. From a start near a minimiser `‖∇f(x₀)‖` is small
-  and the relative test is strict; set `g_abstol` there.
+  and the relative test is strict; set `g_abstol` there. [`ProximalGradient`](@ref) compares its own
+  measure of stationarity in place of `‖∇f‖`.
 - `max_iterations`: the cap on the iterations, `MAXITERS`.
 - `max_stalls`: the solve ends with `STALLED` after this many consecutive iterations that change `f` by
-  at most `4 eps(T) |f|` and do not lower the smallest gradient norm of the solve.
+  at most `4 eps(T) |f|` and do not lower the smallest measure of stationarity of the solve, by default
+  the gradient norm.
 - `reorthonormalize_every`: when `0` (default), manifold iterates are never silently projected back
   onto their manifold; when `m > 0`, every `m`-th accepted step projects manifold leaves with
   [`GeometricOptimizers._cholesky_qr2`](@ref) (and re-orthogonalises the [`GlobalSection`](@ref)
@@ -124,10 +129,11 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
 - `f_calls`, `g_calls`: the requests for a value of `f` and for a gradient. A call of the combined
   `value_and_gradient` counts once in each, and an automatic gradient counts once in `g_calls`.
 - `linesearch_failures`: the line searches that ended with another code than `SUCCESS`. The solve goes
-  on where the step of such a search keeps or lowers `f`.
-- `f`: the value at the iterate.
+  on where the step of such a search keeps or lowers `f`. [`ProximalGradient`](@ref) counts its steps
+  that found no new iterate here.
+- `f`: the value at the iterate, with the nonsmooth term for [`ProximalGradient`](@ref).
 - `gnorm`: the measure of stationarity that the gradient test reads, by default the norm of the
-  gradient at the iterate.
+  gradient at the iterate, and ``\\|V\\|_F/t`` for [`ProximalGradient`](@ref).
 - `stepnorm`: the length of the last step, 0 before the first one.
 - `drift`: the distance of the iterate from its manifold constraint (`0` on vector spaces,
   ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the

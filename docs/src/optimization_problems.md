@@ -48,7 +48,10 @@ of the shape of `x.A` for a manifold, or a `NetworkParameters` of plain arrays w
 for a tree). The solve core converts it into the Riemannian gradient internally through the geometry
 interface.
 
-Every first-order method on the solve core accepts `linesearch` (a line search of GeometricSolvers,
+[`ProximalGradient`](@ref) minimises the sum of `f` and a nonsmooth term on a manifold. It takes neither a
+line search nor a representation, and it has a page of its own, [The Proximal Gradient Method](@ref).
+
+Every other first-order method on the solve core accepts `linesearch` (a line search of GeometricSolvers,
 or `nothing` for the method's default) and, except [`FactoredStiefelAdam`](@ref), `representation`
 ([`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), or `nothing` for the
 method's default):
@@ -118,12 +121,13 @@ status
 | `STALLED` | it makes no more progress, and the gradient test does not hold |
 | `MAXITERS` | it reached `max_iterations` |
 | `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step |
-| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective |
+| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or [`ProximalGradient`](@ref) found no step size that lowers it enough |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
 with the start ``x_0`` of the solve. By default `g_abstol` is 0 and `g_reltol` is the square root of
 the machine epsilon. The keywords of [`GeometricOptimizers.OptimizationOptions`](@ref) set them, for
-`solve` and for `init`:
+`solve` and for `init`. [`ProximalGradient`](@ref) puts its own measure of stationarity in the place of the
+gradient norm, in the test and in `status.gnorm`.
 
 ```@example problem
 x, status = solve(prob, [-1.2, 1.0], GradientMethod(), [10.0, 1.0]; g_reltol = 1e-4, max_iterations = 500)
@@ -170,9 +174,10 @@ gradient test of the steps that follow is relative to the gradient at that itera
 
 ## The line search
 
-First-order methods on the solve core hold a line search of GeometricSolvers: `Static`,
-`Backtracking`, `Bisection` or `StrongWolfe`. The searches that this package exports under the same
-names are those of SimpleSolvers, which [`Optimizer`](@ref) takes, so the ones here are qualified:
+First-order methods on the solve core, except [`ProximalGradient`](@ref), hold a line search of
+GeometricSolvers: `Static`, `Backtracking`, `Bisection` or `StrongWolfe`. The searches that this package
+exports under the same names are those of SimpleSolvers, which [`Optimizer`](@ref) takes, so the ones
+here are qualified:
 
 ```@example problem
 method = GradientMethod(; linesearch = GeometricSolvers.Backtracking(; expand = true))
@@ -192,7 +197,8 @@ and in what they can decide:
   accepts a step by its slope where the change of the value is within its rounding error. With a
   `value_and_gradient` it takes both at every trial.
 
-`status.linesearch_failures` counts the searches that did not reach their own condition.
+`status.linesearch_failures` counts the searches that did not reach their own condition, and for
+[`ProximalGradient`](@ref) the steps that found no new iterate.
 
 ## Reference
 

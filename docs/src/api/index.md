@@ -3,7 +3,8 @@
 Every docstring in the package: the module docstring below, those of a solve of an
 `OptimizationProblem` on the page [Optimization Problems](@ref), those of
 `ParameterLeastSquaresProblem` and `HeldOutStopping` on the page
-[Least-Squares Parameter Fits](@ref), and the rest on six pages grouped by topic. The chapters
+[Least-Squares Parameter Fits](@ref), those of `ProximalGradient` and its terms on the page
+[The Proximal Gradient Method](@ref), and the rest on six pages grouped by topic. The chapters
 explain what these are *for* and link into these pages; a docstring may only be rendered once, which
 is why they link rather than repeat.
 
