@@ -90,6 +90,162 @@ In exact arithmetic, `Lift(; retraction = Cayley())` and
 `GradientMethod`, `MomentumMethod`, and `ScalarMomentAdam` iterates, independent of the global
 section chosen for `Lift`.
 
+## Newton's method
+
+[`Newton`](@ref)`(; linesearch = nothing, modification = nothing)` steps with the exact Hessian
+``\nabla^2 f``. Its start is an `AbstractVector` on the host; a matrix, a manifold point, a parameter
+tree and a device array raise an `ArgumentError`. The Hessian is that of `AutoForwardDiff` at the
+iterate, evaluated once per step with the current parameters, so `f` must accept dual numbers, also
+where the problem has a `gradient`. A step therefore needs one Hessian and, where it takes the unit
+step, one value and one gradient.
+
+| `modification` | step ``s`` at the iterate ``x`` with the gradient ``g`` | `linesearch` |
+|:--|:--|:--|
+| `nothing` (default) | ``\nabla^2 f(x) s = -g`` where it descends, else ``s = -g`` | `StrongWolfe(; approximate = true)` by default |
+| [`GeometricOptimizers.SpectralModification`](@ref)`()` | ``B s = -g`` with the modified Hessian ``B`` below | `StrongWolfe(; approximate = true)` by default |
+| [`GeometricOptimizers.GradientRegularization`](@ref)`(; H)` | ``(\nabla^2 f(x) + \lambda I) s = -g``, ``\lambda = \sqrt{H \|g\|_2}`` | none: the unit step |
+
+All three run in `Float32` and `Float64`. The first and the third also run in `BigFloat`; the second
+uses the eigenvalue decomposition of LAPACK and refuses other element types. Where the Hessian is not
+finite, the solve ends with `NONFINITE` at the iterate.
+
+### Without a modification
+
+The step minimises the quadratic model ``m(s) = f(x) + g^T s + \frac{1}{2} s^T \nabla^2 f(x) s`` where
+``\nabla^2 f(x)`` is positive definite, and it then descends, ``g^T s = -s^T \nabla^2 f(x) s < 0``.
+Where the Hessian is indefinite, the solution of ``\nabla^2 f(x) s = -g`` is a stationary point of the
+model that can ascend. The solve keeps it where ``g^T s`` is finite and negative, and takes ``s = -g``
+otherwise, as for a singular Hessian. A solution that descends can still lead to a saddle point.
+
+Near a minimiser ``x_*`` where ``\nabla^2 f \succeq \mu I`` and ``\nabla^2 f`` has the Lipschitz constant
+``L``, the unit step gives
+
+```math
+x + s - x_* = \nabla^2 f(x)^{-1} \int_0^1 \left(\nabla^2 f(x) - \nabla^2 f(x_* + t (x - x_*))\right)
+    (x - x_*) \, \mathrm{d}t ,
+\qquad
+\|x + s - x_*\| \leq \frac{L}{2\mu} \|x - x_*\|^2 ,
+```
+
+which is local quadratic convergence. The line search tries the unit step first.
+
+```jldoctest
+julia> using GeometricOptimizers
+
+julia> prob = OptimizationProblem((x, p) -> sum(cosh, x) - p * x[1]);
+
+julia> x, status = solve(prob, [2.0, -1.0], Newton(), 1.0);
+
+julia> x ≈ [asinh(1), 0]
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+```
+
+### The spectral modification
+
+With the decomposition ``\nabla^2 f(x) = V \operatorname{diag}(\lambda_i) V^T`` and the machine epsilon
+``\varepsilon`` of the element type, the step is
+
+```math
+s = -V \operatorname{diag}(d_i)^{-1} V^T g , \qquad
+d_i = \max\left(|\lambda_i|, \sqrt{\varepsilon} \, \max_j |\lambda_j|\right) .
+```
+
+All ``d_i`` are positive unless the Hessian is zero, and ``\max_i d_i = \max_j |\lambda_j|``, so the step
+descends for every ``g \neq 0``, whatever the signs of the ``\lambda_i``:
+
+```math
+g^T s = -\sum_i \frac{(v_i^T g)^2}{d_i} \leq -\frac{\|g\|^2}{\max_j |\lambda_j|} < 0 .
+```
+
+Along an eigenvector of negative curvature the step has the length of the Newton step and the opposite
+sign, so it leads away from a saddle point. The lower bound on ``d_i`` is relative, so the step does not
+change when `f` is scaled. A zero Hessian gives ``s = -g``. Where all ``\lambda_i`` are at least
+``\sqrt{\varepsilon} \max_j |\lambda_j|``, the step is the Newton step, with its local convergence. Each
+step needs an eigenvalue decomposition of an ``n \times n`` matrix for ``n`` unknowns.
+
+The Hessian of this objective is indefinite at the start, near the saddle point ``(0, 0)``. The
+minimisers are ``(0, \pm 1)``:
+
+```jldoctest
+julia> using GeometricOptimizers
+
+julia> prob = OptimizationProblem((x, p) -> x[1]^2 + x[2]^4 / 4 - x[2]^2 / 2);
+
+julia> method = Newton(; modification = GeometricOptimizers.SpectralModification());
+
+julia> x, status = solve(prob, [1.0, 0.1], method);
+
+julia> isapprox(x, [0, 1]; atol = 1e-6)
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+```
+
+### The gradient regularization
+
+The method of Mishchenko [mishchenko2023regularized](@cite) shifts the Hessian by
+``\lambda = \sqrt{H \|g\|_2}`` and takes the unit step. Its assumptions are that `f` is convex and that its
+Hessian has the Lipschitz constant ``2H``. Then the third-order remainders of ``f`` and ``\nabla f`` at
+``x + s`` are at most ``\frac{H}{3} \|s\|^3`` and ``H \|s\|^2``. From ``\nabla^2 f(x) \succeq 0`` follow
+``\|s\| \leq \|g\| / \lambda`` and ``H \|s\| \leq H \|g\| / \lambda = \lambda``, and with
+``g = -(\nabla^2 f(x) + \lambda I) s``
+
+```math
+f(x + s) \leq f(x) - \frac{1}{2} s^T \nabla^2 f(x) s - \lambda \|s\|^2 + \frac{H}{3} \|s\|^3
+    \leq f(x) - \frac{2}{3} \lambda \|s\|^2 .
+```
+
+Every unit step therefore lowers `f`, which is why the method needs no line search. Under the same
+assumptions, and with a bounded sublevel set of the start, the method converges globally with
+``f(x_k) - \min f = O(1/k^2)`` [mishchenko2023regularized](@cite). For a strongly convex `f`,
+``\nabla^2 f \succeq \mu I``, also ``\|s\| \leq \|g\| / \mu`` holds, and with
+``g + \nabla^2 f(x) s = -\lambda s``
+
+```math
+\|\nabla f(x + s)\| \leq \lambda \|s\| + H \|s\|^2
+    \leq \frac{\sqrt{H}}{\mu} \|g\|^{3/2} + \frac{H}{\mu^2} \|g\|^2 ,
+```
+
+which is local superlinear convergence with the order 3/2. The shift vanishes more slowly than the error
+of the quadratic model, so the convergence is not quadratic.
+
+`H` is required and stays fixed during the solve. It scales with `f`: for ``c f`` it is ``c H``. The
+smallest `H` that the assumptions allow is half the Lipschitz constant of the Hessian, and a larger one
+gives shorter steps. Doikov, Mishchenko and Nesterov [doikov2024superuniversal](@cite) study the shifts
+proportional to a power of ``\|g\|`` with an adaptive search for the coefficient, which this
+package does not have.
+
+Two tests detect that the assumptions fail at an iterate. The solve ends with `LINESEARCH_FAILED`, one
+count in `linesearch_failures` and the iterate unchanged where ``\nabla^2 f(x) + \lambda I`` is not
+positive definite, or where ``f(x + s) > f(x) + 4 \varepsilon |f(x)|``. The second term is an allowance for
+the rounding error of the two values.
+
+For ``f(x) = \sqrt{1 + x^2}`` the third derivative is at most 0.86 in absolute value, so `H = 0.5` meets
+the assumptions. Each step takes one value and one gradient:
+
+```jldoctest
+julia> using GeometricOptimizers
+
+julia> prob = OptimizationProblem((x, p) -> sqrt(1 + x[1]^2));
+
+julia> method = Newton(; modification = GeometricOptimizers.GradientRegularization(; H = 0.5));
+
+julia> x, status = solve(prob, [2.0], method);
+
+julia> abs(x[1]) < 1e-7
+true
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+
+julia> status.f_calls == status.g_calls == status.iterations + 1
+true
+```
+
 ## Manifold drift and periodic re-orthonormalisation
 
 `status.drift` reports the distance of the iterate from its manifold constraint: `0` on vector
@@ -117,8 +273,8 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step |
-| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective |
+| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) is not finite at the iterate |
+| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
 with the start ``x_0`` of the solve. By default `g_abstol` is 0 and `g_reltol` is the square root of
@@ -170,7 +326,8 @@ gradient test of the steps that follow is relative to the gradient at that itera
 
 ## The line search
 
-First-order methods on the solve core hold a line search of GeometricSolvers: `Static`,
+First-order methods on the solve core, and [`Newton`](@ref) without a
+[`GeometricOptimizers.GradientRegularization`](@ref), hold a line search of GeometricSolvers: `Static`,
 `Backtracking`, `Bisection` or `StrongWolfe`. The searches that this package exports under the same
 names are those of SimpleSolvers, which [`Optimizer`](@ref) takes, so the ones here are qualified:
 
@@ -180,9 +337,9 @@ x, status = solve(prob, [-1.2, 1.0], method, [10.0, 1.0]; g_reltol = 1e-4)
 status.code, status.f_calls, status.g_calls
 ```
 
-The default for `GradientMethod` is `StrongWolfe(; approximate = true)` (see the table above for
-the defaults of the other first-order methods). The searches differ in what they evaluate at a trial
-and in what they can decide:
+The default for `GradientMethod` and `Newton` is `StrongWolfe(; approximate = true)` (see the first
+table above for the defaults of the other first-order methods). The searches differ in what they
+evaluate at a trial and in what they can decide:
 
 - `Static` takes a fixed step and evaluates nothing before it. Its step does not adapt to the objective.
 - `Backtracking` evaluates values. Where the decrease along the direction is below the rounding error of
@@ -200,5 +357,5 @@ and in what they can decide:
 Modules = [GeometricOptimizers]
 Pages = ["/optimization/problem.jl", "/optimization/options.jl", "/optimization/geometry.jl",
     "/optimization/linefunction.jl", "/optimization/gradient.jl", "/optimization/first_order.jl",
-    "/optimization/solver.jl"]
+    "/optimization/newton.jl", "/optimization/solver.jl"]
 ```
