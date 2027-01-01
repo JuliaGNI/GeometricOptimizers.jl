@@ -81,8 +81,13 @@ coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](
 `ArgumentError`.
 
 The secant pairs, the memory, the restart and the test that keeps ``Q`` follow the rules of
-[`BFGS`](@ref), and the update also needs ``\gamma^TQ\gamma > 0``. The manual page
-[Optimization Problems](@ref) derives the formulas.
+[`BFGS`](@ref), and the update also needs ``\gamma^TQ\gamma > 0``. On a
+[`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), ``\gamma`` is a difference of
+derivatives, ``Q`` starts from the inverse ``M^{-1}`` of the metric, and a pair that fails a test resets
+``Q``. The transport changes the inner product there, and with `Cayley` the Wolfe conditions do not imply
+``\delta^T\gamma > 0``. The path depends on the section only where round-off in ``Q`` resets it. The
+docstring of `BFGS` has the details, and the manual page [Optimization Problems](@ref) derives the
+formulas.
 
 [`Optimizer`](@ref) takes a line search of its own and no `representation`, so it refuses a `DFP` that
 holds either.
@@ -94,6 +99,15 @@ julia> x, status = solve(prob, [0.0, 0.0], DFP());
 
 julia> status.code, round.(x; digits = 4)
 (GeometricSolvers.SUCCESS, [1.0, -2.0])
+
+julia> distance = OptimizationProblem((Y, C) -> sum(abs2, Y .- C) / 2);
+
+julia> Y₀ = BiorthogonalManifold([1.0 1.0; 0.0 1.0]);
+
+julia> Y, status = solve(distance, Y₀, DFP(), [2.0 1.0; 0.0 1.0]);
+
+julia> status.code, round(status.f; digits = 4)
+(GeometricSolvers.SUCCESS, 0.0919)
 ```
 """
 struct DFP{
@@ -159,6 +173,22 @@ coordinates. A start that holds a manifold with [`GeometricOptimizers.Ambient`](
 - A change of a manifold leaf of the iterate by the caller resets ``Q``. A change of the parameters
   by [`GeometricOptimizers.step!!`](@ref) does not.
 
+On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), also for one leaf of a
+tree, the matrix ``M`` of the metric in the coordinates is not ``I``. These rules differ there:
+
+- ``\gamma`` is the difference of the derivatives with respect to the coordinates, and ``g`` in the test of
+  ``Q`` is the derivative too.
+- ``M^{-1}`` at the start of the step of the first pair in use takes the place of ``I``, and
+  ``\theta = \delta^T\gamma / \gamma^TM^{-1}\gamma``. Until that pair the direction is ``-\nabla{}f``.
+- A pair needs ``\delta^T\gamma > 10^{-8}\|\delta\|\sqrt{\gamma^TM^{-1}\gamma}`` and the cautious test
+  ``\delta^T\gamma \geq 10^{-4}\|\mathrm{grad} f(x_k)\|\|\delta\|^2``, with the norms in the metric. A pair
+  that fails one of them resets ``Q``, and the next step is ``-\nabla{}f``.
+- The transport changes the inner product, and the theorem of [huang2018riemannian](@cite) assumes that
+  it does not. With `Cayley` the Wolfe conditions do not imply ``\delta^T\gamma > 0``, because
+  ``\delta^T\gamma`` is not the change of the slope along the curve.
+- The iterates do not depend on the section, except where the test of ``Q`` against round-off resets
+  ``Q``, because it reads the stored entries.
+
 The manual page [Optimization Problems](@ref) derives the formulas.
 
 [`Optimizer`](@ref) takes a line search of its own and no `representation`, so it refuses a `BFGS` that
@@ -171,6 +201,15 @@ julia> x, status = solve(prob, [0.0, 0.0], BFGS());
 
 julia> status.code, round.(x; digits = 4)
 (GeometricSolvers.SUCCESS, [1.0, -2.0])
+
+julia> distance = OptimizationProblem((U, C) -> sum(abs2, U .- C) / 2);
+
+julia> U₀ = SymplecticStiefelManifold([1.0 2.0; 0.0 1.0]);
+
+julia> U, status = solve(distance, U₀, BFGS(), [2.0 2.0; 0.0 1.0]);
+
+julia> status.code, round(status.f; digits = 4)
+(GeometricSolvers.SUCCESS, 0.0578)
 ```
 """
 struct BFGS{
@@ -251,11 +290,12 @@ numbers the solve converts to the element type of its iterate, and `nothing` sta
 `Lift(; retraction = Cayley())` and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones.
 
-The pairs are tangent vectors, with the metric as their inner product, and ``M = I``. The solve
-holds `memory` pairs and the buffers of one more. The curvature test, the restart and a change of the
-iterate or of the parameters follow the rules of [`BFGS`](@ref), with an empty memory in place of
-``Q = I``. Where the direction does not descend, the step uses the negative gradient and the memory
-stays. A rejected pair changes neither the memory nor ``\theta``.
+On arrays, [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) the pairs are tangent vectors, with
+the metric as their inner product, and ``M = I``. A rejected pair changes neither the memory nor
+``\theta`` there. On every start, the solve holds `memory` pairs and the buffers of one more. The
+curvature test, the restart and a change of the iterate or of the parameters follow the rules of
+[`BFGS`](@ref), with an empty memory in place of ``Q = I``. Where the direction does not descend, the
+step uses the negative gradient and the memory stays.
 
 With `Ambient`, each accepted step transports the stored pairs to the new point. Two more rules hold
 for a transport that changes the inner product, such as [`ProjectionTransport`](@ref):
@@ -265,6 +305,20 @@ for a transport that changes the inner product, such as [`ProjectionTransport`](
   cautious test of [li2001global](@cite) in the Riemannian form of
   [huang2018riemannian](@cite). The constant ``10^{-4}`` is a choice of this package and not of these
   papers.
+
+On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), also for one leaf of a
+tree, ``\gamma`` is a difference of derivatives, and the tests of a pair are those of `BFGS` there. A pair
+that fails one of them empties the memory. The initial matrix is ``\theta{}M^{-1}``, from a closed form and
+not from a linear solver:
+
+- `initial = :scaled`: ``M`` is the metric at the iterate, and ``\theta`` comes from the newest pair as
+  above, with ``M`` at the new point of that pair.
+- `initial = :bfgs`: ``\theta = 1``, and ``M`` is the metric at the start of the step that gave the first
+  pair of the memory. The solve holds a copy of that point.
+
+The iterates do not depend on the section in exact arithmetic. The transport changes the inner product,
+and the theorem of [huang2018riemannian](@cite) assumes that it does not. With `Cayley` the Wolfe
+conditions do not imply ``\delta^T\gamma > 0``.
 
 The manual page [Optimization Problems](@ref) derives the formulas.
 
@@ -278,6 +332,15 @@ julia> x, status = solve(prob, [0.0, 0.0], LBFGS(; memory = 5));
 
 julia> status.code, round.(x; digits = 4)
 (GeometricSolvers.SUCCESS, [1.0, -2.0])
+
+julia> distance = OptimizationProblem((Y, C) -> sum(abs2, Y .- C) / 2);
+
+julia> Y₀ = BiorthogonalManifold([1.0 1.0; 0.0 1.0]);
+
+julia> Y, status = solve(distance, Y₀, LBFGS(), [2.0 1.0; 0.0 1.0]);
+
+julia> status.code, round(status.f; digits = 4)
+(GeometricSolvers.SUCCESS, 0.0919)
 ```
 """
 struct LBFGS{

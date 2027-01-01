@@ -363,7 +363,7 @@ which at a Stiefel point and a tangent vector ``(\Delta, \Delta)`` is the canoni
 
 ## Derivative and Step Bound of a Lift
 
-On the symplectic Stiefel and the biorthogonal manifold, a solve of an [`OptimizationProblem`](@ref) works with two lifts that represent the gradient. This section derives the second one, the slope of a line search and the step bound. ``G`` is the Euclidean gradient of the loss, ``\langle\cdot,\cdot\rangle`` on matrices is the trace form ``\mathrm{tr}(X^TY)``, and on lifts it is the dot product of the stored entries.
+On the symplectic Stiefel and the biorthogonal manifold, a solve of an [`OptimizationProblem`](@ref) works with two lifts that represent the gradient. This section derives the second one, the inverse of the matrix that relates the two, the slope of a line search and the step bound. ``G`` is the Euclidean gradient of the loss, ``\langle\cdot,\cdot\rangle`` on matrices is the trace form ``\mathrm{tr}(X^TY)``, and on lifts it is the dot product of the stored entries.
 
 **Gradient and derivative.** The lift ``g`` is [`global_rep`](@ref) of the Riemannian gradient. It represents a tangent vector, so that vector does not depend on the section. The lift ``d`` holds the derivative of the loss with respect to the stored entries:
 
@@ -389,6 +389,24 @@ So the blocks of ``d`` are ``X_{11} - X_{22}^T`` for ``A_1`` and ``(U^s)^TG`` fo
 ```
 
 and the three factors are the blocks of ``d``. Neither form solves a system with the metric. The derivative therefore keeps its accuracy at a point where ``U^TU`` is ill-conditioned, and the Riemannian gradient does not.
+
+**The inverse of the metric.** [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) need ``M^{-1}c`` for a derivative ``c`` that is not the derivative of the loss. ``M`` is defined by ``d = Mg`` for every Euclidean gradient ``G``. So ``M^{-1}c`` is the lift of the Riemannian gradient of any ``G_c`` whose derivative form is ``c``, and the two formulas above give such a ``G_c``.
+
+On the symplectic Stiefel manifold, ``c`` has the blocks ``c_{A_1}``, ``c_{B_1}``, ``c_{C_1}`` and ``c_\mathcal{B}``. Take
+
+```math
+G_c = \mathbb{J}\left(U\mathbb{J}^TX + U^s\mathbb{J}^Tc_\mathcal{B}\right), \qquad X = \begin{pmatrix} c_{A_1} & X_{12} \\ X_{21} & \mathbb{O} \end{pmatrix},
+```
+
+where ``X_{12}`` and ``X_{21}`` are the symmetric matrices of ``c_{B_1}`` and ``c_{C_1}`` with the entries off the diagonal halved, because the derivative adds the two entries ``ij`` and ``ji``. With ``U^T\mathbb{J}U = \mathbb{J}``, ``U^T\mathbb{J}U^s = \mathbb{O}`` and ``(U^s)^T\mathbb{J}U^s = \mathbb{J}``, this ``G_c`` has ``U^TG_c = X`` and ``(U^s)^TG_c = c_\mathcal{B}``, which are the blocks of ``c``.
+
+On the biorthogonal manifold, take
+
+```math
+G_\Phi = \Psi{}c_A + \tilde{K}c_B, \qquad G_\Psi = -Kc_C^T.
+```
+
+With ``\Psi^T\Phi = \mathbb{I}``, ``\tilde{K}^TK = \mathbb{I}``, ``\Psi^TK = \mathbb{O}`` and ``\tilde{K}^T\Phi = \mathbb{O}``, the three factors are ``\Phi^TG_\Phi - G_\Psi^T\Psi = c_A``, ``K^TG_\Phi = c_B`` and ``-G_\Psi^T\tilde{K} = c_C``. No linear system with ``M`` is solved on either manifold, but the Riemannian gradient on the symplectic Stiefel manifold solves one with ``U^TU``.
 
 **The slope of a step.** Along a lift ``\xi``, the trial point of the step ``\alpha`` is ``y(\alpha) = \lambda(Y)R(\alpha\xi)E`` with the section ``\lambda(Y)R(\alpha\xi)``. Its velocity is the tangent vector of ``R(\alpha\xi)^{-1}\frac{\mathrm{d}}{\mathrm{d}\alpha}R(\alpha\xi)`` at that section, of which only the horizontal part ``W(\alpha)`` acts on ``E``. For ``R = \exp``, ``W(\alpha) = \xi``. For the Cayley transform ``R(X) = (\mathbb{I} - \frac{1}{2}X)^{-1}(\mathbb{I} + \frac{1}{2}X)``,
 

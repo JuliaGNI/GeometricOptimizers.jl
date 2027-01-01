@@ -98,10 +98,11 @@ manifold, independent of the global section chosen for `Lift`.
 
 ## The symplectic Stiefel and the biorthogonal manifold
 
-[`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and [`ScalarMomentAdam`](@ref) run
-on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), as the start and as a
-leaf of a tree, with [`GeometricOptimizers.Lift`](@ref) and either retraction. Here the loss is half the
-squared distance to a point of the manifold:
+[`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref), [`ScalarMomentAdam`](@ref),
+[`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) run on a [`SymplecticStiefelManifold`](@ref) and a
+[`BiorthogonalManifold`](@ref), as the start and as a leaf of a tree, with
+[`GeometricOptimizers.Lift`](@ref) and either retraction. Here the loss is half the squared distance to a
+point of the manifold:
 
 ```@example problem
 using Random: Xoshiro
@@ -125,10 +126,13 @@ they do not depend on the section.
 | [`MomentumMethod`](@ref) | the gradient in the metric | no |
 | [`ScalarMomentAdam`](@ref) | the gradient in the metric and its norm | no |
 | [`Adam`](@ref) | the derivative with respect to the coordinates | yes for ``n < N``, through its entrywise moments |
+| [`BFGS`](@ref), [`DFP`](@ref) | the derivative, and the inverse ``M^{-1}`` of the metric | only where the test of ``Q`` against round-off acts |
+| [`LBFGS`](@ref) | the derivative, and the inverse ``M^{-1}`` of the metric | no |
 
-"No" holds in exact arithmetic. With `representation = nothing`, [`ScalarMomentAdam`](@ref) takes the
-representation of each leaf from its type: `Ambient(; transport = RotationTransport())` on a Stiefel or a
-Grassmann leaf and `Lift()` on these two. A representation that is given holds for all leaves.
+[Metrics that depend on the point](@ref) gives the formulas of the last three methods. "No" holds in exact
+arithmetic. With `representation = nothing`, [`ScalarMomentAdam`](@ref) takes the representation of each
+leaf from its type: `Ambient(; transport = RotationTransport())` on a Stiefel or a Grassmann leaf and
+`Lift()` on these two. A representation that is given holds for all leaves.
 
 These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree:
 
@@ -196,7 +200,9 @@ For a quadratic ``f`` with the Hessian ``B``, ``\gamma = B\delta``. So the next 
 On a manifold both vectors are tangent vectors at ``x_{k+1}``, and the metric replaces the Euclidean
 inner product. In `Lift` they are coordinates in the moving frame of the section, which do not change
 along the step. In `Ambient` the solve transports ``\xi``, the old gradient and all stored pairs to
-``x_{k+1}``.
+``x_{k+1}``. On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), ``\gamma`` is
+a difference of derivatives and not a tangent vector, and the matrix ``M^{-1}`` takes the place of ``I``;
+see [Metrics that depend on the point](@ref).
 
 ### The update of BFGS
 
@@ -307,6 +313,9 @@ julia> status.code, round(status.f; digits = 8)
 
 ### The tests and the restarts
 
+These rules hold where no leaf is on a [`SymplecticStiefelManifold`](@ref) or a
+[`BiorthogonalManifold`](@ref). [Metrics that depend on the point](@ref) has the changes for such a leaf.
+
 The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
 
 - **Curvature test.** A pair is used only where ``\delta^T\gamma > 10^{-8}\|\delta\|\|\gamma\|``. The test
@@ -353,6 +362,78 @@ and two more rules hold for them in `LBFGS`:
   Gallivan on manifolds [huang2018riemannian](@cite). The value of ``\varepsilon`` is a choice of this
   package.
 
+### Metrics that depend on the point
+
+On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref) the matrix ``M`` of the
+metric in the coordinates of a lift is not ``I``, and it changes from point to point. A gradient then has
+two forms, the tangent vector ``g`` and the derivative ``d = Mg`` of
+[Derivative and Step Bound of a Lift](@ref). In this subsection ``a^Tb`` is the dot product of the
+coordinates, and ``\|v\|_x = \sqrt{v^TMv}`` is the norm in the metric at ``x``.
+
+**The pair.** The step ``\delta = \alpha\xi`` is a tangent vector, and
+``\gamma = d(x_{k+1}) - d(x_k)`` is a difference of derivatives. So ``\delta^T\gamma`` needs no metric. For
+the change of ``f`` to second order, ``\gamma = B\delta`` with a matrix ``B`` that maps a tangent vector to a
+derivative, and ``Q`` maps a derivative to a tangent vector. The updates of `BFGS` and `DFP` above hold as
+written, and the direction is ``\xi = -Qd``. A change of the section by a matrix ``P`` gives the
+coordinates ``P\delta``, ``P^{-T}\gamma`` and ``PQP^T``, and each term of the updates transforms like
+``Q``. A difference of ``g`` transforms like ``\delta``, so it cannot take the place of ``\gamma``.
+
+**The initial matrix.** A matrix that maps a derivative to a tangent vector and holds no information on
+``f`` is ``M^{-1}``, and ``-M^{-1}d = -g`` is steepest descent. It is ``M^{-1}`` that takes the place of
+``I``. Its closed form is in [Derivative and Step Bound of a Lift](@ref), and no linear system is solved
+for it. `BFGS` and `DFP` form ``M^{-1}`` when the first pair comes into use, at the start of the step of
+that pair. Until then the direction is ``-g`` at the present point.
+
+**The two loops of LBFGS.** The recursion starts from ``q = d``. The first loop subtracts multiples of
+``\gamma_i``, so ``q`` stays a derivative. Then ``z = \theta{}M^{-1}q`` is a tangent vector, and the second
+loop adds multiples of ``\delta_i``. With `initial = :scaled`, ``M`` is the metric at the present point. With
+`initial = :bfgs`, ``\theta = 1`` and ``M`` is the metric at the start of the step that gave the first pair of
+the memory. The steps are then those of `BFGS` in exact arithmetic, as long as the memory holds every pair.
+
+**The scale.** The tangent vector of ``\gamma`` is ``M^{-1}\gamma``, and ``\theta`` minimises
+``\|\theta{}M^{-1}\gamma - \delta\|_x``. The derivative of the square with respect to ``\theta`` is
+``2(\theta\gamma^TM^{-1}\gamma - \delta^T\gamma)``, which vanishes for
+
+```math
+\theta = \frac{\delta^T\gamma}{\gamma^TM^{-1}\gamma}.
+```
+
+`LBFGS(; initial = :scaled)` takes this ``\theta`` from its newest pair, with ``M`` at the new point of that
+pair. `BFGS` and `DFP` take it after the test ``d^TQd \geq \epsilon\|Q\|_F\|d\|^2`` replaced ``Q``, with
+``M`` at the start of the step of the next pair in use. Their update then starts from ``\theta{}M^{-1}``.
+
+**Both tests hold for every pair of the three methods**, also in a tree with one such leaf:
+
+- the curvature test ``\delta^T\gamma > 10^{-8}\|\delta\|_{x_{k+1}}\sqrt{\gamma^TM^{-1}\gamma}``, with ``M`` at
+  ``x_{k+1}``. By the Cauchy–Schwarz inequality the left side is at most the product of the two norms;
+- the cautious guard ``\delta^T\gamma \geq 10^{-4}\|\mathrm{grad} f(x_k)\|_{x_k}\|\delta\|^2_{x_{k+1}}``.
+
+**A pair that fails a test empties the memory**, and the next step is along ``-g``. Elsewhere such a pair
+leaves the memory as it is.
+
+With `Cayley`, a step that meets the Wolfe conditions can fail the tests. The pair has
+``\delta^T\gamma = \alpha\left(d(x_{k+1})^T\xi - d(x_k)^T\xi\right)``, and the slope of the search at ``\alpha`` is
+``d(x_{k+1})^TW(\alpha)`` with the velocity ``W(\alpha)`` of [Derivative and Step Bound of a Lift](@ref),
+which in general is not ``\xi``. So ``\delta^T\gamma`` is not ``\alpha`` times the change of the slope, and
+the curvature condition does not imply ``\delta^T\gamma > 0``. With `Geodesic`, ``W(\alpha) = \xi`` and it does, but the cautious guard can still reject the pair.
+
+**Where the path depends on the section.** Every scalar above is the same for all sections, except
+``\|Q\|_F`` and ``\|d\|`` in the test ``d^TQd \geq \epsilon\|Q\|_F\|d\|^2`` of `BFGS` and `DFP`. This test
+reads the stored entries, because it is about their round-off. Where it replaces ``Q`` for one section and
+not for another, the two paths differ. This occurs in `Float32` for two sections that differ by a group
+element of condition number 32. The path of `LBFGS` does not depend on the section in exact arithmetic.
+
+```jldoctest quasi-newton
+julia> distance = OptimizationProblem((U, C) -> sum(abs2, U .- C) / 2);
+
+julia> U₀ = SymplecticStiefelManifold([1.0 2.0; 0.0 1.0]);
+
+julia> U, status = solve(distance, U₀, LBFGS(), [2.0 2.0; 0.0 1.0]);
+
+julia> status.code, round(status.f; digits = 4), status.drift < 1e-12
+(GeometricSolvers.SUCCESS, 0.0578, true)
+```
+
 ### When the methods converge
 
 Each statement is about exact arithmetic on ``\mathbb{R}^n``, and about step lengths that meet the Wolfe
@@ -376,6 +457,11 @@ conditions.
   Gallivan give a Riemannian form, for a compact level set and an isometric transport
   [huang2018riemannian](@cite). The solve uses the cautious test only for a transport that is not
   isometric, so neither result covers it.
+- **The symplectic Stiefel and the biorthogonal manifold.** No statement of this list covers them. The
+  result of Li and Fukushima is for vector spaces, where one inner product holds at all points, and that
+  of Huang, Absil and Gallivan assumes an isometric transport. The transport of a solve here keeps the
+  coordinates of a lift, while the metric changes with the point, so it does not keep the inner product.
+  The manifolds are not compact either, so the level set of ``x_0`` need not be compact.
 
 ### The range of the objective
 

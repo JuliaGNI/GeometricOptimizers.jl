@@ -257,4 +257,35 @@ end
         @test norm(stored(dev.state.x) - reference) ≤ 64 * eps(T) * norm(reference)
         @test norm(reference - stored(x)) > 1e-3
     end
+    # The quasi-Newton methods start near the target, where the pairs have positive curvature.
+    near = T.(Y.A .+ randn(rng, 6, 4) ./ 10)
+    fixed = GeometricSolvers.Static(0.25)
+    for method in (BFGS(; linesearch = fixed, representation),
+            DFP(; linesearch = fixed, representation),
+            LBFGS(; linesearch = fixed, representation),
+            LBFGS(; initial = :bfgs, linesearch = fixed, representation)),
+        x in (Y, NetworkParameters((; Y, W)))
+
+        host = init(prob, x, method, near; rng = Xoshiro(75))
+        dev = init(prob, device(x), method, JLArray(near); rng = Xoshiro(75))
+        _assert_method_state_backend(dev.state.method_state, JLArray, T)
+        for _ in 1:5
+            step!!(host)
+            step!!(dev)
+        end
+        ms = dev.state.method_state
+        @test method isa LBFGS ? ms.npairs == 5 : !ms.fresh
+        reference = stored(host.state.x)
+        @test norm(stored(dev.state.x) - reference) ≤ 64 * eps(T) * max(1, norm(reference))
+        @test norm(reference - stored(x)) > 1e-2
+    end
+end
+
+@testset "A symplectic start on a device is refused, $T" for T in REAL_ELTYPES
+    U = SymplecticStiefelManifold(JLArray(T[1 2; 0 1]))
+    prob = OptimizationProblem((U, p) -> sum(abs2, U.A) / 2; gradient = (
+        G, U, p) -> copyto!(G, U.A))
+    for method in (BFGS(), DFP(), LBFGS())
+        @test_throws r"`SymplecticStiefelManifold` is computed on the host" init(prob, U, method)
+    end
 end

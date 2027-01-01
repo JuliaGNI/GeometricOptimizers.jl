@@ -71,6 +71,7 @@ const TESTS = [
         "Core: first-order methods    " => "optimization/first_order.jl",
         "Core: first-order oracles    " => "optimization/first_order_oracles.jl",
         "Core: quasi-Newton methods   " => "optimization/quasi_newton.jl",
+        "Core: section quasi-Newton   " => "optimization/section_quasi_newton.jl",
         "Core: solver                 " => "optimization/solver.jl",
         "Core: known issues           " => "optimization/known_issues.jl",
         "Core: held-out stopping      " => "optimization/heldout.jl",
@@ -111,7 +112,8 @@ const TESTS = [
         "Symplectic Optimizers        " => "integration/symplectic_optimizer_tests.jl",
         "Biorthogonal Optimizers      " => "integration/biorthogonal_optimizer_tests.jl",
         "Core: section manifolds      " => "integration/section_manifold_solves.jl",
-        "Core: section oracles        " => "integration/section_manifold_oracles.jl"
+        "Core: section oracles        " => "integration/section_manifold_oracles.jl",
+        "Core: section QN oracles     " => "integration/section_quasi_newton_oracles.jl"
     ],
     "verification" => [
         "Optimizer Convergence        " => "verification/svd_optim.jl",
