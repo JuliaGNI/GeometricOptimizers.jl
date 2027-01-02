@@ -30,21 +30,38 @@ struct Lift{R <: AbstractRetraction} <: Representation
 end
 
 """
-    Ambient(; metric = CanonicalMetric(), transport = RotationTransport()) <: Representation
+    Ambient(; metric = CanonicalMetric(), transport = RotationTransport(), retraction = Cayley()) <: Representation
 
 Represent tangent vectors on a [`StiefelManifold`](@ref) or [`GrassmannManifold`](@ref) as
-``N \\times n`` ambient tangent matrices, retracted with [`cayley_direct!`](@ref) and transported
-with `transport` ([`RotationTransport`](@ref), [`ProjectionTransport`](@ref), or
-[`DifferentiatedCayleyTransport`](@ref)).
+``N \\times n`` ambient tangent matrices, without a [`GlobalSection`](@ref) and without an
+``N \\times N`` array.
+
+`retraction` takes the step, with the generator ``W`` of [`cayley_direct!`](@ref):
+
+- [`Cayley`](@ref)`()` is the step ``\\mathrm{Cay}(W)Y`` of [`cayley_direct!`](@ref). Its solve is an
+  `lu!`, which the backend has to supply.
+- [`Geodesic`](@ref)`()` is the step ``\\exp(W)Y``, on [`StiefelManifold`](@ref) only. It uses matrix
+  products, broadcasts and reductions alone. Its algorithm is [`ScaledSquaring`](@ref) or
+  [`NativePade`](@ref); any other raises an `ArgumentError`.
+
+`transport` moves a tangent vector to the new point: [`RotationTransport`](@ref) with the group element
+of the step, ``\\mathrm{Cay}(W)`` or ``\\exp(W)``, [`ProjectionTransport`](@ref) with either
+retraction, and [`DifferentiatedCayleyTransport`](@ref) with `Cayley()` only. That last one with a
+`Geodesic` raises an `ArgumentError`.
 
 On [`StiefelManifold`](@ref), `metric` may be [`CanonicalMetric`](@ref) or
-[`EuclideanMetric`](@ref). On [`GrassmannManifold`](@ref), only [`CanonicalMetric`](@ref) is
-supported.
+[`EuclideanMetric`](@ref). The curve of `Geodesic()` is the geodesic of the canonical metric, and for
+the Euclidean metric it is a retraction only. On [`GrassmannManifold`](@ref), only
+[`CanonicalMetric`](@ref) and `Cayley()` are supported.
 """
-struct Ambient{M <: StiefelMetric, TR <: AbstractVectorTransport} <: Representation
+struct Ambient{
+    M <: StiefelMetric, TR <: AbstractVectorTransport, R <: AbstractRetraction} <:
+       Representation
     metric::M
     transport::TR
-    function Ambient(; metric = CanonicalMetric(), transport = RotationTransport())
+    retraction::R
+    function Ambient(; metric = CanonicalMetric(), transport = RotationTransport(),
+            retraction = Cayley())
         metric isa StiefelMetric || throw(ArgumentError(
             "`Ambient` takes a `StiefelMetric` (`CanonicalMetric()` or `EuclideanMetric()`), " *
             "not a $(typeof(metric))"))
@@ -52,7 +69,16 @@ struct Ambient{M <: StiefelMetric, TR <: AbstractVectorTransport} <: Representat
             "`Ambient` takes an `AbstractVectorTransport` (`RotationTransport()`, " *
             "`ProjectionTransport()` or `DifferentiatedCayleyTransport()`), not a " *
             "$(typeof(transport))"))
-        new{typeof(metric), typeof(transport)}(metric, transport)
+        retraction isa Union{Cayley, Geodesic{<:ScaledAlgorithm}} || throw(ArgumentError(
+            "`Ambient` takes `retraction = Cayley()`, `Geodesic()` or " *
+            "`Geodesic(GeometricOptimizers.NativePade())`, not $(retraction)"))
+        retraction isa Geodesic && transport isa DifferentiatedCayleyTransport &&
+            throw(ArgumentError(
+                "`DifferentiatedCayleyTransport()` goes with `retraction = Cayley()` only; with " *
+                "`$(retraction)` use `transport = RotationTransport()` or " *
+                "`ProjectionTransport()`"))
+        new{typeof(metric), typeof(transport), typeof(retraction)}(
+            metric, transport, retraction)
     end
 end
 
@@ -62,7 +88,8 @@ function Base.show(io::IO, rep::Lift)
     print(io, Lift, "(; retraction = ", rep.retraction, ")")
 end
 function Base.show(io::IO, rep::Ambient)
-    print(io, Ambient, "(; metric = ", rep.metric, ", transport = ", rep.transport, ")")
+    print(io, Ambient, "(; metric = ", rep.metric, ", transport = ", rep.transport,
+        ", retraction = ", rep.retraction, ")")
 end
 
 _geo_backend(::Array) = CPU()
@@ -176,6 +203,10 @@ Step factors returned by [`GeometricOptimizers.retract!!`](@ref) on an
 and remain valid across [`GeometricOptimizers.slope`](@ref), [`GeometricOptimizers.inner`](@ref),
 and [`GeometricOptimizers.gradient_rep!!`](@ref) calls; a subsequent
 [`GeometricOptimizers.retract!!`](@ref) on the same `geo` overwrites them.
+
+`F` is the small matrix of the group element of the step: the LU factorization of ``M_{2n}`` of
+[`cayley_direct!`](@ref) for [`Cayley`](@ref), and the matrix ``\\mathfrak{A}(VU)`` for
+[`Geodesic`](@ref).
 """
 struct AmbientStep{AT <: AbstractMatrix, FT}
     Δ::AT
@@ -187,18 +218,26 @@ end
 
 Geometry and preallocated scratch buffers for a [`StiefelManifold`](@ref) or
 [`GrassmannManifold`](@ref) iterate in the [`GeometricOptimizers.Ambient`](@ref) representation.
+`ws` and `step_scratch` belong to the last step, and `slope_ws` and `slope_scratch` to
+[`GeometricOptimizers.slope`](@ref). The two scratch fields hold the buffers of
+[`GeometricOptimizers.𝔄!`](@ref) for a [`Geodesic`](@ref), and are `nothing` for [`Cayley`](@ref).
 """
 struct AmbientGeometry{
     MT <: Union{StiefelManifold, GrassmannManifold},
     T <: AbstractFloat,
     M <: StiefelMetric,
     TR <: AbstractVectorTransport,
-    AT <: AbstractMatrix{T}
+    AT <: AbstractMatrix{T},
+    R <: AbstractRetraction,
+    ST <: Union{Nothing, NamedTuple}
 }
     metric::M
     transport::TR
+    retraction::R
     ws::DirectCayleyWorkspace{T, AT}
     slope_ws::DirectCayleyWorkspace{T, AT}
+    step_scratch::ST
+    slope_scratch::ST
     scaled::AT
     slope_scaled::AT
     vel::AT
@@ -326,6 +365,11 @@ function geometry(Y::MT,
             "`Ambient` on `GrassmannManifold` supports `CanonicalMetric()` only, not " *
             "$(rep.metric)"))
     end
+    if Y isa GrassmannManifold && !(rep.retraction isa Cayley)
+        throw(ArgumentError(
+            "`Ambient` on `GrassmannManifold` supports `retraction = Cayley()` only, not " *
+            "$(rep.retraction); use `Ambient()` or `Lift(; retraction = Geodesic())`"))
+    end
     N, n = size(Y)
     N ≥ n || throw(ArgumentError(
         "`$(nameof(MT))` requires rows ≥ columns, got size $((N, n))"))
@@ -338,8 +382,17 @@ function geometry(Y::MT,
     vel = _backend_zeros(backend, T, N, n)
     grad_tmp = _backend_zeros(backend, T, N, n)
     S = _backend_zeros(backend, T, n, n)
-    AmbientGeometry{MT, T, typeof(rep.metric), typeof(rep.transport), AT}(
-        rep.metric, rep.transport, ws, slope_ws, scaled, slope_scaled, vel, grad_tmp, S)
+    step_scratch = _ambient_scratch(rep.retraction, ws)
+    slope_scratch = _ambient_scratch(rep.retraction, slope_ws)
+    AmbientGeometry{MT, T, typeof(rep.metric), typeof(rep.transport), AT,
+        typeof(rep.retraction), typeof(step_scratch)}(
+        rep.metric, rep.transport, rep.retraction, ws, slope_ws, step_scratch, slope_scratch,
+        scaled, slope_scaled, vel, grad_tmp, S)
+end
+
+_ambient_scratch(::Cayley, ws::DirectCayleyWorkspace) = nothing
+function _ambient_scratch(retraction::Geodesic, ws::DirectCayleyWorkspace)
+    _𝔄_scratch(ws.M₂ₖ, retraction.algorithm)
 end
 
 _leaf_geometry(v::NamedTuple, rep::Representation) = _tree_geometry(v, rep)
@@ -931,6 +984,33 @@ function _checked_cayley_system!(ws::DirectCayleyWorkspace{T},
     issuccess(F) ? F : nothing
 end
 
+# The factors `U` and `V` of the generator of the step `Δ` at `Y` in `ws`, and the small matrix `F` of
+# its group element, which `_rotation_transport!` applies: the LU factorization of `𝕀 - VU/2` for
+# `Cayley`, and `𝔄(VU)` in `scratch.𝔄X` for `Geodesic`. `nothing` where the step has no finite result.
+function _checked_step_factor!(::Cayley, ws::DirectCayleyWorkspace, ::Nothing, Y, Δ)
+    _checked_cayley_system!(ws, Y, Δ)
+end
+function _checked_step_factor!(retraction::Geodesic, ws::DirectCayleyWorkspace{T}, scratch,
+        Y::StiefelManifold{T}, Δ::AbstractMatrix{T}) where {T}
+    _cayley_factors!(ws.U, ws.Vᵗ, ws.YᵀX, ws.A, Y, Δ)
+    mul!(ws.M₂ₖ, ws.Vᵗ', ws.U)
+    # A non-finite entry of `Y` or `Δ` reaches `VU`. The sum bounds every norm that `𝔄!` takes, and
+    # `𝔄!` scales by `2^s ≤ 2‖VU‖/θ`, which has to be finite: otherwise the number of halvings has no
+    # `Int`, or the scaled matrix is zero.
+    (; algorithm) = retraction
+    isfinite(2 * sum(abs, ws.M₂ₖ) / T(algorithm.θ)) || return nothing
+    F = 𝔄!(scratch, ws.M₂ₖ, algorithm)
+    all(isfinite, F) ? F : nothing
+end
+
+# A step factor that belongs to no step, for a failed step and for the type of `AmbientStep`.
+function _placeholder_factor!(geo::AmbientGeometry{<:Any, T}) where {T}
+    geo.retraction isa Geodesic && return geo.step_scratch.𝔄X
+    fill!(geo.ws.M₂ₖ, zero(T))
+    view(geo.ws.M₂ₖ, LinearAlgebra.diagind(geo.ws.M₂ₖ)) .= one(T)
+    LinearAlgebra.lu!(geo.ws.M₂ₖ; check = false)
+end
+
 function retract!!(y::GlobalSection, geo::LiftGeometry{MT, T}, x::GlobalSection,
         ξ::LiftVector, α) where {MT, T}
     geo.scaled.v .= T(α) .* ξ.v
@@ -955,20 +1035,20 @@ end
 function _ambient_retract!!(y, geo::AmbientGeometry{<:Any, T}, x, ξ::AbstractMatrix,
         α) where {T}
     geo.scaled .= T(α) .* ξ
-    F = isfinite(α) ? _checked_cayley_system!(geo.ws, x, geo.scaled) : nothing
+    F = isfinite(α) ?
+        _checked_step_factor!(geo.retraction, geo.ws, geo.step_scratch, x, geo.scaled) :
+        nothing
     if F === nothing
         fill!(y.A, T(NaN))
         fill!(geo.ws.U, T(NaN))
-        fill!(geo.ws.M₂ₖ, zero(T))
-        view(geo.ws.M₂ₖ, LinearAlgebra.diagind(geo.ws.M₂ₖ)) .+= one(T)
-        F_safe = LinearAlgebra.lu!(geo.ws.M₂ₖ; check = false)
-        return (y, AmbientStep(geo.scaled, F_safe))
+        return (y, AmbientStep(geo.scaled, _placeholder_factor!(geo)))
     end
-    mul!(geo.ws.VY, geo.ws.Vᵗ', x.A)
-    LinearAlgebra.ldiv!(F, geo.ws.VY)
-    copyto!(geo.ws.Y_out, x.A)
-    mul!(geo.ws.Y_out, geo.ws.U, geo.ws.VY, one(T), one(T))
-    copyto!(y.A, geo.ws.Y_out)
+    # The new point is the group element of the step applied to `x`.
+    _rotation_transport!(y.A, geo.ws, F, x.A)
+    if !all(isfinite, y.A)
+        fill!(y.A, T(NaN))
+        fill!(geo.ws.U, T(NaN))
+    end
     (y, AmbientStep(geo.scaled, F))
 end
 
@@ -1063,9 +1143,15 @@ function slope(geo::AmbientGeometry{MT, T}, x, ξ::AbstractMatrix, α, y, G) whe
         return inner(geo, y, geo.grad_tmp, ξ)
     end
     geo.slope_scaled .= T(α) .* ξ
-    F = _checked_cayley_system!(geo.slope_ws, x, geo.slope_scaled)
+    F = _checked_step_factor!(
+        geo.retraction, geo.slope_ws, geo.slope_scratch, x, geo.slope_scaled)
     F === nothing && return T(NaN)
-    _differentiated_cayley_transport!(geo.vel, x, ξ, geo.slope_ws, F)
+    if geo.retraction isa Geodesic
+        # The velocity of `exp(αW)Y` is `exp(αW)WY`, and `WY = ξ` for a tangent `ξ`.
+        _rotation_transport!(geo.vel, geo.slope_ws, F, ξ)
+    else
+        _differentiated_cayley_transport!(geo.vel, x, ξ, geo.slope_ws, F)
+    end
     all(isfinite, geo.vel) || return T(NaN)
     inner(geo, y, geo.grad_tmp, geo.vel)
 end
@@ -1098,8 +1184,9 @@ function αmax(geo::Union{LiftGeometry{MT, T}, AmbientGeometry{MT, T}}, x, ξ) w
     (isfinite(n) && n > zero(n)) ? T(_step_length_bound(geo)) / n : T(Inf)
 end
 
-_step_length_bound(::AmbientGeometry) = 2π
-_step_length_bound(geo::LiftGeometry) = _step_length_bound(geo.retraction)
+function _step_length_bound(geo::Union{LiftGeometry, AmbientGeometry})
+    _step_length_bound(geo.retraction)
+end
 _step_length_bound(::AbstractRetraction) = 2π
 _step_length_bound(::Geodesic) = π / 2
 

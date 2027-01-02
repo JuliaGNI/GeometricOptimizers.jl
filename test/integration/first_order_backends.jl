@@ -219,3 +219,41 @@ end
     GeometricOptimizers.evaluate!!(s_inv_d)
     @test iszero(Array(s_inv_d.state.method_state.p.v))
 end
+
+@testset "Ambient with a geodesic step on JLArray, $T" for T in REAL_ELTYPES
+    # A Cayley step in `Ambient` needs an `lu!`, which `JLArray` has not. This step needs products.
+    rng = Xoshiro(711)
+    Y_h = rand(rng, StiefelManifold{T}, 12, 3)
+    Y_d = StiefelManifold(JLArray(copy(Y_h.A)))
+    C_h = T.(randn(rng, 12, 3))
+    C_h .*= 3 / norm(C_h)
+    C_d = JLArray(copy(C_h))
+    prob = OptimizationProblem((Y, p) -> sum(abs2, Y.A .- p) / 2;
+        gradient = (g, Y, p) -> (g .= Y.A .- p; nothing))
+    ls = GeometricSolvers.Static(T(0.1))
+    for algorithm in (GeometricOptimizers.ScaledSquaring(), GeometricOptimizers.NativePade()),
+        transport in (RotationTransport(), ProjectionTransport())
+
+        representation = Ambient(; transport, retraction = Geodesic(algorithm))
+        for method in (GradientMethod(; linesearch = ls, representation),
+            MomentumMethod(; α = T(0.5), linesearch = ls, representation),
+            ScalarMomentAdam(; linesearch = ls, representation))
+            s_h = init(prob, Y_h, method, C_h)
+            s_d = init(prob, Y_d, method, C_d)
+            for _ in 1:5
+                step!!(s_h)
+                step!!(s_d)
+            end
+            @test s_d.state.x.A isa JLArray{T, 2}
+            @test s_d.state.iterations == 5
+            @test norm(Array(s_d.state.x.A) - s_h.state.x.A) ≤ 64 * eps(T)
+        end
+        # a search reads `slope` on the device too
+        method = GradientMethod(; representation)
+        Y_s, st_d = solve(prob, Y_d, method, C_d; max_iterations = 3)
+        @test Y_s.A isa JLArray{T, 2} && st_d.iterations == 3
+        @test norm(Array(Y_s.A) -
+                   first(solve(prob, Y_h, method, C_h; max_iterations = 3)).A) ≤
+              64 * eps(T)
+    end
+end

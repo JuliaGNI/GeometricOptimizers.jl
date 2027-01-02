@@ -63,9 +63,10 @@ method's default):
   horizontal lifts at a [`GlobalSection`](@ref) and retracts with [`Cayley`](@ref) or
   [`Geodesic`](@ref). Pass `rng = Xoshiro(seed)` to `init` or `solve` to thread a caller's random
   number generator into `GlobalSection` without perturbing `Random.default_rng()`.
-- [`GeometricOptimizers.Ambient`](@ref)`(; metric = CanonicalMetric(), transport = RotationTransport())`:
+- [`GeometricOptimizers.Ambient`](@ref)`(; metric = CanonicalMetric(), transport = RotationTransport(), retraction = Cayley())`:
   represents tangent vectors as ambient ``N \times n`` matrices and retracts with
-  [`cayley_direct!`](@ref). `StiefelManifold` supports [`CanonicalMetric`](@ref) and
+  [`cayley_direct!`](@ref), or on `StiefelManifold` with the geodesic of
+  [A geodesic step without a section](@ref). `StiefelManifold` supports [`CanonicalMetric`](@ref) and
   [`EuclideanMetric`](@ref); `GrassmannManifold` supports [`CanonicalMetric`](@ref) only.
 
 | method | default `linesearch` | default `representation` | allowed on manifolds | section invariance |
@@ -94,7 +95,53 @@ A change of an array leaf keeps its moments.
 In exact arithmetic, `Lift(; retraction = Cayley())` and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` produce the same
 `GradientMethod`, `MomentumMethod`, and `ScalarMomentAdam` iterates, independent of the global
-section chosen for `Lift`.
+section chosen for `Lift`. The same holds for `Lift(; retraction = Geodesic())` and
+`Ambient(; retraction = Geodesic())` on a `StiefelManifold`.
+
+### A geodesic step without a section
+
+`Ambient(; retraction = Geodesic())` steps along ``\exp(\alpha W)Y`` on a [`StiefelManifold`](@ref),
+with no `GlobalSection` and no ``N \times N`` array. [`GradientMethod`](@ref),
+[`MomentumMethod`](@ref), [`ScalarMomentAdam`](@ref) and [`LBFGS`](@ref) take it, for a single point
+and for the `StiefelManifold` leaves of a tree:
+
+```@example geodesic
+using GeometricOptimizers
+using GeometricOptimizers: Ambient
+using LinearAlgebra: Diagonal, tr
+using Random: Xoshiro
+
+# the plane of the two largest eigenvalues of `M`
+M = Diagonal([6.0, 5.0, 3.0, 2.0, 1.0])
+rayleigh = OptimizationProblem((Y, p) -> -tr(Y.A' * p * Y.A) / 2;
+    gradient = (g, Y, p) -> (g .= -(p * Y.A); nothing))
+
+Y₀ = rand(Xoshiro(1), StiefelManifold{Float64}, 5, 2)
+method = GradientMethod(; representation = Ambient(; retraction = Geodesic()))
+Y, status = solve(rayleigh, Y₀, method, M)
+@assert status.code === GeometricOptimizers.SUCCESS && abs(status.f + 5.5) < 1e-8 # hide
+status.code, status.f
+```
+
+| `retraction` | `transport` | manifolds | needs of the backend |
+|:--|:--|:--|:--|
+| `Cayley()` | `RotationTransport()`, `ProjectionTransport()`, `DifferentiatedCayleyTransport()` | `StiefelManifold`, `GrassmannManifold` | an `lu!` and its `ldiv!`, products, broadcasts and reductions |
+| `Geodesic()` | `RotationTransport()`, `ProjectionTransport()` | `StiefelManifold` | products, broadcasts and reductions |
+
+Any other combination raises an `ArgumentError` before the objective is evaluated. The limits of the
+geodesic step are:
+
+- **Algorithms.** `Geodesic(ScaledSquaring(θ))`, the default, and `Geodesic(NativePade(θ))`, both of
+  `GeometricOptimizers`. Any other exponential algorithm raises an `ArgumentError`.
+- **Metric.** The curve is the geodesic of [`CanonicalMetric`](@ref). With [`EuclideanMetric`](@ref)
+  it is a retraction, and in general not the geodesic of that metric.
+- **Step length.** The round-off stays of the order of ten machine epsilons for a step ``\alpha\xi``
+  of norm up to ``2\pi``, and no step of `solve` is longer. For a longer step the error can grow much
+  faster than the norm, depending on the shape and the direction, and the new point can lie far from
+  the manifold. The step is not projected onto the manifold: `status.drift` shows the distance.
+  `reorthonormalize_every` projects, but it does not recover the point of the geodesic.
+
+[The Geodesic Step without a Section](@ref) derives the point, the transport and the slope.
 
 ## Quasi-Newton methods
 
@@ -111,7 +158,9 @@ needs no second derivative. They accept the starts of [`GradientMethod`](@ref), 
 
 In exact arithmetic the iterates on a [`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref) do
 not depend on the section of `Lift`, and those of `LBFGS` with `Lift(; retraction = Cayley())` and
-with `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agree.
+with `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agree. On a
+`StiefelManifold`, so do those with `Lift(; retraction = Geodesic())` and with
+`Ambient(; retraction = Geodesic())`.
 
 ### The secant pairs
 
