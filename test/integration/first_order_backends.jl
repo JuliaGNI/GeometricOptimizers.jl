@@ -12,6 +12,7 @@ using Test
 
 include("../helpers/eltypes.jl")
 include("../helpers/jlarray_cholesky.jl")
+include("../helpers/jlarray_lu.jl")
 
 allowscalar(false)
 
@@ -218,6 +219,44 @@ end
     copyto!(s_inv_d.state.x.A, Y22_neg_d)
     GeometricOptimizers.evaluate!!(s_inv_d)
     @test iszero(Array(s_inv_d.state.method_state.p.v))
+end
+
+@testset "A JLArray biorthogonal point, $(nameof(typeof(retraction))), $T" for T in REAL_ELTYPES,
+    retraction in (Cayley(), Geodesic())
+
+    rng = Xoshiro(702)
+    Y = BiorthogonalManifold(T.(rand(rng, BiorthogonalManifold{Float64}, 6, 4).A))
+    W = T.(randn(rng, 2, 3))
+    C = T.(randn(rng, 6, 4))
+    loss(Y::Manifold, C) = sum(abs2, Y.A .- C) / 2
+    gradient!(g, Y::Manifold, C) = (g .= Y.A .- C; nothing)
+    loss(x, C) = loss(x.Y, C) + sum(abs2, x.W) / 2
+    gradient!(g, x, C) = (gradient!(g.Y, x.Y, C); g.W .= x.W; nothing)
+    prob = OptimizationProblem(loss; gradient = gradient!)
+    linesearch, representation = GeometricSolvers.Static(1e-2), Lift(; retraction)
+    device(Y::BiorthogonalManifold) = BiorthogonalManifold(JLArray(Y.A))
+    device(x) = NetworkParameters((; Y = device(x.Y), W = JLArray(x.W)))
+    stored(Y::BiorthogonalManifold) = Array(Y.A)
+    stored(x) = vcat(vec(Array(x.Y.A)), vec(Array(x.W)))
+    for method in (GradientMethod(; linesearch, representation),
+        # the default search evaluates the slope at trials
+            GradientMethod(; representation),
+            MomentumMethod(; α = 0.5, linesearch, representation),
+            Adam(; linesearch, representation),
+            ScalarMomentAdam(; linesearch, representation)),
+        x in (Y, NetworkParameters((; Y, W)))
+
+        host = init(prob, x, method, C; rng = Xoshiro(75))
+        dev = init(prob, device(x), method, JLArray(C); rng = Xoshiro(75))
+        _assert_method_state_backend(dev.state.method_state, JLArray, T)
+        for _ in 1:5
+            a, b = step!!(host), step!!(dev)
+            @test abs(a.gnorm - b.gnorm) ≤ 256 * eps(T) * max(1, a.gnorm)
+        end
+        reference = stored(host.state.x)
+        @test norm(stored(dev.state.x) - reference) ≤ 64 * eps(T) * norm(reference)
+        @test norm(reference - stored(x)) > 1e-3
+    end
 end
 
 @testset "Ambient with a geodesic step on JLArray, $T" for T in REAL_ELTYPES

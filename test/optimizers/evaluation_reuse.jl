@@ -175,7 +175,7 @@ function quadratic_of_entries_gradient(T)
     v -> T.(WEIGHTS[eachindex(v)]) .* v .+ T.(SHIFT[eachindex(v)])
 end
 
-# The first three methods hold `global_rep` of the gradient, and `BFGS` holds `gradient_rep!`.
+# The first two methods hold `global_rep` of the gradient, and `Adam` and `BFGS` hold `gradient_rep!`.
 @testset "The slope of a search, $(nameof(typeof(method))), $manifold, $T" for method in (
         GradientMethod(), MomentumMethod(), Adam(), BFGS()),
     manifold in (:symplectic, :biorthogonal),

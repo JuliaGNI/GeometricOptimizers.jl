@@ -57,8 +57,8 @@ parameter set. [`OptimizerStatus`](@ref) reports it as `rg`, and the gradient st
 
 It is the same number for every method. [`latest_gradient`](@ref) holds the gradient in the form the
 method takes it, see [`GeometricOptimizers.gradient_rep!`](@ref), and on a
-[`SymplecticStiefelManifold`](@ref) those forms have different norms, so a norm of that array would
-stop each method at a different point. On a vector, a [`StiefelManifold`](@ref) and a
+[`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref) those forms have different
+norms, so a norm of that array would stop each method at a different point. On a vector, a [`StiefelManifold`](@ref) and a
 [`GrassmannManifold`](@ref) every form is [`global_rep`](@ref) of ``\Delta``, whose norm over its free
 parameters is the Riemannian one.
 """
@@ -117,19 +117,34 @@ function _riemannian_norm(ps::NetworkParameters{T}, Δ::NetworkParameters{T}) wh
     √sumsq[]
 end
 
-# The gradient each method holds; see `gradient_rep!`. `GradientMethod`, `MomentumMethod` and `Adam`
-# hold `global_rep` of the Riemannian gradient; every other method holds the derivative with respect
-# to the stored entries, which its algebra pairs under `_dot`.
+# The gradient each method holds; see `gradient_rep!`. `GradientMethod` and `MomentumMethod` hold
+# `global_rep` of the Riemannian gradient; every other method holds the derivative with respect to
+# the stored entries, which its algebra pairs under `_dot`. `Adam` holds `global_rep` too, except on
+# a biorthogonal and a symplectic lift: there the Gram matrix of the metric in the coordinates of
+# `global_rep` is not the identity and need not be diagonally dominant, and an entrywise rescaling of
+# it need not descend, while one of the derivative always does. Leaf by leaf, so that a parameter
+# set mixes the two.
 gradient_rep!(D, λY, Δ, ::OptimizerMethod) = gradient_rep!(D, λY, Δ)
 function gradient_rep!(D, λY, Δ, ::Union{GradientMethod, MomentumMethod, Adam})
     global_rep!(D, λY, Δ)
 end
+function gradient_rep!(D::Union{NamedTuple, NetworkParameters}, λY::NamedTuple,
+        Δ::Union{NamedTuple, NetworkParameters}, method::Adam)
+    mapparameters!((d, λ, g) -> gradient_rep!(d, λ, g, method), D, λY, Δ)
+    D
+end
+function gradient_rep!(
+        D::Union{BiorthogonalLieAlgHorMatrix, SymplecticLieAlgHorMatrix}, λY, Δ,
+        ::Adam)
+    gradient_rep!(D, λY, Δ)
+end
 
 # The derivative of the objective along `direction(cache)` at the start of a step, from the gradient
 # that `cache` holds there. The held gradient has the form of `method`, and the pairing `_dot` needs
-# the form `gradient_rep!(D, λY, Δ)`, so for the methods that hold `global_rep` of the gradient
-# `_metric_apply!` writes that form into `lift`. On a vector the forms are the same, and `lift` is
-# `nothing`. `λY` is the section at the start of the step.
+# the form `gradient_rep!(D, λY, Δ)`, so for `GradientMethod` and `MomentumMethod`, which hold
+# `global_rep` of the gradient, `_metric_apply!` writes that form into `lift`. `Adam` holds
+# `global_rep` only on spaces where the two forms are the same. On a vector they are the same too, and
+# `lift` is `nothing`. `λY` is the section at the start of the step.
 #
 # The conversion goes from the lift back to the tangent vector, and that amplifies round-off: on a
 # symplectic or a biorthogonal lift this slope is less accurate than one from a fresh gradient, most
@@ -141,7 +156,7 @@ function _held_slope(cache::OptimizerCache, λY, lift, method::OptimizerMethod)
 end
 
 _paired_gradient!(lift, λY, g, ::OptimizerMethod) = g
-function _paired_gradient!(lift, λY, g, ::Union{GradientMethod, MomentumMethod, Adam})
+function _paired_gradient!(lift, λY, g, ::Union{GradientMethod, MomentumMethod})
     lift === nothing ? g : _metric_apply!(lift, λY, g)
 end
 

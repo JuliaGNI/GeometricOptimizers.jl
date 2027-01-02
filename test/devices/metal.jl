@@ -723,6 +723,53 @@ if Metal.functional()
               iszero(Array(s_a_m.state.method_state.K₁))
     end
 
+    # A biorthogonal point and a tree with one, as in the `JLArray` case of `first_order_backends.jl`. Each
+    # of the 5 steps adds rounding of the order of `eps(T)`, and `256 * eps(T)` is above their sum.
+    @testset "A biorthogonal point on the solve core runs on Metal, $(nameof(typeof(retraction))), $N × $n2" for retraction in (
+            Cayley(), Geodesic()),
+        (N, n2) in ((6, 4), (3, 4))
+
+        T = Float32
+        allowscalar(false)
+        rng = Random.Xoshiro(702)
+        Y = BiorthogonalManifold(T.(rand(rng, BiorthogonalManifold{Float64}, N, n2).A))
+        W = T.(randn(rng, 2, 3))
+        C = T.(randn(rng, N, n2))
+        loss(Y::Manifold, C) = sum(abs2, Y.A .- C) / 2
+        gradient!(g, Y::Manifold, C) = (g .= Y.A .- C; nothing)
+        loss(x, C) = loss(x.Y, C) + sum(abs2, x.W) / 2
+        gradient!(g, x, C) = (gradient!(g.Y, x.Y, C); g.W .= x.W; nothing)
+        prob = OptimizationProblem(loss; gradient = gradient!)
+        linesearch = GeometricOptimizers.GeometricSolvers.Static(T(1e-2))
+        representation = Lift(; retraction)
+        device(Y::BiorthogonalManifold) = BiorthogonalManifold(MtlArray(Y.A))
+        device(x) = NetworkParameters((; Y = device(x.Y), W = MtlArray(x.W)))
+        stored(Y::BiorthogonalManifold) = Array(Y.A)
+        stored(x) = vcat(vec(Array(x.Y.A)), vec(Array(x.W)))
+        for method in (GradientMethod(; linesearch, representation),
+            # the default search evaluates the slope at trials
+                GradientMethod(; representation),
+                MomentumMethod(; α = T(0.5), linesearch, representation),
+                Adam(; linesearch, representation),
+                ScalarMomentAdam(; linesearch, representation)),
+            x in (Y, NetworkParameters((; Y, W)))
+
+            host = init(prob, x, method, C; rng = Random.Xoshiro(75))
+            dev = init(prob, device(x), method, MtlArray(C); rng = Random.Xoshiro(75))
+            for _ in 1:5
+                a = GeometricOptimizers.step!!(host)
+                b = GeometricOptimizers.step!!(dev)
+                @test a.code === b.code
+                @test abs(a.gnorm - b.gnorm) ≤ 256 * eps(T) * max(1, a.gnorm)
+            end
+            x_d = dev.state.x
+            @test (x_d isa BiorthogonalManifold ? x_d.A : x_d.Y.A) isa MtlMatrix{T}
+            reference = stored(host.state.x)
+            @test norm(stored(x_d) - reference) ≤ 256 * eps(T) * norm(reference)
+            @test norm(reference - stored(x)) > 1e-3
+        end
+    end
+
     # The training loop on a tree with every leaf kind and one method per leaf, and its saved state.
     # Each step adds rounding of the same order on both sides, and 20 of them stay below `1e-4`.
     @testset "a mixed composite tree trains on Metal and matches the host" begin

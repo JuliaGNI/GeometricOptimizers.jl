@@ -27,9 +27,12 @@ Prepare an [`GeometricOptimizers.OptimizationSolver`](@ref) for the minimisation
 gradient; the preparation of an automatic gradient by another backend than `AutoForwardDiff` can call
 the objective.
 
-`x₀` is a plain `AbstractArray`, a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a
+`x₀` is a plain `AbstractArray`, a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), a
+[`SymplecticStiefelManifold`](@ref), a [`BiorthogonalManifold`](@ref), or a
 [`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them with a uniform concrete floating-point element type and
-backend; any other start raises an `ArgumentError`. On a manifold in
+backend; any other start raises an `ArgumentError`. So does a finite matrix of the last two manifolds
+whose [`GeometricOptimizers.drift`](@ref) is 1 or more, and a method or an option that they have no form
+of. A smaller drift is kept as it is, and the status reports it. On a manifold in
 [`GeometricOptimizers.Lift`](@ref), `rng` is threaded into [`GlobalSection`](@ref) without
 perturbing `Random.default_rng()`. The stop tests are `options`, an
 [`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or the keywords of its
@@ -62,6 +65,11 @@ function init(
         throw(ArgumentError(
             "`gradient_norm` needs a plain array start, not a $(nameof(typeof(x₀)))"))
     opts = _solve_options(T, options; kwargs...)
+    name = _section_manifold_name(x₀)
+    if name !== nothing && opts.reorthonormalize_every > 0
+        throw(ArgumentError(
+            "`$name` has no re-orthonormalisation; use `reorthonormalize_every = 0`"))
+    end
     geo = geometry(x₀, _method_representation(core))
     pt = point(geo, x₀, rng)
     x = _point_view(geo, pt)
@@ -94,9 +102,11 @@ Run a new solve and return `(x, status)`, where `status` is an
 `solve!(solver)` starts at the iterate that `solver` holds and returns it. `solve!(solver, x, p)`
 starts at `x`, which receives the solution. An `x` of another type, size or key layout than the iterate
 `solver.state.x`, a `NetworkParameters` `x` with overlapping leaf storage (within `x` or across
-different leaves of `solver.state.x`), or a `p` of another type than that of
-[`init`](@ref CommonSolve.init), raises an `ArgumentError` and changes neither `solver` nor `x`. The
-iterate is a copy of the start and can have another type: that of a view of a `Vector` is a `Vector`.
+different leaves of `solver.state.x`), a drift of `x` that [`init`](@ref CommonSolve.init) refuses, or a
+`p` of another type than that of `init`, raises an `ArgumentError` and changes neither `solver` nor `x`.
+The iterate is a copy of the start and can have another type: that of a view of a `Vector` is a
+`Vector`. On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), an `x` equal to
+the iterate keeps its [`GlobalSection`](@ref), and any other `x` gets a new one.
 
 A second solve from a solution measures its gradient test against the small gradient there, and can end
 with `STALLED`; `g_abstol` avoids that.
@@ -213,9 +223,11 @@ function CommonSolve.solve!(solver::OptimizationSolver, x, p = solver.p)
     _check_same_iterate(state.x, x)
     _check_disjoint_iterate(state.x, x)
     _check_parameters(solver, p)
+    _check_point(state.geo, x)
     state.held = false
     state.needs_refresh = true
-    _reset_point!!(state.pt, state.geo, x, solver.rng)
+    ref = state.method_state === nothing ? nothing : state.prev_pt
+    _reset_point!!(state.pt, state.geo, x, solver.rng, ref)
     if state.method_state !== nothing
         copy_point!!(state.prev_pt, state.geo, state.pt)
     end
@@ -310,7 +322,8 @@ the caller changed in place; of what the objective reads; or of the iterate `sol
 the cost of one value and one gradient. The gradient there becomes the reference of the relative gradient
 test, and the count of stalled iterations starts again, because the values of two objectives do not
 compare. A caller that changed the objective alone passes `solver.p`. A `p` of another type than that of
-[`init`](@ref CommonSolve.init) raises an `ArgumentError`.
+[`init`](@ref CommonSolve.init), and a changed iterate with a drift that `init` refuses, raise an
+`ArgumentError`.
 """
 function step!!(solver::OptimizationSolver)
     (; state, method, options, prob) = solver

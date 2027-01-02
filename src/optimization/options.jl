@@ -48,6 +48,11 @@ finite at the start, or whose next step has no finite iterate, value, gradient a
 [`RiemannianTrustRegion`](@ref) where a Hessian-vector product of a step is not finite (a solve whose start
 meets the gradient test takes no step and ends with `SUCCESS`), or where the 50 trials of a step are refused
 and the last value is not finite. The iterate is the last finite one.
+
+On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), a step to a point whose
+[`GeometricOptimizers.drift`](@ref) is 1 or more gives this code too, and is not taken. On a
+[`SymplecticStiefelManifold`](@ref) so does a gradient or a step whose norm in the metric is `NaN` at an
+ill-conditioned point.
 """
 const NONFINITE = GeometricSolvers.NONFINITE
 
@@ -81,7 +86,8 @@ The stop tests and periodic manifold maintenance of a solve in the element type 
   onto their manifold; when `m > 0`, every `m`-th accepted step projects manifold leaves with
   [`GeometricOptimizers._cholesky_qr2`](@ref) (and re-orthogonalises the [`GlobalSection`](@ref)
   complement in [`GeometricOptimizers.Lift`](@ref)) and re-evaluates `(f, g, gnorm)` at the
-  projected point.
+  projected point. `m > 0` raises an `ArgumentError` in a solve on a
+  [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref), which have no projection.
 
 A negative or `NaN` tolerance, a negative `max_iterations`, a `max_stalls` below 1, and a negative
 or `Bool` `reorthonormalize_every` raise an `ArgumentError`.
@@ -151,8 +157,10 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
   [`ProximalGradient`](@ref).
 - `stepnorm`: the length of the last step, 0 before the first one.
 - `drift`: the distance of the iterate from its manifold constraint (`0` on vector spaces,
-  ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the
-  maximum across leaves on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree).
+  ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
+  ``\\|U^T \\mathbb{J} U - \\mathbb{J}\\|_F`` on [`SymplecticStiefelManifold`](@ref),
+  ``\\|\\Psi^T \\Phi - I\\|_F`` on [`BiorthogonalManifold`](@ref), and the maximum across leaves on a
+  [`NeuralNetworkParameters.NetworkParameters`](@extref) tree).
 """
 struct OptimizationStatus{T <: AbstractFloat}
     code::ReturnCode

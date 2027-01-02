@@ -7,7 +7,7 @@ function _zero_tangent!!(v::AbstractArray, ::Union{EuclideanGeometry, AmbientGeo
     fill!(v, zero(eltype(v)))
     v
 end
-function _zero_tangent!!(v::LiftVector, ::LiftGeometry)
+function _zero_tangent!!(v::LiftVector, ::AbstractLiftGeometry)
     fill!(v.v, zero(eltype(v.v)))
     v
 end
@@ -23,7 +23,8 @@ function _any_changed(c::NamedTuple{K}) where {K}
 end
 
 function _zero_changed_tangent!!(
-        v, geo::Union{EuclideanGeometry, AmbientGeometry, LiftGeometry}, changed::Bool)
+        v, geo::Union{EuclideanGeometry, AmbientGeometry, AbstractLiftGeometry},
+        changed::Bool)
     changed && _zero_tangent!!(v, geo)
     v
 end
@@ -44,7 +45,7 @@ function _neg_div_tangent!!(
     v .= _neg_div_elem.(v, denom)
     v
 end
-function _neg_div_tangent!!(v::LiftVector, ::LiftGeometry, denom)
+function _neg_div_tangent!!(v::LiftVector, ::AbstractLiftGeometry, denom)
     v.v .= _neg_div_elem.(v.v, denom)
     v
 end
@@ -79,8 +80,17 @@ function _copy_tangent!!(dest::NamedTuple{K}, src::NamedTuple{K}) where {K}
 end
 
 _grad_rep_tmp!!(::EuclideanGeometry, pt, G) = G
-function _grad_rep_tmp!!(geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry}, pt, G)
+function _grad_rep_tmp!!(geo::Union{AbstractLiftGeometry, AmbientGeometry, TreeGeometry}, pt, G)
     gradient_rep!!(geo.grad_tmp, geo, pt, G)
+end
+
+# The derivative of the objective with respect to the coordinates of a tangent vector at `pt`, from the
+# Euclidean gradient `G`, in the scratch tangent of `geo`. It is the gradient of `gradient_rep!!` where
+# the inner product is the dot product of the coordinates, and `SectionGeometry` has a method of its own.
+_derivative_rep!!(geo, pt, G) = _grad_rep_tmp!!(geo, pt, G)
+function _derivative_rep!!(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt, G) where {K}
+    _tree_map(_derivative_rep!!, Val(K), geo.leaves, _check_tree_container(Val(K), pt),
+        _check_tree_container(Val(K), G))
 end
 
 function _core_bias_weights(β::T, t::Int) where {T <: AbstractFloat}
@@ -96,7 +106,7 @@ function _nt_has_manifold(nt::NamedTuple)
     any(v -> v isa NamedTuple ? _nt_has_manifold(v) : _start_has_manifold(v), values(nt))
 end
 
-## `core_method`, `_method_representation`, and `_check_method_start`
+## `core_method`, `_method_representation`, `_check_section_method`, and `_check_own_start`
 
 function _adapt_linesearch(::Type{T}, ls, default) where {T}
     Adapt.adapt(ToEltype{T}(), ls === nothing ? default : ls)
@@ -106,8 +116,7 @@ function _method_representation(method::Union{MomentumMethod, Adam, AdamWithEucl
     _representation(method.representation)
 end
 function _method_representation(method::ScalarMomentAdam)
-    method.representation === nothing ? Ambient(; transport = RotationTransport()) :
-    method.representation
+    something(method.representation, RepresentationPerLeaf())
 end
 function _method_representation(method::FactoredStiefelAdam)
     Ambient(; metric = method.metric, transport = method.transport)
@@ -129,7 +138,7 @@ function core_method(::Type{T}, method::ScalarMomentAdam) where {T}
     ls = _adapt_linesearch(
         T, method.linesearch, GeometricSolvers.Static(T(DEFAULT_LEARNING_RATE)))
     ScalarMomentAdam{T}(method.β₁, method.β₂, method.δ, method.ambient_norm,
-        method.α_max, ls, _method_representation(method))
+        method.α_max, ls, method.representation)
 end
 
 function core_method(::Type{T}, method::AdamWithEuclideanDecay) where {T}
@@ -146,7 +155,16 @@ function core_method(::Type{T}, method::FactoredStiefelAdam) where {T}
         method.β₁, method.β₂, method.δ, method.α_max, method.metric, method.transport, ls)
 end
 
-function _check_method_start(method::Union{Adam, AdamWithEuclideanDecay}, x₀)
+function _check_section_method(::AdamWithEuclideanDecay, name)
+    throw(ArgumentError("`AdamWithEuclideanDecay` does not run on `$name`; use `Adam`"))
+end
+function _check_section_method(::FactoredStiefelAdam, name)
+    throw(ArgumentError(
+        "`FactoredStiefelAdam` runs on `StiefelManifold` only and not on `$name`; use " *
+        "`ScalarMomentAdam` or `Adam`"))
+end
+
+function _check_own_start(method::Union{Adam, AdamWithEuclideanDecay}, x₀)
     if method.representation isa Ambient && _start_has_manifold(x₀)
         throw(ArgumentError(
             "`$(nameof(typeof(method)))` requires `Lift()` on manifolds (entrywise second " *
@@ -155,7 +173,7 @@ function _check_method_start(method::Union{Adam, AdamWithEuclideanDecay}, x₀)
     nothing
 end
 
-function _check_method_start(::FactoredStiefelAdam, x₀)
+function _check_own_start(::FactoredStiefelAdam, x₀)
     x₀ isa StiefelManifold || throw(ArgumentError(
         "`FactoredStiefelAdam` runs on `StiefelManifold` only, not `$(typeof(x₀))`"))
     nothing
@@ -334,7 +352,8 @@ function _adam_direction!!(ξ::AbstractArray, ::EuclideanGeometry, m₁::Abstrac
         rms₂::AbstractArray, g::AbstractArray, c₁₁::T, c₁₂::T, c₂₁::T, c₂₂::T, δ::T) where {T}
     _adam_dir_array!(ξ, m₁, rms₂, g, c₁₁, c₁₂, c₂₁, c₂₂, δ)
 end
-function _adam_direction!!(ξ::LiftVector, ::LiftGeometry, m₁::LiftVector, rms₂::LiftVector,
+function _adam_direction!!(
+        ξ::LiftVector, ::AbstractLiftGeometry, m₁::LiftVector, rms₂::LiftVector,
         g::LiftVector, c₁₁::T, c₁₂::T, c₂₁::T, c₂₂::T, δ::T) where {T}
     _adam_dir_array!(ξ.v, m₁.v, rms₂.v, g.v, c₁₁, c₁₂, c₂₁, c₂₂, δ)
     ξ
@@ -365,7 +384,8 @@ function _adam_update!!(m₁::AbstractArray, rms₂::AbstractArray, ::EuclideanG
         g::AbstractArray, c₁₁::T, c₁₂::T, c₂₁::T, c₂₂::T) where {T}
     _adam_upd_array!(m₁, rms₂, g, c₁₁, c₁₂, c₂₁, c₂₂)
 end
-function _adam_update!!(m₁::LiftVector, rms₂::LiftVector, ::LiftGeometry, g::LiftVector,
+function _adam_update!!(
+        m₁::LiftVector, rms₂::LiftVector, ::AbstractLiftGeometry, g::LiftVector,
         c₁₁::T, c₁₂::T, c₂₁::T, c₂₂::T) where {T}
     _adam_upd_array!(m₁.v, rms₂.v, g.v, c₁₁, c₁₂, c₂₁, c₂₂)
 end
@@ -401,9 +421,9 @@ function direction!!(state, method::Adam)
     t = ms.t + 1
     c₁₁, c₁₂ = _core_bias_weights(method.β₁, t)
     c₂₁, c₂₂ = _core_bias_weights(method.β₂, t)
-    g_tan = _grad_rep_tmp!!(state.geo, state.pt, state.g)
+    d = _derivative_rep!!(state.geo, state.pt, state.g)
     _adam_direction!!(
-        state.ξ, state.geo, ms.m₁, ms.rms₂, g_tan, c₁₁, c₁₂, c₂₁, c₂₂, method.δ)
+        state.ξ, state.geo, ms.m₁, ms.rms₂, d, c₁₁, c₁₂, c₂₁, c₂₂, method.δ)
     state
 end
 
@@ -425,8 +445,8 @@ function update_method!!(state, method::Union{Adam, AdamWithEuclideanDecay},
     t = ms.t + 1
     c₁₁, c₁₂ = _core_bias_weights(method.β₁, t)
     c₂₁, c₂₂ = _core_bias_weights(method.β₂, t)
-    g_tan = _grad_rep_tmp!!(state.geo, prev_pt, prev_g)
-    _adam_update!!(ms.m₁, ms.rms₂, state.geo, g_tan, c₁₁, c₁₂, c₂₁, c₂₂)
+    d = _derivative_rep!!(state.geo, prev_pt, prev_g)
+    _adam_update!!(ms.m₁, ms.rms₂, state.geo, d, c₁₁, c₁₂, c₂₁, c₂₂)
     ms.t = t
     state
 end
@@ -485,7 +505,7 @@ end
 
 _euclidean_norm(::EuclideanGeometry{T}, G::AbstractArray) where {T} = T(norm(G))
 function _euclidean_norm(
-        ::Union{LiftGeometry{<:Any, T}, AmbientGeometry{<:Any, T}},
+        ::Union{AbstractLiftGeometry{<:Any, T}, AmbientGeometry{<:Any, T}},
         G::AbstractMatrix) where {T}
     T(norm(G))
 end
