@@ -121,7 +121,7 @@ end
     @test start(; g_abstol = 0, g_reltol = 0, max_iterations = 0, max_stalls = 1).options ===
           OptimizationOptions(T; g_reltol = 0, max_iterations = 0, max_stalls = 1)
     for method in (0.1, :bogus)
-        @test_throws r"^ArgumentError: a solve of an `OptimizationProblem` runs a first-order method .*, a quasi-Newton method \(`BFGS`, `DFP`, or `LBFGS`\), or `Newton`, not" init(
+        @test_throws r"^ArgumentError: a solve of an `OptimizationProblem` runs a first-order method .*, a quasi-Newton method \(`BFGS`, `DFP`, or `LBFGS`\), `Newton`, or `RiemannianTrustRegion`, not" init(
             QUADRATIC, T[1, 1], method)
     end
 

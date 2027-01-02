@@ -4,7 +4,7 @@ CurrentModule = GeometricOptimizers
 
 # Row-Sparse Subspaces on the Grassmann Manifold
 
-A subspace of ``\mathbb{R}^N`` is *row-sparse* if it has a basis whose rows vanish outside a few coordinates. In model reduction such a subspace spans a reduced model that reads only those coordinates of the full state. The constrained autoencoders of [otto2023learning](@cite) make the weight of the input layer of their encoder, the layer that reads the state, row-sparse with a penalty that is a function on the Grassmann manifold. This page minimizes that penalty, together with a smooth loss, with [`Adam`](@ref) on the [`GrassmannManifold`](@ref).
+A subspace of ``\mathbb{R}^N`` is *row-sparse* if it has a basis whose rows vanish outside a few coordinates. In model reduction such a subspace spans a reduced model that reads only those coordinates of the full state. The constrained autoencoders of [otto2023learning](@cite) make the weight of the input layer of their encoder, the layer that reads the state, row-sparse with a penalty that is a function on the Grassmann manifold. This page minimizes that penalty, together with a smooth loss, on the [`GrassmannManifold`](@ref), once with [`Adam`](@ref) and a threshold and once with [`ProximalGradient`](@ref).
 
 ## The penalty
 
@@ -183,7 +183,50 @@ foreach(println, results)
 For ``\gamma = 0.3`` and ``\gamma = 1`` the threshold returns the planted support, the first five rows. For ``\gamma\geq10`` it returns ``n = 2`` rows, the minimum of ``R``, and the loss is the same at ``\gamma = 10`` and ``\gamma = 30``, because both runs end on the same two rows, where ``R = 0``. This is consistent with the result of [otto2023learning](@cite) for ``\gamma`` above ``\Gamma``, but does not show it: the result is about the minimizers of ``F_\gamma``, and these are thresholded iterates of `Adam`. The two rows span a coordinate plane, far from the planted plane: ``\gamma`` is then large enough that the penalty outweighs the variance lost by dropping three of the five coordinates. For small ``\gamma`` the support can come from ``\tau`` rather than from the loss: the threshold removes every row below ``\tau``, whatever ``\gamma``.
 
 !!! tip "Remark"
-    No point that `Adam` reaches has an exact zero row, so the threshold is part of the method, and it is a third parameter besides ``\eta`` and the number of steps. A proximal gradient method, such as the manifold proximal gradient method of [chen2020proximal](@cite) for the Stiefel manifold, treats the nonsmooth term in a proximal step instead, which sets rows exactly to zero. `GeometricOptimizers` has no such method.
+    No point that `Adam` reaches here has an exact zero row, so the threshold is part of the method, and it is a third parameter besides ``\eta`` and the number of steps.
+
+## A proximal step, without a threshold
+
+[`ProximalGradient`](@ref) treats the nonsmooth term in a proximal step, which sets rows exactly to zero. It follows the manifold proximal gradient method of [chen2020proximal](@cite) for the Stiefel manifold, and [The Proximal Gradient Method](@ref) derives its form on the Grassmann manifold. The problem holds the smooth part ``f`` and its gradient, and the method holds ``\gamma\sum_i\lVert u_i\rVert_2``, which is ``\gamma{}R`` up to the constant ``\gamma{}n``. The step size is ``1/L`` with the Lipschitz constant ``L = 2\lambda_\mathrm{max}(C)`` of ``\nabla{}f``:
+
+```@example sparse
+using GeometricOptimizers: RowNormSum
+
+problem = OptimizationProblem((Y, p) -> f(Y.A); gradient = (G, Y, p) -> (G .= ∇f(Y.A)))
+L = 2 * eigmax(Symmetric(C))
+
+function proximal(γ)
+    solve(problem, GrassmannManifold(copy(U_pca)), ProximalGradient(RowNormSum(γ); t = 1 / L))
+end
+
+Y, status = proximal(0.3)
+(status.code, status.iterations, support(Y.A), distance(Y.A))
+```
+
+```@setup sparse
+@assert status.code === GeometricOptimizers.SUCCESS
+@assert support(Y.A) == 1:5
+```
+
+`support` lists the rows with a norm above ``0``, and no threshold enters: the other rows are exactly zero. The solve ends with its test of stationarity instead of after a fixed number of steps. Across ``\gamma`` the same call gives
+
+```@example sparse
+proximal_results = map(γs) do γ
+    Y, status = proximal(γ)
+    (γ = γ, code = status.code, rows = length(support(Y.A)),
+     F = round(F(Y.A, γ); digits = 4), distance = round(distance(Y.A); digits = 3))
+end
+foreach(println, proximal_results)
+```
+
+```@setup sparse
+@assert all(r.code === GeometricOptimizers.SUCCESS for r in proximal_results)
+@assert [r.rows for r in proximal_results if r.γ in (0.3, 1.0)] == [5, 5]
+@assert all(r.rows > 5 for r in proximal_results if r.γ ≤ 0.1)
+@assert all(r.rows == n for r in proximal_results if r.γ ≥ 10)
+```
+
+The support is a property of the loss and its ``\gamma`` alone here, at a stationary point that the solve reaches from `U_pca`. For ``\gamma\leq0.1`` rows outside the planted support stay, because the penalty does not outweigh the noise of the data there; a threshold would hide these rows. For ``\gamma = 0.3`` and ``\gamma = 1`` the support is the planted one, and for ``\gamma\geq10`` it has ``n = 2`` rows. A solve reaches a stationary point of ``F_\gamma``, which need not be a minimizer.
 
 ```@raw latex
 \begin{comment}
