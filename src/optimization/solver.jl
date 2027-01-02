@@ -40,11 +40,12 @@ constructor, not both. The numbers of `method` are converted to that element typ
 
 Two keywords need a plain `AbstractArray` start, and any other raises an `ArgumentError`:
 
-- `preconditioner`: an object `P` that approximates the Hessian, for the method [`LBFGS`](@ref) alone. It
-  has a method `LinearAlgebra.ldiv!(r, P, q)`, which writes ``P^{-1}q`` into `r`, for arrays of the
-  shape of `x₀`. `P` is symmetric positive definite. The solver cannot check that in full: a step at which
-  it finds a product ``q^TP^{-1}q`` that is not positive goes along the negative gradient, and
-  `preconditioner_failures` of the status counts it. `P` is not copied.
+- `preconditioner`: an object `P` that approximates the Hessian, for the methods [`LBFGS`](@ref) and
+  [`RiemannianTrustRegion`](@ref). It has a method `LinearAlgebra.ldiv!(r, P, q)`, which writes
+  ``P^{-1}q`` into `r`, for arrays of the shape of `x₀`. `P` is symmetric positive definite. The solver
+  cannot check that in full. Where it finds a product ``q^TP^{-1}q`` that is not positive, a step of `LBFGS`
+  goes along the negative gradient, and a trial of `RiemannianTrustRegion` starts again without `P`;
+  `preconditioner_failures` of the status counts both. `P` is not copied.
   [`GeometricOptimizers.refresh!`](@ref) can change it at each step.
 - `gradient_norm`: a function of the gradient that replaces its Euclidean norm in the gradient test, in
   the reference value of that test and in `gnorm` of the status. It does not change its argument. A

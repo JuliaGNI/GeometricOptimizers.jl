@@ -21,7 +21,7 @@ The manual page [The Trust Region](@ref) has the derivations and the conditions 
 
 - `radius`: the radius ``\Delta`` at the start of a solve, positive and finite, also in the element type of
   the iterate. It is a length in the space of `x`, so a problem whose unknowns are far from the scale 1 needs
-  another one than the default.
+  another one than the default. With a preconditioner `P` it is a length in the norm of `P`.
 - `max_radius`: the upper bound of ``\Delta``, at least `radius`. It can be `Inf`. The theorems of
   convergence need a finite one, also on a manifold.
 - `inner_iterations`: the cap on the products of one inner iteration, at least 1. With `nothing` the cap is
@@ -55,6 +55,15 @@ it. [`GeometricOptimizers.check_hvp`](@ref) tests an `hvp` and its symmetry.
 All products of one step have the same `x`, so an `hvp` can reuse work that depends on `x` alone. The last
 gradient that the solve evaluated can be one at a refused trial, so a cache of the caller compares the values
 of `x`.
+
+# The preconditioner
+
+The keyword `preconditioner` of [`init`](@ref CommonSolve.init) and `solve` gives a symmetric positive
+definite ``P`` that approximates the Hessian, on a plain array. The inner iteration then runs with
+``P^{-1}`` [conn2000trust](@cite), and the trust region is ``\sqrt{\eta^TP\eta} \leq \Delta``. ``P`` needs the
+method `LinearAlgebra.ldiv!(z, P, r)` alone. [`GeometricOptimizers.refresh!`](@ref) can change it once per
+step, which keeps the number ``\Delta``. A trial that finds a negative or not finite ``r^TP^{-1}r``, or a zero at
+its start, starts again without ``P``, and `preconditioner_failures` of the status counts it.
 
 # How a solve ends
 
@@ -265,7 +274,7 @@ function _entries(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x) where {K}
     _tree_fold(+, 0, _entries, Val(K), geo.leaves, _check_tree_container(Val(K), x))
 end
 
-# The step of the difference of two gradients along a direction of norm 1.
+# The distance between the two points of a difference of gradients.
 function _difference_step(state)
     sqrt(eps(typeof(state.f))) * (1 + _frobenius_norm(state.geo, state.x))
 end
@@ -275,15 +284,16 @@ end
 direction!!(state, ::RiemannianTrustRegion) = state
 
 """
-    product_at!!(Hv, state, prob, v, p)
+    product_at!!(Hv, state, prob, v, p, vnorm = 1)
 
-Write the product of the Riemannian Hessian at the iterate of `state` with the tangent vector `v` of norm 1
-into `Hv`, and return `Hv`. The derivative of the Euclidean gradient along `v` comes from the `hvp` of
-`prob`, or from a difference of gradients along the retraction where it has none, and
-[`GeometricOptimizers.add_curvature!!`](@ref) completes it. The difference overwrites the trial point and the
-gradient of a trial, so `clear_trials!!(state)` follows before the next trial.
+Write the product of the Riemannian Hessian at the iterate of `state` with the tangent vector `v` of the
+metric norm `vnorm` into `Hv`, and return `Hv`. The derivative of the Euclidean gradient along `v` comes from
+the `hvp` of `prob`, or from a difference of gradients along the retraction where it has none, and
+[`GeometricOptimizers.add_curvature!!`](@ref) completes it. The step of the difference is divided by `vnorm`.
+The difference overwrites the trial point and the gradient of a trial, so `clear_trials!!(state)` follows
+before the next trial.
 """
-function product_at!!(Hv, state, prob, v, p)
+function product_at!!(Hv, state, prob, v, p, vnorm = one(state.f))
     state.hvp_calls += 1
     (; geo, pt, x, g) = state
     (; Ξ, D, small) = state.method_state
@@ -291,7 +301,7 @@ function product_at!!(Hv, state, prob, v, p)
     D = D === nothing ? Hv : D
     Ξ = Ξ === nothing ? v : _to_ambient!!(Ξ, geo, pt, v)
     if prob.hvp === nothing
-        h = _difference_step(state)
+        h = _difference_step(state) / vnorm
         retract!!(state.y, geo, pt, v, h)
         g₊ = state.last.g
         gradient_at!!(g₊, state, prob, state.y_x, p)
@@ -384,31 +394,62 @@ function _project_tangent!!(ξ, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) w
     ξ
 end
 
+# Write the preconditioned residual `z = P⁻¹r/s` into the buffer of `P`, with the metric norm `s` of `r`, and
+# return `z`, `s` and `√⟨r, P⁻¹r⟩`. The root is `NaN` where the product under it is negative or not finite. It
+# is formed from two factors, because the product itself can leave the range for a usable `P`.
+# Without a preconditioner `z = r` and `s = 1`.
+_precondition!!(::Nothing, geo, pt, r, rnorm) = (r, one(rnorm), rnorm)
+function _precondition!!(pc::PreconditionerState, geo, pt, r, rnorm)
+    (; P, z) = pc
+    LinearAlgebra.ldiv!(z, P, r)
+    s = iszero(rnorm) ? one(rnorm) : rnorm
+    z ./= s
+    rz = inner(geo, pt, r, z)
+    (z, s, 0 ≤ rz < Inf ? sqrt(s) * sqrt(rz) : oftype(rz, NaN))
+end
+
+# The inner iteration of a trial. Where the preconditioner is not positive definite, it starts again without
+# one.
+function _truncated_cg!!(state, method, prob, p)
+    result = _truncated_cg!!(state, method, prob, p, state.preconditioner)
+    result === nothing || return result
+    state.preconditioner.failures += 1
+    _truncated_cg!!(state, method, prob, p, nothing)
+end
+
 # Conjugate gradients on the model from `ξ = 0`, which stop at the residual `target` or at the boundary of
 # the trust region. They write the step into `state.ξ` and its residual `g + Hξ` into `r`, and return whether
 # all products were finite, the length of the step and whether it ends on the boundary. The direction `d` is
 # the one of the textbook divided by its norm `dnorm`, and lengths enter the boundary test divided by the
 # radius, so that no product of two quantities of the scale of `f` or of the radius occurs.
-function _truncated_cg!!(state, method, prob, p)
+#
+# With a preconditioner `P` all lengths are in the norm of `P`, and `rnorm` is the norm of the residual in
+# that of `P⁻¹`. `P` itself is never applied: `dnorm`, `steplength` and `along = ⟨ξ, d⟩` come from
+# recurrences. The result is `nothing` where a product with `P⁻¹` shows that `P` is not positive definite.
+function _truncated_cg!!(state, method, prob, p, pc)
     (; geo, pt, ξ) = state
     # the Euclidean norm, which `state.gnorm` is not with a `gradient_norm` of the caller
     gnorm = _riemannian_gradient_norm(geo, pt, state.g)
     (; radius, r, d, Hd) = state.method_state
-    target = gnorm * min(one(gnorm) / 10, state.measure / state.reference)
     _zero_tangent!!(ξ, geo)
     gradient_rep!!(r, geo, pt, state.g)
     _project_tangent!!(r, geo, pt)
-    copy!!(d, geo, r)
+    z, s, rnorm = _precondition!!(pc, geo, pt, r, gnorm)
+    pc === nothing || rnorm > 0 || return nothing
+    target = rnorm * min(one(rnorm) / 10, state.measure / state.reference)
+    copy!!(d, geo, z)
     # a division, because the inverse of a subnormal norm overflows
-    _neg_div_tangent!!(d, geo, gnorm)
-    rnorm = dnorm = gnorm
-    steplength = zero(gnorm)
+    _neg_div_tangent!!(d, geo, rnorm / s)
+    dnorm = rnorm
+    steplength = along = zero(rnorm)
     for _ in 1:min(something(method.inner_iterations, typemax(Int)), _entries(geo, state.x))
-        product_at!!(Hd, state, prob, d, p)
+        product_at!!(Hd, state, prob, d, p,
+            pc === nothing ? one(rnorm) : riemannian_norm(geo, pt, d))
         κ = inner(geo, pt, d, Hd)
         isfinite(κ) || return (false, steplength, false)
         α = rnorm * (rnorm / dnorm) / κ
-        a, b, c = steplength / radius, α / radius, inner(geo, pt, ξ, d) / radius
+        pc === nothing && (along = inner(geo, pt, ξ, d))
+        a, b, c = steplength / radius, α / radius, along / radius
         if κ ≤ 0 || a^2 + b * (2 * c + b) ≥ 1
             α = radius * _to_unit_sphere(a, c)
             axpby!!(ξ, geo, α, d, one(α))
@@ -418,12 +459,16 @@ function _truncated_cg!!(state, method, prob, p)
         axpby!!(ξ, geo, α, d, one(α))
         axpby!!(r, geo, α, Hd, one(α))
         _project_tangent!!(r, geo, pt)
-        steplength = riemannian_norm(geo, pt, ξ)
-        rnorm₊ = riemannian_norm(geo, pt, r)
+        steplength = pc === nothing ? riemannian_norm(geo, pt, ξ) :
+                     hypot(steplength, α, sqrt(2 * α) * sqrt(along))
+        z, s, rnorm₊ = _precondition!!(pc, geo, pt, r, riemannian_norm(geo, pt, r))
+        pc === nothing || rnorm₊ ≥ 0 || return nothing
         rnorm₊ ≤ target && break
-        axpby!!(d, geo, -one(α), r, (rnorm₊ / rnorm)^2 * dnorm)
-        dnorm = riemannian_norm(geo, pt, d)
+        β = (rnorm₊ / rnorm)^2 * dnorm
+        axpby!!(d, geo, -s, z, β)
+        dnorm = pc === nothing ? riemannian_norm(geo, pt, d) : hypot(rnorm₊, β)
         _neg_div_tangent!!(d, geo, -dnorm)
+        along = β / dnorm * (along + α)
         rnorm = rnorm₊
     end
     (true, steplength, false)

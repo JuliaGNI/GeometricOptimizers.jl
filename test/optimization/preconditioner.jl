@@ -1,6 +1,6 @@
-# The preconditioner of `LBFGS`, the caller's norm of the gradient test, and the trial points whose value
-# is not finite. The references are the textbook update in `BigFloat`, a change of variables, closed
-# forms and iterates that a hand calculation gives.
+# The preconditioner of `LBFGS` and of `RiemannianTrustRegion`, the caller's norm of the gradient test, and
+# the trial points whose value is not finite. The references are the textbook update in `BigFloat`, a
+# change of variables, closed forms and iterates that a hand calculation gives.
 
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, GeometricSolvers, MAXITERS, NONFINITE, STALLED, SUCCESS,
@@ -378,13 +378,15 @@ end
     P = Diagonal(T[1, 2])
     for entry in (start, run_solve)
         for method in (BFGS(), DFP(), GradientMethod(), Adam(), Newton())
-            @test_throws r"^ArgumentError: `preconditioner` needs the method `LBFGS`, not `\w+`$" entry(
+            @test_throws r"^ArgumentError: `preconditioner` needs the method `LBFGS` or `RiemannianTrustRegion`, not `\w+`$" entry(
                 f, g, T[1, 1], method; preconditioner = P)
         end
         Y = StiefelManifold(reshape(T[1, 0], 2, 1))
         for x₀ in (Y, NetworkParameters((a = T[1, 1],)))
-            @test_throws r"^ArgumentError: `preconditioner` needs a plain array start, not a " entry(
-                f, g, x₀, LBFGS(); preconditioner = P)
+            for method in (LBFGS(), RiemannianTrustRegion())
+                @test_throws r"^ArgumentError: `preconditioner` needs a plain array start, not a " entry(
+                    f, g, x₀, method; preconditioner = P)
+            end
             @test_throws r"^ArgumentError: `gradient_norm` needs a plain array start, not a " entry(
                 f, g, x₀, GradientMethod(); gradient_norm = norm)
         end
@@ -406,6 +408,297 @@ end
     # without one the state holds no buffer for it
     @test init(prob, T[1, 1], LBFGS()).state.preconditioner === nothing
     @test min_allocated(collect, T[1, 2]) > 0
+end
+
+## The preconditioner of the trust region
+
+const TR = RiemannianTrustRegion
+
+# `xᵀAx/2 + bᵀx` with `p = (A, b)` and the product `cAv`, which is exact for `c = 1`.
+function quadratic(c = 1)
+    OptimizationProblem((x, p) -> dot(x, p[1] * x) / 2 + dot(p[2], x);
+        gradient = (g, x, p) -> (g .= p[1] * x .+ p[2]; nothing),
+        hvp = (Hv, x, v, p) -> (Hv .= eltype(x)(c) .* (p[1] * v); nothing))
+end
+const QUADRATIC = quadratic()
+# The solver and the status of `n` steps from `x₀`.
+function region_steps(prob, x₀, method, p = nothing; n = 1, kw...)
+    solver = init(prob, x₀, method, p; g_reltol = 0, kw...)
+    status = step!!(solver)
+    for _ in 2:n
+        status = step!!(solver)
+    end
+    solver, status
+end
+# One step from 0 on the quadratic.
+function first_step(T, A, b, radius, P)
+    solver, status = region_steps(
+        QUADRATIC, zeros(T, length(b)), TR(; radius), (T.(A), T.(b)); preconditioner = P)
+    @test status.iterations == 1
+    solver.state.x, status
+end
+function is_close(x, expected::Vector{T}; ulps = 16) where {T}
+    x isa Vector{T} && norm(x - expected) ≤ ulps * eps(T) * norm(expected)
+end
+
+# A preconditioner that counts its products.
+struct Counted{M}
+    P::M
+    products::Base.RefValue{Int}
+end
+Counted(P) = Counted(P, Ref(0))
+function LinearAlgebra.ldiv!(z::AbstractVector, C::Counted, r::AbstractVector)
+    C.products[] += 1
+    LinearAlgebra.ldiv!(z, C.P, r)
+end
+
+@testset "The ball of the norm of P, $T" for T in REAL_ELTYPES
+    # the step `-P⁻¹b/√(bᵀP⁻¹b)` of a linear objective
+    x, status = first_step(T, zeros(2, 2), [3, 4], 1, Diagonal(T[1, 4]))
+    @test is_close(x, T[-3 / sqrt(13), -1 / sqrt(13)])
+    @test status.hvp_calls == 1 && status.preconditioner_failures == 0
+    # a good step to the boundary doubles the radius
+    linear = (zeros(T, 2, 2), T[3, 4])
+    solver, _ = region_steps(
+        QUADRATIC, zeros(T, 2), TR(), linear; n = 2, preconditioner = Diagonal(T[1, 4]))
+    @test is_close(solver.state.x, T[-9 / sqrt(13), -3 / sqrt(13)])
+    # a refused step inside the ball leaves a quarter of its length in the norm of `P`
+    solver, status = region_steps(quadratic(0.51), T[1], TR(; radius = 10),
+        (ones(T, 1, 1), T[0]); preconditioner = Diagonal(T[4]))
+    @test is_close(solver.state.x, T[26 / 51])
+    @test status.f_calls == 3 && status.preconditioner_failures == 0
+end
+
+@testset "Fewer products on an ill-conditioned quadratic, $T" for T in REAL_ELTYPES
+    d = spread(T)
+    p = (Diagonal(d), zeros(T, 50))
+    options = (; g_reltol = 1e-4)
+    _, plain = solve(QUADRATIC, ones(T, 50), TR(; radius = 1e4), p; options...)
+    @test plain.code === SUCCESS
+    # the Hessian itself
+    x, status = solve(QUADRATIC, ones(T, 50), TR(; radius = 1e4), p; options...,
+        preconditioner = Diagonal(d))
+    @test x isa Vector{T} && status.code === SUCCESS
+    @test status.iterations == 1 && status.hvp_calls == 1
+    near = spread_preconditioner(d)
+    x, status = solve(QUADRATIC, ones(T, 50), TR(; radius = 1e4), p; options...,
+        preconditioner = Diagonal(near))
+    @test x isa Vector{T} && status.code === SUCCESS
+    @test status.iterations == 3
+    @test 5 * status.hvp_calls ≤ plain.hvp_calls
+    # the radius is a length in the norm of `P`, so its scale changes the path, with products by
+    # differences too
+    differences = OptimizationProblem(QUADRATIC.f; gradient = QUADRATIC.gradient)
+    for prob in (QUADRATIC, differences), σ in (T(3e-8), T(1), T(3e8))
+
+        x, status = solve(prob, ones(T, 50), TR(), p; options...,
+            preconditioner = Diagonal(σ .* near))
+        @test x isa Vector{T} && status.code === SUCCESS
+        @test status.iterations ≤ 40
+        @test status.preconditioner_failures == 0
+    end
+end
+
+@testset "The difference step does not depend on the scale of P, $T" for T in REAL_ELTYPES
+    # the gradients of a product are at the distance `√ε(1 + ‖x‖)` from the iterate
+    d = T[1, 10]
+    points = Vector{T}[]
+    prob = OptimizationProblem((x, p) -> sum(d .* x .^ 2) / 2;
+        gradient = (g, x, p) -> (push!(points, copy(x)); g .= d .* x; nothing))
+    x₀ = T[1, 1]
+    for σ in (T(3e-8), T(3e8))
+        empty!(points)
+        region_steps(prob, x₀, TR(); preconditioner = Diagonal(σ .* T[1, 4]))
+        h = sqrt(eps(T)) * (1 + norm(x₀))
+        @test points[1] == x₀
+        @test isapprox(norm(points[2] - x₀), h; rtol = 4 * sqrt(eps(T)))
+    end
+end
+
+@testset "The trust region with P = LLᵀ is the one in y = Lᵀx, $T" for T in REAL_ELTYPES
+    A = T[3 1 0; 1 5 2; 0 2 9]
+    L = T[2 0 0; 1 3 0; -1 1 1.5]
+    P = Cholesky(L, 'L', 0)
+    # `c` scales the product, and `c = 0.3` has refused trials
+    function pair(c)
+        gradient(x) = A * x .+ x .^ 3 .- 1
+        product(x, v) = T(c) .* (A * v .+ 3 .* x .^ 2 .* v)
+        f(x) = dot(x, A * x) / 2 + sum(x .^ 4) / 4 - sum(x)
+        in_x = OptimizationProblem((x, p) -> f(x);
+            gradient = (g, x, p) -> (g .= gradient(x); nothing),
+            hvp = (Hv, x, v, p) -> (Hv .= product(x, v); nothing))
+        in_y = OptimizationProblem((y, p) -> f(L' \ y);
+            gradient = (g, y, p) -> (g .= L \ gradient(L' \ y); nothing),
+            hvp = (Hv, y, v, p) -> (Hv .= L \ product(L' \ y, L' \ v); nothing))
+        in_x, in_y
+    end
+    x₀ = T[3, -2, 2]
+    # The inner tolerance reads the norm of the gradient test, which is another number in `y`. With
+    # `gradient_norm = ‖L⁻¹g‖` it is the same one.
+    for (c, radius, gradient_norm) in ((1, 1, nothing), (1, 0.1, nothing),
+        ((c, radius, g -> norm(L \ g)) for c in (1, 0.3) for radius in (0.3, 3, 30))...)
+        in_x, in_y = pair(c)
+        a = init(in_x, x₀, TR(; radius); g_reltol = 0, preconditioner = P, gradient_norm)
+        b = init(in_y, L' * x₀, TR(; radius); g_reltol = 0)
+        for _ in 1:(c == 1 ? 7 : 3)
+            s, t = step!!(a), step!!(b)
+            x = L' \ b.state.x
+            @test a.state.x isa Vector{T}
+            @test norm(a.state.x - x) ≤ 256 * eps(T) * norm(x)
+            # a radius can be a quarter of the length of a step, with the rounding error of the step
+            @test isapprox(a.state.method_state.radius, b.state.method_state.radius;
+                rtol = 1024 * eps(T))
+            @test s.hvp_calls == t.hvp_calls && s.f_calls == t.f_calls
+            @test s.preconditioner_failures == 0
+        end
+        c == 0.3 && radius == 30 && @test a.state.f_calls > a.state.iterations + 1
+    end
+end
+
+@testset "A trust region with an indefinite P, $T" for T in REAL_ELTYPES
+    A, b = [4 0; 0 1], [3, 4]
+    # `-I` fails before the first product, and the other one after it. That product stays in the count.
+    for (P, products) in ((Diagonal(T[-1, -1]), 2), (Diagonal(T[1, -3]), 3))
+        x, status = first_step(T, A, b, 10, P)
+        @test is_close(x, T[-3 / 4, -4])
+        @test status.preconditioner_failures == 1 && status.hvp_calls == products
+    end
+    x, status = first_step(T, [2 1; 1 3], [1, 0], 10, Diagonal(T[1, -1]))
+    @test is_close(x, T[-3 / 5, 1 / 5])
+    @test status.preconditioner_failures == 1 && status.hvp_calls == 3
+    # `gᵀP⁻¹g = 0` at the first inner iteration
+    x, status = first_step(T, A, [1, 1], 10, Diagonal(T[1, -1]))
+    @test is_close(x, T[-1 / 4, -1])
+    @test status.preconditioner_failures == 1 && status.hvp_calls == 2
+    # a residual of 0 later is the end of the iteration
+    x, status = first_step(T, [4;;], [1], 10, Diagonal(T[1]))
+    @test is_close(x, T[-1 / 4])
+    @test status.preconditioner_failures == 0 && status.hvp_calls == 1
+    # each trial of a step starts with `P`, and a new solve counts from 0
+    solver, status = region_steps(quadratic(0.51), T[1], TR(; radius = 10),
+        (ones(T, 1, 1), T[0]); preconditioner = Diagonal(T[-1]), max_iterations = 1)
+    @test is_close(solver.state.x, T[26 / 51])
+    @test status.f_calls == 3 && status.preconditioner_failures == 2
+    _, status = solve!(solver, T[1])
+    @test status.preconditioner_failures == 2
+end
+
+# A preconditioner whose `k₀`-th product is not finite.
+struct Spoilt{T}
+    k₀::Int
+    value::T
+    products::Base.RefValue{Int}
+end
+function LinearAlgebra.ldiv!(z::AbstractVector, S::Spoilt, r::AbstractVector)
+    S.products[] += 1
+    z .= r
+    S.products[] == S.k₀ && (z[1] = S.value)
+    z
+end
+
+@testset "A trust region with a product of P that is not finite, $T" for T in REAL_ELTYPES
+    for value in T[Inf, -Inf, NaN], k₀ in (1, 2)
+
+        x, status = first_step(T, [2 1; 1 3], [1, 0], 10, Spoilt(k₀, value, Ref(0)))
+        @test is_close(x, T[-3 / 5, 1 / 5])
+        @test status.preconditioner_failures == 1 && status.hvp_calls == 1 + k₀
+    end
+end
+
+@testset "A scale of f whose squares leave the range, $T" for T in REAL_ELTYPES
+    A, b, P = [2 1; 1 3], [1, 0], Diagonal(T[1, 4])
+    for radius in (10, 0.3)
+        reference, _ = first_step(T, A, b, radius, P)
+        for s in (T === Float32 ? (1e-23, 1e25) : (1e-165, 1e165))
+            x, status = first_step(T, s .* A, s .* b, radius, P)
+            @test is_close(x, reference; ulps = 64)
+            @test status.preconditioner_failures == 0
+        end
+    end
+end
+
+@testset "The trust region with P = I is the one without, $T" for T in REAL_ELTYPES
+    K = T[1 -1 0 0 0; -1 2 -1 0 0; 0 -1 2 -1 0; 0 0 -1 2 -1; 0 0 0 -1 1]
+    e₁ = T[1, 0, 0, 0, 0]
+    fc = OptimizationProblem((x, p) -> sum(cosh, x) + dot(x, K * x) / 2 + x[1];
+        gradient = (g, x, p) -> (g .= sinh.(x) .+ K * x .+ e₁; nothing),
+        hvp = (Hv, x, v, p) -> (Hv .= cosh.(x) .* v .+ K * v; nothing))
+    x₀ = T[1.5, -2, 0.75, 2.5, -1]
+    for P in (I, Diagonal(ones(T, 5)))
+        plain, with = init(fc, x₀, TR()), init(fc, x₀, TR(); preconditioner = P)
+        for _ in 1:5
+            step!!(plain)
+            step!!(with)
+            @test is_close(with.state.x, plain.state.x; ulps = 64)
+        end
+        @test plain.state.hvp_calls == with.state.hvp_calls
+    end
+end
+
+@testset "The refresh and the products of P in a trust region, $T" for T in REAL_ELTYPES
+    d = T[1, 5, 20]
+    log = Symbol[]
+    # half the curvature, so that a trial is refused
+    prob = OptimizationProblem((x, p) -> sum(d .* x .^ 2) / 2;
+        gradient = (g, x, p) -> (g .= d .* x; nothing),
+        hvp = (Hv, x, v, p) -> (push!(log, :product); Hv .= T(0.51) .* d .* v; nothing))
+    P = Refreshed(ones(T, 3), (P, x, p, k) -> (push!(log, :refresh); P .= d ./ k))
+    solver = init(prob, T[1, -2, 1.5], TR(; radius = 100); g_reltol = 0, preconditioner = P)
+    @test isempty(P.points)
+    points = [copy(solver.state.x)]
+    for k in 1:4
+        empty!(log)
+        step!!(solver)
+        @test log[1] === :refresh && count(==(:refresh), log) == 1
+        push!(points, copy(solver.state.x))
+    end
+    @test P.points == points[1:4] && allunique(points)
+    @test solver.state.f_calls > solver.state.iterations + 1
+    @test solver.state.preconditioner.failures == 0
+    # one product of `P⁻¹` for each inner iteration and one at the start
+    counted = Counted(Diagonal(T[1, 4]))
+    _, status = first_step(T, [2 1; 1 3], [1, 0], 10, counted)
+    @test status.hvp_calls == 2 && counted.products[] == 3
+    # none after the boundary
+    counted = Counted(Diagonal(T[1, 4]))
+    _, status = first_step(T, [2 1; 1 3], [1, 0], 1e-2, counted)
+    @test status.hvp_calls == 1 && counted.products[] == 1
+end
+
+@testset "A preconditioned trust region on a matrix and a device array, $T" for T in REAL_ELTYPES
+    prob = OptimizationProblem((x, p) -> sum(p .* x .^ 2) / 2 + sum(x .^ 4) / 4;
+        gradient = (g, x, p) -> (g .= p .* x .+ x .^ 3; nothing),
+        hvp = (Hv, x, v, p) -> (Hv .= (p .+ 3 .* x .^ 2) .* v; nothing))
+    X, d = T[1 -1; 2 3], T[1, 10]
+    matrix, _ = region_steps(prob, X, TR(), d; n = 3, preconditioner = Diagonal(T[1, 4]))
+    vector, _ = region_steps(
+        prob, vec(X), TR(), repeat(d, 2); n = 3, preconditioner = Diagonal(T[1, 4, 1, 4]))
+    @test matrix.state.x isa Matrix{T}
+    @test norm(vec(matrix.state.x) - vector.state.x) ≤ 64 * eps(T) * norm(X)
+    for sign in T[1, -1]
+        solver(AT) = region_steps(prob, AT(T[1, -2, 3]), TR(), AT(T[1, 10, 100]); n = 3,
+            preconditioner = Diagonal(AT(sign .* T[1, 4, 50])))
+        (host, _), (device, status) = solver(Array), solver(JLArray)
+        @test device.state.x isa JLArray{T, 1}
+        @test norm(Array(device.state.x) - host.state.x) ≤ 1e3 * eps(T)
+        @test (status.preconditioner_failures == 0) == (sign > 0)
+    end
+end
+
+@testset "A preconditioned step of the trust region is inferred, $T" for T in REAL_ELTYPES
+    f(x, p) = (x[1]^2 + 2 * x[2]^2) / 2
+    g!(g, x, p) = (g[1] = x[1]; g[2] = 2 * x[2]; nothing)
+    exact!(Hv, x, v, p) = (Hv[1] = v[1]; Hv[2] = 2 * v[2]; nothing)
+    method = TR(; radius = 1e-2, max_radius = 1e-2)
+    for hvp in (exact!, nothing), (sign, fails) in ((1, false), (-1, true))
+
+        prob = OptimizationProblem(f; gradient = g!, hvp)
+        solver = @inferred init(prob, T[1, 1], method; g_reltol = 0,
+            preconditioner = Diagonal(T[sign, 2 * sign]))
+        @test (@inferred step!!(solver)) isa GeometricOptimizers.OptimizationStatus{T}
+        @test min_allocated(step!!, solver) == 0
+        @test (solver.state.preconditioner.failures > 0) == fails
+    end
 end
 
 ## The norm of the gradient test

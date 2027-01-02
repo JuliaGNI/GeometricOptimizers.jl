@@ -412,9 +412,10 @@ preconditioned method for ``f(x)`` is the method without a preconditioner for
 
 **Use.** The keyword `preconditioner` of `solve` and `init` takes any object with a method
 `LinearAlgebra.ldiv!(r, P, q)`, which writes ``P^{-1}q`` into `r`, such as a `Diagonal` or a `Cholesky`
-factorisation. The vectors have the shape of the iterate. It needs the method `LBFGS` and a plain array
-as the start; every other method and start raises an `ArgumentError`. The solver holds `P` itself and no copy.
-A step costs one `ldiv!`, and with `initial = :scaled` two once a pair exists.
+factorisation. The vectors have the shape of the iterate. It needs the method `LBFGS` or
+[`RiemannianTrustRegion`](@ref), as [A preconditioner for the inner iteration](@ref) describes, and a plain
+array as the start; every other method and start raises an `ArgumentError`. The solver holds `P` itself and no
+copy. A step of `LBFGS` costs one `ldiv!`, and with `initial = :scaled` two once a pair exists.
 
 ```jldoctest quasi-newton
 julia> using LinearAlgebra: Diagonal

@@ -25,8 +25,9 @@ _is_plain_array(x₀) = x₀ isa AbstractArray && !(x₀ isa Manifold)
 
 _check_preconditioner(::Nothing, method, x₀) = nothing
 function _check_preconditioner(_, method, x₀)
-    method isa LBFGS || throw(ArgumentError(
-        "`preconditioner` needs the method `LBFGS`, not `$(nameof(typeof(method)))`"))
+    method isa Union{LBFGS, RiemannianTrustRegion} || throw(ArgumentError(
+        "`preconditioner` needs the method `LBFGS` or `RiemannianTrustRegion`, not " *
+        "`$(nameof(typeof(method)))`"))
     _is_plain_array(x₀) || throw(ArgumentError(
         "`preconditioner` needs a plain array start, not a $(nameof(typeof(x₀)))"))
     nothing
@@ -459,10 +460,11 @@ solve. The default method does nothing. Define a method for the type of `P`:
 GeometricOptimizers.refresh!(P::MyPreconditioner, x, p) = …
 ```
 
-The solver calls it once per step, before it builds the direction, and never at a trial point of the
-line search. The method decides whether it changes `P`. The solver ignores what it returns. `x` is the
-iterate of the solver, so the method reads it and does not change it. [`LBFGS`](@ref) keeps its secant
-pairs after a refresh, because they do not depend on `P`.
+The solver calls it once per step, before it builds the direction or takes the first product of the
+Hessian, and never at a trial point. The method decides whether it changes `P`. The solver ignores what it
+returns. `x` is the iterate of the solver, so the method reads it and does not change it. [`LBFGS`](@ref)
+keeps its secant pairs after a refresh, because they do not depend on `P`.
+[`RiemannianTrustRegion`](@ref) keeps the number of its radius, which is a length in the norm of `P`.
 
 `GeometricSolvers.refresh!(P, prob, x, Fx, p)` is another function, for the preconditioners of linear
 solvers. The solver of an [`OptimizationProblem`](@ref) does not call a method of it.

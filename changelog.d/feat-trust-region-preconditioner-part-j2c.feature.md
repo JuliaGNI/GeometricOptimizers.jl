@@ -1,0 +1,3 @@
+- **`RiemannianTrustRegion` takes a preconditioner.** The keyword `preconditioner = P` of `init` and `solve` runs the inner conjugate gradients with `P⁻¹`, on a plain array. `P` is any object with a method `LinearAlgebra.ldiv!(z, P, r)`, as for `LBFGS`, and `GeometricOptimizers.refresh!(P, x, p)` can update it once per step.
+  - `radius` and `max_radius` are then lengths in the norm `√(ηᵀPη)`.
+  - A trial that finds that `P` is not positive definite, or a product that is not finite, starts again without `P`. `status.preconditioner_failures` counts these trials.
