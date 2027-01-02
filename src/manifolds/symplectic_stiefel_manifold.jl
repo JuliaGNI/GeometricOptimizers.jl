@@ -432,7 +432,7 @@ function _symplectic_iteration(A::AbstractMatrix{T}; max_iterations = 100) where
         copyto!(W, V)
         mul!(V, W, E, -one(T) / 2, one(T))
         last_d, d = d, _symplectic_defect!(E, D, V)
-        last_d ≤ 1 / 2 && d ≥ last_d / 2 && return V
+        last_d ≤ 1 / 2 && d ≥ last_d / 2 && return d < 1 ? V : nothing
     end
     nothing
 end

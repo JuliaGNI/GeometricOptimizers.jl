@@ -460,7 +460,7 @@ The cost of either is ``O(Nn^2 + n^3)``, and the largest matrix has the size ``2
 
 In general none of them preserves the inner product. The metric is a function of ``U^TU``, ``\Delta_1^T\Delta_2`` and ``U^T\mathbb{J}\Delta``, and ``g`` is symplectic and in general not orthogonal, so the first two change under it. [The Canonical-Like Metric](@ref) has the same property: ``g`` keeps its first term, and not its second.
 
-**The gradient.** The Riemannian gradient of the default metric, (3.17) of [bendokat2021real](@cite) is
+**The gradient.** The Riemannian gradient of the default metric, (3.17) of [bendokat2021real](@cite), is
 
 ```math
 \mathrm{grad}_UL = G(U^TU) + \mathbb{J}_{2N}UG^T\mathbb{J}_{2N}U = G(U^TU) + X_U(G^TX_U), \qquad X_U = \mathbb{J}_{2N}^TU.

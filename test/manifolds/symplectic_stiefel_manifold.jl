@@ -462,4 +462,12 @@ end
     @test_throws r"^ArgumentError: `resymplectize!` needs a floating-point" resymplectize!(U)
     # the iteration ends also where it does not settle
     @test _symplectic_iteration(sqrt(T(3 / 10)) .* E; max_iterations = 2) === nothing
+    # at this norm, rounding errors can raise the drift to 1 or more in the last iteration
+    rng, s = Random.Xoshiro(76), 5 / sqrt(eps(T))
+    for _ in 1:200
+        A = T.(symplectic_draw(rng, Float64, 6, 2).A * Diagonal([s, 1 / s]))
+        V = _symplectic_iteration(A)
+        # `check` rounds in another order than the iteration
+        @test V === nothing || check(SymplecticStiefelManifold(V)) < 1.1
+    end
 end
