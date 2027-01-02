@@ -105,8 +105,9 @@ starts at `x`, which receives the solution. An `x` of another type, size or key 
 different leaves of `solver.state.x`), a drift of `x` that [`init`](@ref CommonSolve.init) refuses, or a
 `p` of another type than that of `init`, raises an `ArgumentError` and changes neither `solver` nor `x`.
 The iterate is a copy of the start and can have another type: that of a view of a `Vector` is a
-`Vector`. On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), an `x` equal to
-the iterate keeps its [`GlobalSection`](@ref), and any other `x` gets a new one.
+`Vector`. In [`GeometricOptimizers.Lift`](@ref), on a [`SymplecticStiefelManifold`](@ref) and a
+[`BiorthogonalManifold`](@ref), an `x` equal to the iterate keeps its [`GlobalSection`](@ref), and any
+other `x` gets a new one.
 
 A second solve from a solution measures its gradient test against the small gradient there, and can end
 with `STALLED`; `g_abstol` avoids that.

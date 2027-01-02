@@ -31,6 +31,12 @@ function _check_preconditioner(_, method, x₀)
         "`preconditioner` needs a plain array start, not a $(nameof(typeof(x₀)))"))
     nothing
 end
+function _check_section_method(method::QuasiNewtonOptimizerMethod, name)
+    method.representation isa Ambient && throw(ArgumentError(
+        "`$(nameof(typeof(method)))` on `$name` requires `Lift()`, not " *
+        "`$(method.representation)`"))
+    nothing
+end
 function _check_own_start(method::Union{BFGS, DFP}, x₀)
     if method.representation isa Ambient && _start_has_manifold(x₀)
         throw(ArgumentError(

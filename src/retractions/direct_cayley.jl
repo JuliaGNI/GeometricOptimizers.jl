@@ -1,17 +1,25 @@
+# The manifolds with an `Ambient` representation. For a point with `k` columns, the generator of a step is
+# `W = UV` with `2k` columns in `U`, and `_cayley_factors!` writes both factors.
+const AmbientManifold{T} = Union{
+    StiefelManifold{T}, GrassmannManifold{T}, SymplecticStiefelManifold{T}}
+
 @doc raw"""
     DirectCayleyWorkspace(Y::StiefelManifold)
     DirectCayleyWorkspace(Y::GrassmannManifold)
+    DirectCayleyWorkspace(Y::SymplecticStiefelManifold)
 
-The buffers of [`cayley_direct!`](@ref) and [`transport!`](@ref) at a point of the shape of `Y`.
+The buffers of [`cayley_direct!`](@ref) and [`transport!`](@ref) at a point of the shape of `Y`. These two
+functions take no [`SymplecticStiefelManifold`](@ref), whose workspace belongs to
+[`GeometricOptimizers.Ambient`](@ref) in the solve core.
 
-For ``Y \in St(k, M)`` or ``Y \in Gr(k, M)`` it holds four ``M\times{}2k`` matrices, one
+For an ``M\times{}k`` matrix `Y.A` it holds four ``M\times{}2k`` matrices, one
 ``M\times{}k`` matrix, two ``k\times{}k`` matrices, two ``2k\times{}2k`` matrices and three
 ``2k\times{}k`` matrices, all on the backend of `Y.A`: ``O(Mk + k^2)`` storage and no
 ``M\times{}M`` array. A workspace serves every point of its shape and element type.
 """
 struct DirectCayleyWorkspace{T, AT <: AbstractMatrix{T}}
     # the factors of the generator of the step: `U = [Y K]`, and `Vᵗ = Vᵀ = [YAᵀ - K  Y]`
-    # (Stiefel) or `[-K  Y]` (Grassmann, `A = 0`)
+    # (Stiefel) or `[-K  Y]` (Grassmann, `A = 0`), and those of `symplectic_ambient_geometry.jl`
     U::AT
     Vᵗ::AT
     # the same factors for the transported vector
@@ -29,7 +37,7 @@ struct DirectCayleyWorkspace{T, AT <: AbstractMatrix{T}}
     D::AT
 end
 
-function DirectCayleyWorkspace(Y::Union{StiefelManifold{T}, GrassmannManifold{T}}) where {T}
+function DirectCayleyWorkspace(Y::AmbientManifold{T}) where {T}
     M, k = size(Y)
     backend = KernelAbstractions.get_backend(Y.A)
     buffer(m, n) = KernelAbstractions.allocate(backend, T, m, n)

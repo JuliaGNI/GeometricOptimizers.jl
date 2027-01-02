@@ -302,8 +302,9 @@ end
     end
     geo = geometries(init(TREE, x, ScalarMomentAdam(; representation = Lift()), p))
     @test geo.St isa GeometricOptimizers.LiftGeometry && geo.Sp isa SectionGeometry
+    # of the two leaves only the biorthogonal one has no `Ambient` representation
     message = refusal(() -> init(TREE, x, ScalarMomentAdam(; representation = Ambient()), p))
-    @test occursin("`SymplecticStiefelManifold`", message)
+    @test occursin("`BiorthogonalManifold`", message)
     method = ScalarMomentAdam(; linesearch = Static(1e-2))
     _, status = solve(TREE, x, method, p; max_iterations = 20)
     @test status.f < tree_loss(x, p)
@@ -336,11 +337,13 @@ const PROJECTED = Lift(; retraction = Geodesic(ProjectedSkew()))
     for (Y, G) in fixtures(T)
         name = nameof(typeof(Y))
         tree = NetworkParameters((; l = (; Y), W = ones(T, 2)))
+        # the symplectic manifold has an `Ambient` representation, in its own metric only
+        representation = Ambient(; metric = EuclideanMetric())
+        hint = Y isa BiorthogonalManifold ? "`Lift()`" : "`CanonicalMetric()`"
         for (method, options, hint) in (
-            (GradientMethod(; representation = Ambient()), (;), "`Lift()`"),
-            (MomentumMethod(; representation = Ambient()), (;), "`Lift()`"),
-            (Adam(; representation = Ambient()), (;), "`Lift()`"),
-            (ScalarMomentAdam(; representation = Ambient()), (;), "`Lift()`"),
+            (GradientMethod(; representation), (;), hint),
+            (MomentumMethod(; representation), (;), hint),
+            (ScalarMomentAdam(; representation), (;), hint),
             (AdamWithEuclideanDecay(), (;), "`Adam`"),
             (FactoredStiefelAdam(), (;), "`ScalarMomentAdam`"),
             (BFGS(; representation = Ambient()), (;), "`Lift()`"),
@@ -363,6 +366,27 @@ const PROJECTED = Lift(; retraction = Geodesic(ProjectedSkew()))
                     @test occursin("`$name`", message)
                     @test occursin(hint, message)
                 end
+                @test calls[] == 0
+            end
+        end
+        # the second moments of `Adam` need the coordinates of a lift on every manifold
+        for x in (Y, tree)
+            calls, prob = counted(LINEAR)
+            method = Adam(; representation = Ambient())
+            for entry in (init, solve, CommonSolve.solve, TrainingOptimizer)
+                message = refusal(() -> entry(prob, x, method, G))
+                @test occursin("`Adam` requires `Lift()`", message)
+            end
+            @test calls[] == 0
+        end
+        # `Ambient` of the symplectic manifold has no QR step either
+        if Y isa SymplecticStiefelManifold
+            for x in (Y, tree)
+                calls, prob = counted(LINEAR)
+                message = refusal(() -> init(prob, x,
+                    GradientMethod(; representation = Ambient()), G; reorthonormalize_every = 2))
+                @test occursin("`$name`", message)
+                @test occursin("`reorthonormalize_every = 0`", message)
                 @test calls[] == 0
             end
         end

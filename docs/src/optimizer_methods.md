@@ -203,7 +203,10 @@ already independent of the choice of coordinates. In an [`Optimizer`](@ref) or a
 [`TrainingOptimizer`](@ref)`(x; …)`, this implementation nevertheless uses the same horizontal lift,
 bias-correction convention, section update and line search as [`Adam`](@ref), so the two methods can
 be compared inside the same optimization framework. A solve of an [`OptimizationProblem`](@ref) runs
-the method in the ambient tangent space by default, without a section.
+the method on a Stiefel and a Grassmann manifold in the ambient tangent space by default, without a
+section. On a [`SymplecticStiefelManifold`](@ref) the default is the lift, and
+`representation = GeometricOptimizers.Ambient()` selects the ambient tangent space, as
+[A symplectic step without a section](@ref) describes.
 
 By default, ``\lVert\bar{G}\rVert^2`` is the norm of that horizontal lift. This is the quotient-space
 quantity naturally available to the optimizer and avoids another gradient evaluation.

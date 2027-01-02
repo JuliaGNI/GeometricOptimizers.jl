@@ -24,11 +24,16 @@ end
 _lift_size(Y::SymplecticStiefelManifold) = size(Y)
 _lift_size(Y::BiorthogonalManifold) = _pair_size(Y)
 
+function _check_section_eltype(Y::SectionManifold{T}) where {T}
+    T in (Float16, Float32, Float64) || throw(ArgumentError(
+        "`geometry` on `$(nameof(typeof(Y)))` needs the element type `Float16`, `Float32` or " *
+        "`Float64`, which its eigenvalue decompositions support, got $T"))
+    nothing
+end
+
 function geometry(Y::MT, rep::Lift = Lift()) where {T, MT <: SectionManifold{T}}
     name = nameof(MT)
-    T in (Float16, Float32, Float64) || throw(ArgumentError(
-        "`geometry` on `$name` needs the element type `Float16`, `Float32` or `Float64`, whose " *
-        "eigenvalue decompositions the section and the step bound use, got $T"))
+    _check_section_eltype(Y)
     rep.retraction isa Geodesic && rep.retraction.algorithm isa ProjectedSkew &&
         throw(ArgumentError(
             "`ProjectedSkew` needs a skew-symmetric lift, and that of `$name` is not; use " *
@@ -36,7 +41,8 @@ function geometry(Y::MT, rep::Lift = Lift()) where {T, MT <: SectionManifold{T}}
     backend = _geo_backend(Y)
     if Y isa SymplecticStiefelManifold && !(backend isa CPU)
         throw(ArgumentError(
-            "the section of `$name` is computed on the host; move the start there from $backend"))
+            "the section of `$name` is computed on the host; move the start there from $backend, " *
+            "or use `Ambient()`, which needs no section"))
     end
     N, n = _lift_size(Y)
     ws = RetractionWorkspace(backend, T, N, n, rep.retraction)
@@ -46,8 +52,8 @@ function geometry(Y::MT, rep::Lift = Lift()) where {T, MT <: SectionManifold{T}}
         rep.retraction, ws, _backend_zeros(backend, T, n, n), scaled, lift(), lift())
 end
 
-function geometry(Y::SectionManifold, ::Ambient)
-    throw(ArgumentError("`$(nameof(typeof(Y)))` has no `Ambient` representation; use `Lift()`"))
+function geometry(::BiorthogonalManifold, ::Ambient)
+    throw(ArgumentError("`BiorthogonalManifold` has no `Ambient` representation; use `Lift()`"))
 end
 geometry(Y::SectionManifold, ::RepresentationPerLeaf) = geometry(Y, Lift())
 
@@ -75,8 +81,9 @@ end
 ## Points
 
 # `𝕁` and `𝕀` have all singular values 1, so a matrix without full rank has a drift of at least 1, and a
-# drift below 1 is enough for a section.
-function _check_section_point(geo::SectionGeometry, Y::SectionManifold)
+# drift below 1 is enough for a section and for the metric.
+function _check_section_point(
+        geo::Union{SectionGeometry, SymplecticAmbientGeometry}, Y::SectionManifold)
     all(isfinite, Y.A) || return nothing
     d = drift(geo, Y)
     d < 1 || throw(ArgumentError(
@@ -85,7 +92,8 @@ function _check_section_point(geo::SectionGeometry, Y::SectionManifold)
     nothing
 end
 function _check_point(
-        geo::SectionGeometry{<:SymplecticStiefelManifold}, Y::SymplecticStiefelManifold)
+        geo::Union{SectionGeometry{<:SymplecticStiefelManifold}, SymplecticAmbientGeometry},
+        Y::SymplecticStiefelManifold)
     _check_section_point(geo, Y)
 end
 function _check_point(
@@ -230,11 +238,13 @@ function inner(::SectionGeometry{MT, T}, x::GlobalSection, ξ::LiftVector,
     T(_metric_inner(x.Y, Δ₁, ξ === η ? Δ₁ : _section_tangent(x, η.D)))
 end
 
-# The metric divides by the largest entry first, so that no square overflows or underflows.
-function riemannian_norm(
-        ::SectionGeometry{<:BiorthogonalManifold, T}, x::GlobalSection,
-        ξ::LiftVector) where {T}
-    Δ = _section_tangent(x, ξ.D)
+function riemannian_norm(::SectionGeometry, x::GlobalSection, ξ::LiftVector)
+    _metric_norm!(x.Y, _section_tangent(x, ξ.D))
+end
+
+# The norm of the tangent vector `Δ` at a point, for both representations. It overwrites `Δ`, which it
+# divides by the largest entry first, so that no square overflows or underflows.
+function _metric_norm!(::BiorthogonalManifold, Δ::AbstractMatrix{T}) where {T}
     isempty(Δ) && return zero(T)
     m = T(maximum(abs, Δ))
     iszero(m) && return m
@@ -243,26 +253,23 @@ function riemannian_norm(
     s > 0 ? m * sqrt(s) : T(NaN)
 end
 
-# Scales both `Δ` and `E = ΔR⁻¹` by their norms before squaring so that a small singular value of `U`
-# near `1/√floatmax(T)` does not overflow `dot(E, E)` while the Riemannian norm fits in `T`. Where the
+# Scales `Δ` by its largest entry and `E = ΔR⁻¹` by its norm before squaring so that a small singular value
+# of `U` near `1/√floatmax(T)` does not overflow `dot(E, E)` while the Riemannian norm fits in `T`. Where the
 # condition number of `U` is near `1/√eps(T)`, the Cholesky factor can be so inaccurate that `1 - ‖F‖²/2`
 # is not positive, and then the norm is `NaN`, as where the factorisation fails.
-function riemannian_norm(
-        ::SectionGeometry{<:SymplecticStiefelManifold, T}, x::GlobalSection,
-        ξ::LiftVector) where {T}
-    Δ = _section_tangent(x, ξ.D)
+function _metric_norm!(U::SymplecticStiefelManifold, Δ::AbstractMatrix{T}) where {T}
     isempty(Δ) && return zero(T)
     m = T(maximum(abs, Δ))
     iszero(m) && return m
     isfinite(m) || return T(NaN)
     Δ ./= m
-    C = cholesky(Symmetric(x.Y.A' * x.Y.A); check = false)
+    C = _gram_factor(U)
     issuccess(C) || return T(NaN)
-    E = Δ / C.U
+    E = _divide_by_factor(Δ, C.U)
     nE = T(norm(E))
     (isfinite(nE) && nE > 0) || return iszero(nE) ? zero(T) : T(NaN)
     E ./= nE
-    F = C.L \ (_poisson_tmul(x.Y.A)' * E)
+    F = C.L \ Array(_poisson_tmul(U.A)' * E)
     r = T(norm(F))
     s = one(T) - r^2 / 2
     s > 0 ? (nE >= 1 ? m * (nE * sqrt(s)) : (m * nE) * sqrt(s)) : T(NaN)
@@ -271,19 +278,30 @@ end
 # The metrics of the two manifolds. That of `SymplecticStiefelManifold` is
 # `tr(P(Δ₁ᵀΔ₂ - ½(Δ₁ᵀX)P(XᵀΔ₂)))` with `P = (UᵀU)⁻¹` and `X = 𝕁ᵀU`. With the Cholesky factor
 # `UᵀU = RᵀR` and `E = ΔR⁻¹` it is `⟨E₁, E₂⟩ - ½⟨R⁻ᵀXᵀE₁, R⁻ᵀXᵀE₂⟩`. A factorisation that fails
-# gives `NaN`.
+# gives `NaN`. It is computed on the host, as are the solves with the small matrices.
 _metric_inner(::BiorthogonalManifold, Δ₁, Δ₂) = dot(Δ₁, Δ₂)
 function _metric_inner(U::SymplecticStiefelManifold, Δ₁, Δ₂)
-    C = cholesky(Symmetric(U.A' * U.A); check = false)
+    C = _gram_factor(U)
     issuccess(C) || return eltype(Δ₁)(NaN)
     X = _poisson_tmul(U.A)
     function factors(Δ)
-        E = Δ / C.U
-        (E, C.L \ (X' * E))
+        E = _divide_by_factor(Δ, C.U)
+        (E, C.L \ Array(X' * E))
     end
     E₁, F₁ = factors(Δ₁)
     E₂, F₂ = Δ₁ === Δ₂ ? (E₁, F₁) : factors(Δ₂)
     dot(E₁, E₂) - dot(F₁, F₂) / 2
+end
+
+# The Cholesky factorisation of `UᵀU`, on the host also for a `U` on a device.
+function _gram_factor(U::SymplecticStiefelManifold)
+    cholesky(Symmetric(Array(U.A' * U.A)); check = false)
+end
+
+# `ΔR⁻¹` for a triangular `R` on the host. A `Δ` on a device is multiplied there by a copy of `R⁻¹`.
+_divide_by_factor(Δ::Array, R) = Δ / R
+function _divide_by_factor(Δ::AbstractMatrix, R)
+    Δ * copyto!(similar(Δ, size(R)...), Matrix(inv(R)))
 end
 
 keeps_inner(::SectionGeometry) = false

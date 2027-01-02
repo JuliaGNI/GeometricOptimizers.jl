@@ -3,10 +3,10 @@
 # blocks of a lift, the inner product, the retraction, the slope, the step bound and the drift.
 
 using GeometricOptimizers
-using GeometricOptimizers: Ambient, EuclideanGeometry, Lift, ProjectedSkew, SectionGeometry,
-                           drift, geometry, gradient_rep!!, inner, keeps_inner, point,
-                           retract!!, riemannian_norm, slope, transport!!, zero_vector,
-                           αmax,
+using GeometricOptimizers: Ambient, AmbientGeometry, EuclideanGeometry, Lift, ProjectedSkew,
+                           SectionGeometry, drift, geometry, gradient_rep!!, inner,
+                           keeps_inner, point, retract!!, riemannian_norm, slope,
+                           transport!!, zero_vector, αmax,
                            _derivative_rep!!, _finite_point, _reset_point!!,
                            _section_tangent
 using JLArrays: JLArray
@@ -406,11 +406,14 @@ end
         name = nameof(typeof(Z))
         refuses(Y, rep, hint) = @test_throws Regex("^ArgumentError: .*`$name`.*$hint", "s") geometry(
             Y, rep)
-        refuses(Z, Ambient(), "use `Lift\\(\\)`")
+        Z isa BiorthogonalManifold && refuses(Z, Ambient(), "use `Lift\\(\\)`")
         refuses(Z, Lift(; retraction = Geodesic(ProjectedSkew())), "`Geodesic\\(\\)` or `Cayley\\(\\)`")
         refuses(getproperty(GeometricOptimizers, name)(big.(Z.A)), Lift(), "`Float64`")
     end
     U = first(first(fixtures(T)))
+    @test geometry(U, Ambient()) isa AmbientGeometry{<:SymplecticStiefelManifold, T}
+    on_device = SymplecticStiefelManifold(JLArray(U.A))
     @test_throws r"^ArgumentError: .*`SymplecticStiefelManifold`.*host"s geometry(
-        SymplecticStiefelManifold(JLArray(U.A)), Lift())
+        on_device, Lift())
+    @test geometry(on_device, Ambient()) isa AmbientGeometry{<:SymplecticStiefelManifold, T}
 end

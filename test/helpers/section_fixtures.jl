@@ -17,6 +17,22 @@ function biorthogonal_fixture(::Type{T}) where {T}
 end
 fixtures(::Type{T}) where {T} = (symplectic_fixture(T), biorthogonal_fixture(T))
 
+# A symplectic point with fewer columns than rows, and `UᵀU = [1 2; 2 6]`, with a linear loss.
+function tall_symplectic_fixture(::Type{T}) where {T}
+    (SymplecticStiefelManifold(T[1 2; 0 1; 0 1; 0 0]), T[1 0; 0 1; 2 1; 1 -1])
+end
+
+# `M⁺ = 𝕁ᵀMᵀ𝕁`, and the generator of a step along `Δ` at `U` as a dense matrix, both in `Float64`.
+function dense_adjoint(M)
+    poisson(Float64, size(M, 2))' * Float64.(M)' * poisson(Float64, size(M, 1))
+end
+function dense_generator(U, Δ)
+    u, δ = Float64.(U), Float64.(Δ)
+    S = dense_adjoint(u) * δ
+    A, H = (S - dense_adjoint(S)) / 2, δ - u * S
+    hcat(u, H) * vcat(A * dense_adjoint(u) - dense_adjoint(H), dense_adjoint(u))
+end
+
 # Seeded points of a stored size, drawn in `Float64` and rounded.
 function symplectic_draw(rng, T, N, n)
     SymplecticStiefelManifold(T.(conditioned_point(rng, Float64, N, n).A))

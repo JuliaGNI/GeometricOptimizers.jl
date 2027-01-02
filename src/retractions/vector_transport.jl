@@ -6,6 +6,10 @@ tangent space at ``Y_\mathrm{new}``, the retraction of a step ``\Delta`` at ``Y`
 retraction in [`transport!`](@ref), and the `retraction` of [`GeometricOptimizers.Ambient`](@ref) in
 the solve core. See [`ProjectionTransport`](@ref), [`RotationTransport`](@ref) and
 [`DifferentiatedCayleyTransport`](@ref).
+
+In the solve core the three also run on the [`SymplecticStiefelManifold`](@ref), with the forms of
+[The Symplectic Step without a Section](@ref). There none of them preserves the metric in general.
+[`transport!`](@ref) does not take a point of that manifold.
 """
 abstract type AbstractVectorTransport end
 
@@ -20,7 +24,9 @@ The transport by orthogonal projection onto the tangent space at ``Y_\mathrm{new
 \Xi_\mathrm{out} = \Xi - Y_\mathrm{new}(Y_\mathrm{new}^T\Xi) \quad\text{(Grassmann)}.
 ```
 
-It reads neither ``Y`` nor ``\Delta``.
+It reads neither ``Y`` nor ``\Delta``. On the [`SymplecticStiefelManifold`](@ref), in the solve core, it is
+``\Xi - \frac{1}{2}Y_\mathrm{new}(S + S^+)`` with ``S = Y_\mathrm{new}^+\Xi`` and the symplectic adjoint
+``M^+ = \mathbb{J}^TM^T\mathbb{J}``. That is a projection onto the tangent space and not an orthogonal one.
 """
 struct ProjectionTransport <: AbstractVectorTransport end
 
@@ -56,7 +62,9 @@ In the solve core it stands for the group element of the step that
 ```
 
 which carries the tangent space at ``Y`` to that at ``\exp(W(\Delta))Y`` and preserves both metrics.
-It reuses the ``\mathfrak{A}(VU)`` of the step and needs no solve. [`transport!`](@ref) always
+It reuses the ``\mathfrak{A}(VU)`` of the step and needs no solve. On the
+[`SymplecticStiefelManifold`](@ref) the group element is symplectic and in general not orthogonal:
+the result is tangent and matches the lift transport, and its norm can change. [`transport!`](@ref) always
 applies ``\mathrm{Cay}(W(\Delta))``.
 """
 struct RotationTransport <: AbstractVectorTransport end
@@ -171,9 +179,8 @@ function _transport!(Ξ_out, Y_new::Union{StiefelManifold{T}, GrassmannManifold{
     _rotation_transport!(Ξ_out, ws, F, Ξ)
 end
 
-function _differentiated_cayley_transport!(Ξ_out::AbstractMatrix,
-        Y::Union{StiefelManifold{T}, GrassmannManifold{T}}, Ξ::AbstractMatrix,
-        ws::DirectCayleyWorkspace{T}, F) where {T}
+function _differentiated_cayley_transport!(Ξ_out::AbstractMatrix, Y::AmbientManifold{T},
+        Ξ::AbstractMatrix, ws::DirectCayleyWorkspace{T}, F) where {T}
     _cayley_factors!(ws.U_Ξ, ws.Vᵗ_Ξ, ws.YᵀX, ws.A, Y, Ξ)
     # `M₂ₖ⁻¹(VU_Ξ)`
     mul!(ws.VU_Ξ, ws.Vᵗ', ws.U_Ξ)
