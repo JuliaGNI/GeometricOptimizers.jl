@@ -41,9 +41,9 @@ the same iterates.
 
 The method reads the Hessian through products alone. They come from the keyword `hvp` of the
 [`OptimizationProblem`](@ref), or from a difference of two gradients,
-``(\nabla{}f(x + hd) - \nabla{}f(x))/h`` with ``\|d\| = 1`` and ``h = \sqrt\varepsilon(1 + \|x\|)``. A
-difference costs one gradient, and one value more where `value_and_gradient` is the only gradient. The
-keyword `hessian` is ignored, and no Hessian is assembled.
+``(\nabla{}f(x + hd) - \nabla{}f(x))/h`` with ``h = \sqrt\varepsilon(1 + \|x\|)/\|d\|``, where
+``\|d\| = 1`` without a preconditioner. A difference costs one gradient, and one value more where
+`value_and_gradient` is the only gradient. The keyword `hessian` is ignored, and no Hessian is assembled.
 
 On a manifold `hvp` writes the derivative of the *Euclidean* gradient along a tangent matrix, and a
 difference runs along the retraction. The method adds the curvature term of the metric to both, so `hvp` does
@@ -144,10 +144,10 @@ end
     TrustRegionState
 
 The state of [`RiemannianTrustRegion`](@ref) on the solve core. Only `radius` passes from one step to the
-next; the other fields are scratch. They are the residual `r` of the inner iteration, its unit direction `d`
-and the product `Hd` in the representation of the method, the direction `Ξ` and the product `D` as plain
-arrays, and the matrices `small` of the curvature term. `Ξ` and `D` are `nothing` on a plain array, whose
-representation is the array itself.
+next; the other fields are scratch. They are the residual `r` of the inner iteration, its direction `d` of
+norm 1 (in the norm of `P` with a preconditioner `P`) and the product `Hd` in the representation of the
+method, the direction `Ξ` and the product `D` as plain arrays, and the matrices `small` of the curvature
+term. `Ξ` and `D` are `nothing` on a plain array, whose representation is the array itself.
 """
 mutable struct TrustRegionState{T <: AbstractFloat, V, A, S}
     radius::T
