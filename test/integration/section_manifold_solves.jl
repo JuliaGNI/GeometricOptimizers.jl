@@ -458,6 +458,49 @@ end
     @test taken > 0
 end
 
+@testset "An overflowing `stepnorm` returns `NONFINITE`, $T" for T in REAL_ELTYPES
+    # A two-step momentum run where step 1 has a finite gradient and step norm, while step 2 has a finite
+    # trial point, value and gradient norm, and an overflowing `stepnorm = α * riemannian_norm(...)`.
+    M = floatmax(T)
+    η = T === Float32 ? T(1.0f-38) : T(1e-308)
+    p = T[T(0.45) * M, T(0.45) * M]
+    prob = OptimizationProblem(
+        (x, q) -> zero(eltype(x)); gradient = (g, x, q) -> (g .= q; nothing))
+    solver = init(
+        prob, zeros(T, 2), MomentumMethod(; α = T(0.9), linesearch = Static(η)), p;
+        max_iterations = 2)
+    s1 = step!!(solver)
+    x1 = copy(solver.state.x)
+    s2 = step!!(solver)
+    @test s1.code === MAXITERS && s1.iterations == 1 && isfinite(s1.stepnorm) &&
+          s1.stepnorm > 0
+    @test s2.code === NONFINITE && s2.iterations == 1 && s2.stepnorm == s1.stepnorm
+    @test solver.state.x == x1
+
+    opt = TrainingOptimizer(
+        prob, zeros(T, 2), MomentumMethod(; α = T(0.9)), p; step_size = η)
+    t1 = step!!(opt, p)
+    xt1 = copy(opt.solver.state.x)
+    t2 = step!!(opt, p)
+    @test t1.code === MAXITERS && t1.iterations == 1 && isfinite(t1.stepnorm) &&
+          t1.stepnorm > 0
+    @test t2.code === NONFINITE && t2.iterations == 1 && t2.stepnorm == t1.stepnorm
+    @test opt.solver.state.x == xt1
+
+    # At a symplectic point with singular value near `1/√floatmax(T)`, the scaled norm stays finite so
+    # both `solve` and `TrainingOptimizer` report a finite `stepnorm`.
+    s = T === Float32 ? T(1.5f19) : T(1e154)
+    U = SymplecticStiefelManifold(T[s 0; 0 0; 0 inv(s); 0 0])
+    G = T[0 0; inv(s) T(1e-6); 0 0; 0 T(1e-6)]
+    α_sol = T === Float32 ? T(1.0f-10) : T(1e-160)
+    _, st_sol = solve(LINEAR, U, Adam(; linesearch = Static(α_sol)), G;
+        max_iterations = 1, rng = Xoshiro(1))
+    @test st_sol.code === MAXITERS && st_sol.iterations == 1 && isfinite(st_sol.stepnorm)
+    tr_opt = TrainingOptimizer(LINEAR, U, Adam(), G; step_size = T(1e-10), rng = Xoshiro(1))
+    st_tr = step!!(tr_opt, G)
+    @test st_tr.code === MAXITERS && st_tr.iterations == 1 && isfinite(st_tr.stepnorm)
+end
+
 @testset "Automatic gradients differentiate the stored matrix, $T" for T in REAL_ELTYPES
     rng = Xoshiro(64)
     for Y in (symplectic_draw(rng, T, 6, 2), biorthogonal_draw(rng, T, 3, 4))

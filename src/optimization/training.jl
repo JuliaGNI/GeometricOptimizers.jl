@@ -308,11 +308,11 @@ zero gradient, because the loop has no stop test. Where the value, the gradient 
 finite, the code is `NONFINITE`, and the iterate, the state of the method, `iterations` and the epoch stay
 as they were; the next batch continues from there. The same holds for a new point on a
 [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) whose
-[`GeometricOptimizers.drift`](@ref) is 1 or more, for a gradient or a step whose
-[`GeometricOptimizers.riemannian_norm`](@ref) is `NaN`, and for a search whose slope or last trial is not
-finite. They also stay where the objective throws. In a status with the code `NONFINITE`, `stepnorm`
-is that of the last step taken (or zero after [`GeometricOptimizers.import_state!!`](@ref) until the
-next accepted step), and `drift` that of the iterate.
+[`GeometricOptimizers.drift`](@ref) is 1 or more, for a gradient or a step whose norm is not finite, and
+for a search whose slope or last trial is not finite. They also stay where the objective throws. In a
+status with the code `NONFINITE`, `stepnorm` is that of the last step taken (or zero after
+[`GeometricOptimizers.import_state!!`](@ref) until the next accepted step), and `drift` that of the
+iterate.
 
 An `epoch` below 1, a schedule that gives no finite nonnegative number, and a `p` of another type than
 that of the constructor raise an `ArgumentError` before the evaluation. The caller may edit the iterate
@@ -342,13 +342,13 @@ function step!!(opt::TrainingSolver, p, epoch::Union{Nothing, Integer} = nothing
 end
 
 # Move `state` by `α` along its direction, or return `NONFINITE` and leave it where `_finite_point`
-# refuses the new point or the norm of the step is `NaN`.
+# refuses the new point or the norm of the step is not finite.
 function _move!!(state, method, α)
     (; geo, pt, prev_pt, ξ) = state
     state.y, step = retract!!(state.y, geo, pt, ξ, α)
     _finite_point(geo, state.y) || return NONFINITE
     stepnorm = α * riemannian_norm(geo, pt, ξ)
-    isnan(stepnorm) && return NONFINITE
+    isfinite(stepnorm) || return NONFINITE
     state.stepnorm = stepnorm
     copy_point!!(prev_pt, geo, pt)
     copy_point!!(pt, geo, state.y)

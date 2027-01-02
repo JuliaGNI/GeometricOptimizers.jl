@@ -143,8 +143,8 @@ more than the one gradient at the iterate that a training step evaluates.
 [The symplectic Stiefel and the biorthogonal manifold](@ref) has the limits that hold there. The loop
 does not retry a momentum that ascends: a fixed or a scheduled step size and [`StochasticPolyak`](@ref) take
 the step, and [`StochasticArmijo`](@ref) takes one of length 0. A step to a point with a drift of 1
-or more is not taken, and its code is `NONFINITE`. The same holds where the norm of the gradient
-or of the step in the symplectic metric is `NaN`, at an ill-conditioned point.
+or more is not taken, and its code is `NONFINITE`. The same holds where the norm of the gradient or of the
+step is not finite, such as in the symplectic metric at an ill-conditioned point.
 
 ## Packed leaves
 
