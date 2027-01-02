@@ -19,6 +19,7 @@ end
 
 """
     init(prob::OptimizationProblem, x₀, method, p = nothing;
+        preconditioner = nothing, gradient_norm = nothing,
         options = nothing, rng = Random.default_rng(), kwargs...)
 
 Prepare an [`GeometricOptimizers.OptimizationSolver`](@ref) for the minimisation of `prob` from `x₀` with
@@ -37,15 +38,32 @@ perturbing `Random.default_rng()`. The stop tests are `options`, an
 [`GeometricOptimizers.OptimizationOptions`](@ref) in the element type of `x₀`, or the keywords of its
 constructor, not both. The numbers of `method` are converted to that element type.
 
+Two keywords need a plain `AbstractArray` start, and any other raises an `ArgumentError`:
+
+- `preconditioner`: an object `P` that approximates the Hessian, for the method [`LBFGS`](@ref) alone. It
+  has a method `LinearAlgebra.ldiv!(r, P, q)`, which writes ``P^{-1}q`` into `r`, for arrays of the
+  shape of `x₀`. `P` is symmetric positive definite. The solver cannot check that in full: a step at which
+  it finds a product ``q^TP^{-1}q`` that is not positive goes along the negative gradient, and
+  `preconditioner_failures` of the status counts it. `P` is not copied.
+  [`GeometricOptimizers.refresh!`](@ref) can change it at each step.
+- `gradient_norm`: a function of the gradient that replaces its Euclidean norm in the gradient test, in
+  the reference value of that test and in `gnorm` of the status. It does not change its argument. A
+  negative value raises an `ArgumentError`, and one that is not finite gives `NONFINITE`.
+
 `solve!(solver)` runs the solve, and [`GeometricOptimizers.step!!`](@ref) takes one step of it.
 """
 function init(
         prob::OptimizationProblem, x₀, method, p = nothing;
+        preconditioner = nothing, gradient_norm = nothing,
         options = nothing, rng::AbstractRNG = Random.default_rng(), kwargs...)
     check_start(prob, x₀)
     T = _leaf_eltype(x₀)
     core = core_method(T, method)
     _check_method_start(core, x₀)
+    _check_preconditioner(preconditioner, core, x₀)
+    gradient_norm === nothing || _is_plain_array(x₀) ||
+        throw(ArgumentError(
+            "`gradient_norm` needs a plain array start, not a $(nameof(typeof(x₀)))"))
     opts = _solve_options(T, options; kwargs...)
     name = _section_manifold_name(x₀)
     if name !== nothing && opts.reorthonormalize_every > 0
@@ -56,12 +74,14 @@ function init(
     pt = point(geo, x₀, rng)
     x = _point_view(geo, pt)
     ms = init_method_state(core, geo, pt)
-    OptimizationSolver(
-        prob, core, opts, OptimizationState(geo, pt, prepare_gradient(prob, x, p), ms), p, rng)
+    state = OptimizationState(
+        geo, pt, prepare_gradient(prob, x, p), ms; preconditioner, gradient_norm)
+    OptimizationSolver(prob, core, opts, state, p, rng)
 end
 
 """
     solve(prob::OptimizationProblem, x₀, method, p = nothing;
+        preconditioner = nothing, gradient_norm = nothing,
         options = nothing, rng = Random.default_rng(), kwargs...)
 
 Minimise `prob` from `x₀` and return `(x, status)`, where `status` is an
@@ -99,6 +119,7 @@ function _solve_loop!(solver::OptimizationSolver; refresh::Bool)
     (; state, method, options) = solver
     state.iterations = state.f_calls = state.g_calls = state.hvp_calls = 0
     state.linesearch_failures = 0
+    _reset_preconditioner!(state.preconditioner)
     state.stepnorm = zero(state.stepnorm)
     reset_method!!(state, method)
     evaluate!!(solver; refresh)
@@ -309,6 +330,7 @@ function step!!(solver::OptimizationSolver)
     state.held || evaluate!!(solver; refresh = false)
     _is_finite(state) || return current_status(solver, NONFINITE)
     f = state.f
+    _refresh_preconditioner!(state.preconditioner, state.x, solver.p)
     direction!!(state, method)
     clear_trials!!(state)
     m = options.reorthonormalize_every
@@ -350,7 +372,7 @@ function evaluate!!(solver::OptimizationSolver; refresh::Bool = true)
     state.held = false
     (refresh || state.needs_refresh) && _refresh_iterate!!(solver)
     state.f = both_at!!(state.g, state, prob, state.x, p)
-    state.gnorm = _riemannian_gradient_norm(state.geo, state.pt, state.g)
+    state.gnorm = _stop_norm(state, state.pt, state.g)
     state.measure = state.reference = state.smallest = stationarity(state, method)
     state.stalls = 0
     state.held = true
@@ -390,5 +412,6 @@ function current_status(solver::OptimizationSolver, code)
            code !== SUCCESS ? code :
            state.stalls ≥ options.max_stalls ? STALLED : MAXITERS
     OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,
-        state.hvp_calls, state.linesearch_failures, state.f, state.measure, state.stepnorm, d)
+        state.hvp_calls, state.linesearch_failures, _preconditioner_failures(state.preconditioner),
+        state.f, state.measure, state.stepnorm, d)
 end

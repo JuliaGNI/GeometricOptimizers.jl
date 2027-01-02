@@ -40,12 +40,13 @@ what the functions read passes `p` to [`GeometricOptimizers.step!!`](@ref).
 
 # Which function a solve calls
 
-A line search asks for a value, for a slope, or for both at a trial. A value alone comes from `f`, and
-a gradient alone from `gradient` where the problem has one. `value_and_gradient` serves every request
-for both, and also a request for a gradient alone where it is the only gradient. In that last case the
-value comes with the gradient: a search that asks for values only, such as `Backtracking` of
-GeometricSolvers, then receives the value at the accepted step twice, once from `f` and once from
-`value_and_gradient`. With `gradient` beside `value_and_gradient` it receives that value once.
+A line search asks for a value, for a slope, or for both at a trial. A slope needs the value too, because
+it counts only where the value is finite. A value alone comes from `f`, and a gradient alone from
+`gradient` where the problem has one. `value_and_gradient` serves every request for both, and also a
+request for a gradient alone where it is the only gradient. In that last case the value comes with the
+gradient: a search that asks for values only, such as `Backtracking` of GeometricSolvers, then receives
+the value at the accepted step twice, once from `f` and once from `value_and_gradient`. With `gradient`
+beside `value_and_gradient` it receives that value once.
 
 Each step of `Newton` calls `hessian` once, at its iterate and with the parameters of the step. With
 `hessian` and a gradient from functions alone, no dual number reaches `f`.

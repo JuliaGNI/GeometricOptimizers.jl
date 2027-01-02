@@ -394,6 +394,11 @@ curvature test, the restart and a change of the iterate or of the parameters fol
 [`BFGS`](@ref), with an empty memory in place of ``Q = I``. Where the direction does not descend, the
 step uses the negative gradient and the memory stays.
 
+The keyword `preconditioner` of [`init`](@ref CommonSolve.init) and `solve` gives a symmetric positive
+definite ``P`` for ``M``, on a plain array. Then ``\theta = \delta^T\gamma/(\gamma^TP^{-1}\gamma)`` with
+`initial = :scaled`, and the first step is ``-P^{-1}\nabla{}f``. ``P`` belongs to the solve and not to the
+method.
+
 With `Ambient`, each accepted step transports the stored pairs to the new point. Two more rules hold
 for a transport that changes the inner product, such as [`ProjectionTransport`](@ref):
 

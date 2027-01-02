@@ -176,7 +176,7 @@ end
     # (the trial before the step, the value that the caller gives, the values that the step evaluates)
     for (trial, given, evaluated) in ((nothing, false, 1), (nothing, true, 0),
         (GeometricSolvers.φ, false, 0), (GeometricSolvers.φ, true, 0),
-        (GeometricSolvers.φ′, false, 1), (GeometricSolvers.φ′, true, 0))
+        (GeometricSolvers.φ′, false, 0), (GeometricSolvers.φ′, true, 0))
         solver = init(prob, T[2, 4], GradientMethod())
         GeometricOptimizers.evaluate!!(solver)
         state = solver.state
@@ -207,7 +207,7 @@ end
         (((φφ′, 0.75), (φφ′, 1.25), (φφ′, 0.5)), 1.25),
     # a trial with a gradient, after a lower value without one
         (((φφ′, 0.75), (φ, 1.0), (φ, 0.5)), 0.75),
-    # a trial with a value and gradient, after a slope-only trial whose record holds a stale value
+    # the lowest value, after a slope trial with a higher one
         (((φφ′, 0.75), (GeometricSolvers.φ′, 0.25), (φ, 0.5)), 0.75))
         c = CountedFunctions(x -> sum(abs2, x) / 2, copy)
         prob = OptimizationProblem(value(c); gradient = gradient(c),
@@ -277,24 +277,29 @@ end
         @test φ(line, T(again)) === results[findfirst(==(again), trials)]
         @test (state.f_calls, state.g_calls) == calls
     end
-    # A `φ′` trial on a `value_and_gradient`-only problem can record a non-finite value beside a
-    # finite negative slope; a later finite `φφ′` trial replaces it as `best`.
-    mixed = OptimizationProblem(descent;
-        value_and_gradient = (g, x, p) -> (g[1] = -one(T); descent(x, p)))
-    solver = init(mixed, T[0], GradientMethod())
-    GeometricOptimizers.evaluate!!(solver)
-    state = solver.state
-    GeometricOptimizers.direction!!(state, solver.method)
-    line = GeometricOptimizers.ObjectiveLine(state, mixed, nothing)
-    @test GeometricSolvers.φ′(line, T(2)) === -one(T)
-    @test GeometricSolvers.φ′(line, T(3)) === -one(T)
-    @test state.best.has_f && !isfinite(state.best.f)
-    finite_res = GeometricSolvers.φφ′(line, T(0.5))
-    @test all(isfinite, finite_res)
-    @test all(isfinite, GeometricSolvers.φφ′(line, T(0.75)))
-    calls = (state.f_calls, state.g_calls)
-    @test GeometricSolvers.φφ′(line, T(0.5)) === finite_res
-    @test (state.f_calls, state.g_calls) == calls
+    # The slope is `NaN` where the value is not finite, also where the gradient is finite there. Without a
+    # combined function the gradient is not called there, and with one each trial is one combined call.
+    gradient!(g, x, p) = (g[1] = -one(T); nothing)
+    both!(g, x, p) = (gradient!(g, x, p); descent(x, p))
+    for (kw, called) in (((; gradient = gradient!), 1),
+        ((; value_and_gradient = both!), 3),
+        ((; gradient = gradient!, value_and_gradient = both!), 3))
+        prob = OptimizationProblem(descent; kw...)
+        solver = init(prob, T[0], GradientMethod())
+        GeometricOptimizers.evaluate!!(solver)
+        state = solver.state
+        GeometricOptimizers.direction!!(state, solver.method)
+        line = GeometricOptimizers.ObjectiveLine(state, prob, nothing)
+        calls = (state.f_calls, state.g_calls)
+        slopes = [GeometricSolvers.φ′(line, T(α)) for α in (0.5, 2, 3, 0.5)]
+        @test slopes isa Vector{T} && isequal(slopes, T[-1, NaN, NaN, -1])
+        @test (state.f_calls, state.g_calls) == calls .+ (3, called)
+        # a trial whose value a search has read already
+        @test GeometricSolvers.φ(line, T(4)) === T(Inf)
+        calls = (state.f_calls, state.g_calls)
+        @test GeometricSolvers.φ′(line, T(4)) === T(NaN)
+        @test (state.f_calls, state.g_calls) == calls
+    end
 end
 
 # A vector on which a step `α` along `ξ` reaches `x + 2αξ`.
