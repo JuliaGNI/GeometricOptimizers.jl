@@ -1,5 +1,5 @@
-# `OptimizationProblem`, its options and its status: the forms of a gradient and of a Hessian, the kernel
-# types, and the starts that need a gradient.
+# `OptimizationProblem`, its options and its status: the forms of a gradient, of a Hessian and of its
+# product with a vector, the kernel types, and the starts that need a gradient.
 
 using ADTypes: AutoForwardDiff, AutoZygote
 using GeometricOptimizers
@@ -87,6 +87,35 @@ end
     end
 end
 
+@testset "The form of a Hessian-vector product" begin
+    hvp!(Hv, x, v, p) = error("a method that needs no product evaluates it")
+    given = OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!, hvp = hvp!)
+    @test given.hvp === hvp!
+    @test OptimizationProblem(rosenbrock).hvp === nothing
+    @test OptimizationProblem(rosenbrock; hvp = nothing).hvp === nothing
+    # an `hvp` is no source of the gradient, and no `hessian`
+    automatic = OptimizationProblem(rosenbrock; hvp = hvp!)
+    @test automatic.gradient === AutoForwardDiff()
+    @test automatic.hessian === nothing
+    for backend in (AutoForwardDiff(), AutoZygote())
+        @test_throws r"^ArgumentError: `hvp` is a callable `hvp\(Hv, x, v, p\)` or `nothing`" OptimizationProblem(
+            rosenbrock; hvp = backend)
+    end
+    # the methods that need no product ignore it, and count none
+    reference = OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!)
+    for T in REAL_ELTYPES
+        x = iterates(given, T)
+        @test x isa Vector{Vector{T}} && x == iterates(reference, T)
+        for method in (GradientMethod(), MomentumMethod(), Adam(), ScalarMomentAdam(), BFGS(),
+            DFP(), LBFGS(), Newton())
+            x, status = solve(given, T[-1.2, 1], method; max_iterations = 20)
+            y, expected = solve(reference, T[-1.2, 1], method; max_iterations = 20)
+            @test x isa Vector{T} && x == y && x != T[-1.2, 1]
+            @test status === expected && status.hvp_calls == 0
+        end
+    end
+end
+
 @testset "The value is converted to the element type of the iterate, $T" for T in REAL_ELTYPES
     wide(x, p) = rosenbrock(Float64.(x), p)
     @test wide(T[1, 2], nothing) isa Float64
@@ -125,6 +154,7 @@ end
     @test isbits(OptimizationProblem(rosenbrock; gradient = rosenbrock_gradient!))
     @test isbits(OptimizationProblem(rosenbrock; value_and_gradient = rosenbrock_combined!))
     @test isbits(OptimizationProblem(rosenbrock; hessian = (H, x, p) -> fill!(H, 0)))
+    @test isbits(OptimizationProblem(rosenbrock; hvp = (Hv, x, v, p) -> fill!(Hv, 0)))
     @test isbits(Lift())
     @test isbits(Lift(; retraction = Geodesic()))
     @test isbits(Ambient())
