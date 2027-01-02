@@ -1,5 +1,5 @@
-# The methods and the parameter tree for the tests of `Ambient` on `SymplecticStiefelManifold`.
-# `symplectic_points.jl` and `section_fixtures.jl` are included before it.
+# The methods, a point with a small singular value and the parameter tree for the tests of `Ambient` on
+# `SymplecticStiefelManifold`. `symplectic_points.jl` and `section_fixtures.jl` are included before it.
 
 using GeometricOptimizers
 using GeometricOptimizers.GeometricSolvers: Static

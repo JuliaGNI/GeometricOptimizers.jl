@@ -1019,7 +1019,8 @@ where `step` holds the factors read by [`GeometricOptimizers.transport!!`](@ref)
 and remains valid until the next `retract!!` call on the same `geo`.
 
 On a manifold, every entry of `y` is `NaN` where `x`, `α * ξ` or the matrix of its retraction is not
-finite, and where the [`Cayley`](@ref) transform has a pole.
+finite, and where the [`Cayley`](@ref) transform has a pole. In [`GeometricOptimizers.Ambient`](@ref)
+the same holds where the product for the new point overflows in any entry.
 """
 function retract!!(y::AbstractArray, ::EuclideanGeometry, x::AbstractArray, ξ, α)
     y .= x .+ α .* ξ
