@@ -248,26 +248,21 @@ end
 @testset "a trial that is not finite, $T" for T in REAL_ELTYPES
     barrier = OptimizationProblem((x, p) -> x[1] > 0 ? x[1] - log(x[1]) : p;
         gradient = (g, x, p) -> (g .= 1 .- 1 ./ x; nothing))
-    for v in (T(Inf), T(NaN))
+    for v in (T(Inf), -T(Inf), T(NaN))
         opt = build(barrier, T[3], v, SA(; α_max = 10))
         status = step!!(opt, v)
         @test 0 < only(iterate(opt)) < 3
         @test status.f_calls == 3 && status.code === MAXITERS
         @test status.linesearch_failures == 0
     end
-    opt = build(barrier, T[3], -T(Inf), SA(; α_max = 10))
-    status = step!!(opt, -T(Inf), 2)
-    @test status.code === NONFINITE && iterate(opt) == T[3]
-    @test status.iterations == 0 && epoch_number(opt) == 0 &&
-          status.linesearch_failures == 1
 
     # every trial is `NaN`, and the next search starts at `α_max` again
     only_start = OptimizationProblem((x, p) -> x[1] == 0 ? one(p) : p;
         gradient = (g, x, p) -> (g .= 1; nothing))
     opt = build(only_start, zeros(T, 1), one(T), SA(; α_max = 1))
-    status = step!!(opt, T(NaN))
+    status = step!!(opt, T(NaN), 2)
     @test status.code === NONFINITE && status.iterations == 0 && iterate(opt) == T[0]
-    @test status.linesearch_failures == 1
+    @test epoch_number(opt) == 0 && status.linesearch_failures == 1
     values = status.f_calls
     status = step!!(opt, zero(T))
     @test status.code === MAXITERS && status.iterations == 1
