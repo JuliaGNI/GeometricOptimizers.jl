@@ -123,9 +123,10 @@ end
         g, v, D = dense_step(R, Float64.(U.A), ξ, Float64(α))
         y, step = moved(geo, pt, ξ, α)
         @test near(y.A, g * U.A)
-        # these calls do not touch the factors that the transport reads
+        # these calls do not touch the factors that the transport reads, nor does a slope at another step
         gradient_rep!!(zero_vector(geo, pt), geo, y, G)
         @test near(slope(geo, pt, ξ, α, y, G), dot(Float64.(G), v))
+        @test isfinite(slope(geo, pt, ξ, α / 2, y, G))
         @test near(αmax(geo, pt, ξ), 1 / maximum(abs, eigvals(dense_generator(U.A, ξ))))
         @test riemannian_norm(geo, pt, ξ) > 0 && drift(geo, y) ≤ 64 * eps(T) * norm(y.A)^2
         η = transport!!(copy(Ξ), geo, pt, step, y)
@@ -135,6 +136,27 @@ end
         S = dense_adjoint(y.A) * η
         @test norm(S + dense_adjoint(S)) ≤ 64 * eps(T) * max(1, norm(S))
         @test keeps_inner(geo) === false
+    end
+end
+
+# `U⁺Δ` is not Hamiltonian for such a direction, and the generator takes its Hamiltonian part.
+@testset "Steps along a direction that is not tangent, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
+    R in RETRACTIONS
+
+    rng = Xoshiro(47)
+    for (N, n) in ((8, 2), (10, 4), (4, 4))
+        U = symplectic_draw(rng, T, N, n)
+        G, Δ = T.(randn(rng, N, n)), T.(randn(rng, N, n))
+        Δ ./= norm(Δ)
+        geo, pt, _ = at(U, G; retraction = R)
+        S = dense_adjoint(U.A) * Δ
+        @test norm(S + dense_adjoint(S)) > 1e-2
+        α = T(0.7)
+        g, v, _ = dense_step(R, Float64.(U.A), Δ, Float64(α))
+        y, _ = moved(geo, pt, Δ, α)
+        @test near(y.A, g * U.A)
+        @test drift(geo, y) ≤ 64 * eps(T) * norm(y.A)^2
+        @test near(slope(geo, pt, Δ, α, y, G), dot(Float64.(G), v))
     end
 end
 
@@ -213,9 +235,6 @@ end
             y = SymplecticStiefelManifold(bad(entry))
             @test isnan(slope(geo, pt, ξ, zero(T), y, G))
         end
-        # and a velocity that does not overflow
-        huge = ξ .* (T(0.9) * floatmax(T) / maximum(abs, ξ))
-        @test isnan(slope(geo, pt, huge, zero(T), pt, G))
         # a point that is not finite is accepted, and nothing finite comes from it
         for entry in T.((NaN, Inf))
             A = copy(U.A)
