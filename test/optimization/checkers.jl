@@ -671,6 +671,27 @@ end
     @test check.passed === true
 end
 
+# The curve is the geodesic of the canonical metric, so it has the order 1 in the Euclidean one.
+@testset "the geodesic step of Ambient, $T" for T in REAL_ELTYPES
+    host = frame(StiefelManifold, T)
+    prob = OptimizationProblem(t; gradient = ∇t!)
+    A, N = JLArray(Matrix(trace_A(T))), JLArray(Matrix(trace_N(T)))
+    device_prob = OptimizationProblem((Y, p) -> -sum((A * Y.A * N) .* Y.A);
+        gradient = (g, Y, p) -> (g .= -2 .* (A * Y.A * N); nothing))
+    for (metric, order) in ((CanonicalMetric(), 2), (EuclideanMetric(), 1))
+        representation = Ambient(; metric, retraction = Geodesic())
+        # `JLArray` has no `lu!`, which the Cayley step needs
+        for (Y, ξ, problem) in ((host, tangent(host), prob),
+            (StiefelManifold(JLArray(host.A)), JLArray(tangent(host)), device_prob))
+            test_order(check_gradient(problem, Y; representation, rng = Xoshiro(1)), T, 2)
+            check = check_retraction(Y, ξ; representation, rng = Xoshiro(6))
+            test_order(check.retraction, T, order)
+            test_order(check.slope, T, 2)
+            @test check.passed === true
+        end
+    end
+end
+
 # One `OrderCheck` with the given verdict.
 order_check(T, passed) = OrderCheck{T}(T[1], T[0], 1:0, T(NaN), T(1), passed)
 

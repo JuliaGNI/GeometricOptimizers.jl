@@ -347,15 +347,37 @@ end
     @test isapprox(Y.A[1], T(-0.648274); rtol = max(1e-5, 64 * eps(T)))
 end
 
-@testset "LBFGS with each transport, $T" for T in REAL_ELTYPES
+@testset "LBFGS with each retraction and transport, $T" for T in REAL_ELTYPES
     p = standard_problem("procrustes_stiefel")
-    for transport in (
-        RotationTransport(), ProjectionTransport(), DifferentiatedCayleyTransport())
-        representation = Ambient(; transport)
+    for representation in (
+        Ambient(; transport = RotationTransport()),
+        Ambient(; transport = ProjectionTransport()),
+        Ambient(; transport = DifferentiatedCayleyTransport()),
+        Ambient(; retraction = Geodesic(), transport = RotationTransport()),
+        Ambient(; retraction = Geodesic(), transport = ProjectionTransport()))
         x, status = run_solve(p.f(T), p.g(T), p.x₀(T), LBFGS(; representation))
         @test status.code === SUCCESS
         @test p.f(T)(flat_storage(x)) ≈ p.fmin(T)
     end
+    # `Ambient(; retraction = Geodesic())` agrees with `Lift(; retraction = Geodesic())` in exact
+    # arithmetic, and differs from `Cayley()` and `ProjectionTransport()`.
+    f, g, x₀ = p.f(T), p.g(T), p.x₀(T)
+    lift_geo = iterate_after(f, g, x₀,
+        LBFGS(; linesearch = fixed(0.25),
+            representation = Lift(; retraction = Geodesic())),
+        10; rng = Xoshiro(1))
+    amb_geo = iterate_after(f, g, x₀,
+        LBFGS(; linesearch = fixed(0.25),
+            representation = Ambient(; retraction = Geodesic())), 10)
+    amb_cay = iterate_after(f, g, x₀,
+        LBFGS(; linesearch = fixed(0.25), representation = Ambient()), 10)
+    amb_proj = iterate_after(f, g, x₀,
+        LBFGS(; linesearch = fixed(0.25),
+            representation = Ambient(;
+                retraction = Geodesic(), transport = ProjectionTransport())), 10)
+    @test norm(amb_geo.A - lift_geo.A) ≤ 64 * eps(T) * norm(lift_geo.A)
+    @test norm(amb_cay.A - lift_geo.A) > T(1e-2)
+    @test norm(amb_proj.A - lift_geo.A) > T(1e-2)
 end
 
 ## The curvature tests and the direction

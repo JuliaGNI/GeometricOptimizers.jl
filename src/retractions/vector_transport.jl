@@ -2,8 +2,9 @@
     AbstractVectorTransport
 
 A vector transport on the Stiefel or Grassmann manifold: it moves a vector ``\Xi`` at ``Y`` to the
-tangent space at ``Y_\mathrm{new}``, the Cayley retraction of a step ``\Delta`` at ``Y``. See
-[`transport!`](@ref), [`ProjectionTransport`](@ref), [`RotationTransport`](@ref) and
+tangent space at ``Y_\mathrm{new}``, the retraction of a step ``\Delta`` at ``Y``: the Cayley
+retraction in [`transport!`](@ref), and the `retraction` of [`GeometricOptimizers.Ambient`](@ref) in
+the solve core. See [`ProjectionTransport`](@ref), [`RotationTransport`](@ref) and
 [`DifferentiatedCayleyTransport`](@ref).
 """
 abstract type AbstractVectorTransport end
@@ -26,7 +27,8 @@ struct ProjectionTransport <: AbstractVectorTransport end
 @doc raw"""
     RotationTransport <: AbstractVectorTransport
 
-The transport by the orthogonal Cayley matrix of the step ``\Delta`` at ``Y``:
+The transport by the group element of the step ``\Delta`` at ``Y``. For the Cayley retraction it is the
+orthogonal Cayley matrix:
 
 ```math
 \Xi_\mathrm{out} = \mathrm{Cay}(W(\Delta))\Xi
@@ -44,6 +46,18 @@ the global-section lift transport, and preserves [`CanonicalMetric`](@ref) and
 [`EuclideanMetric`](@ref) on [`StiefelManifold`](@ref) as well as [`metric`](@ref) on
 [`GrassmannManifold`](@ref). It costs ``O(Mk^2)`` and reads only the size of `Y_new`. Its solve is
 the `lu!` of [`cayley_direct!`](@ref), with the same backend limit.
+
+In the solve core it stands for the group element of the step that
+[`GeometricOptimizers.Ambient`](@ref) takes: ``\mathrm{Cay}(W(\Delta))`` with
+`retraction = Cayley()`, and with `retraction = Geodesic()` the orthogonal matrix
+
+```math
+\exp(W(\Delta)) = \mathbb{I}_M + U\,\mathfrak{A}(VU)\,V,
+```
+
+which carries the tangent space at ``Y`` to that at ``\exp(W(\Delta))Y`` and preserves both metrics.
+It reuses the ``\mathfrak{A}(VU)`` of the step and needs no solve. [`transport!`](@ref) always
+applies ``\mathrm{Cay}(W(\Delta))``.
 """
 struct RotationTransport <: AbstractVectorTransport end
 
@@ -119,6 +133,17 @@ function _rotation_transport!(Ξ_out::AbstractMatrix, ws::DirectCayleyWorkspace{
     LinearAlgebra.ldiv!(F, ws.VY)
     copyto!(Ξ_out, Ξ)
     mul!(Ξ_out, ws.U, ws.VY, one(T), one(T))
+    Ξ_out
+end
+
+# Apply `exp(W(Δ)) Ξ = Ξ + U 𝔄(VU) (V Ξ)` with the matrix `𝔄X = 𝔄(VU)` of a geodesic step. Supports
+# `Ξ_out === Ξ`.
+function _rotation_transport!(Ξ_out::AbstractMatrix, ws::DirectCayleyWorkspace{T},
+        𝔄X::AbstractMatrix, Ξ::AbstractMatrix) where {T}
+    mul!(ws.VY, ws.Vᵗ', Ξ)
+    mul!(ws.D, 𝔄X, ws.VY)
+    copyto!(Ξ_out, Ξ)
+    mul!(Ξ_out, ws.U, ws.D, one(T), one(T))
     Ξ_out
 end
 

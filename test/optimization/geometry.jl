@@ -29,6 +29,25 @@ function _central_fd(f, α::T) where {T}
     (f(α + h) - f(α - h)) / (2 * h)
 end
 
+# `exp(W)` in `Float64`, with the `N × N` generator `W` of the step `Δ` at `Y`.
+function _dense_exp(Y::StiefelManifold, Δ)
+    A, D = Float64.(Y.A), Float64.(Δ)
+    exp(D * A' - A * D' + A * D' * A * A')
+end
+
+# A point, two tangent vectors and a gradient with closed forms: `exp(αW)` is the rotation about
+# `(2, -1, 2)` by the angle `3α`, `ξ` has the canonical norm 3, and `f(Y) = ⟨G₀, Y⟩` falls as
+# `-3 sin 3α` along `ξ = -grad f` of the canonical metric.
+function _rodrigues_fixture(::Type{T}) where {T}
+    (Y = StiefelManifold(T[1 0; 0 1; 0 0]), ξ = T[0 -2; 2 0; 1 2], η = T[0 -1; 1 0; 1 0],
+        G₀ = T[0 1; -1 0; -1 -2])
+end
+
+function _geodesics(::Type{T}) where {T}
+    (
+        Geodesic(), Geodesic(ScaledSquaring(T(0.25))), Geodesic(NativePade()))
+end
+
 struct _BrokenBackendVector{T} <: AbstractVector{T}
     data::Vector{T}
 end
@@ -66,10 +85,36 @@ Base.getindex(x::_NoBackendVector, i::Int) = x.data[i]
     @test_throws r"^ArgumentError: `Ambient` takes an `AbstractVectorTransport`" Ambient(;
         transport = :rotation)
 
+    # `Ambient` takes `Cayley()` with every transport, and `Geodesic` of the two scaled algorithms
+    # with the two transports that do not need a Cayley factorization.
+    @test Ambient().retraction === Cayley()
+    @test Ambient(; retraction = Cayley()) === Ambient()
+    for retraction in (Geodesic(), Geodesic(ScaledSquaring(0.25)), Geodesic(NativePade())),
+        metric in (CanonicalMetric(), EuclideanMetric())
+
+        rep = Ambient(; metric, retraction)
+        @test isbits(rep) && rep.retraction === retraction && rep.metric === metric
+        @test rep.transport === RotationTransport()
+        @test Ambient(; metric, retraction, transport = ProjectionTransport()).retraction ===
+              retraction
+        @test_throws r"^ArgumentError: `DifferentiatedCayleyTransport\(\)` .*`retraction = Cayley\(\)` only.*use `transport = RotationTransport\(\)`" Ambient(;
+            metric, retraction, transport = DifferentiatedCayleyTransport())
+    end
+    for bad in (:geodesic, 1, Geodesic, Geodesic(ProjectedSkew()), Geodesic(AugmentedPade()),
+        Geodesic(TaylorSeries()))
+        @test_throws r"^ArgumentError: `Ambient` takes `retraction = Cayley\(\)`, `Geodesic\(\)`" Ambient(;
+            retraction = bad)
+    end
+
     for T in REAL_ELTYPES
         Yg = rand(Xoshiro(11), GrassmannManifold{T}, 6, 3)
         @test_throws r"^ArgumentError: `Ambient` on `GrassmannManifold` supports `CanonicalMetric\(\)` only" geometry(
             Yg, Ambient(; metric = EuclideanMetric()))
+        # A geodesic step in `Ambient` is refused on a Grassmann point, alone and as a leaf
+        for start in (Yg, NetworkParameters((v = T[1, 2], l = (Z = Yg,))))
+            @test_throws r"^ArgumentError: `Ambient` on `GrassmannManifold` supports `retraction = Cayley\(\)` only.*use `Ambient\(\)` or `Lift\(; retraction = Geodesic\(\)\)`" geometry(
+                start, Ambient(; retraction = Geodesic()))
+        end
         # Refused manifolds/structured matrices
         Ysym = rand(Xoshiro(12), SymplecticStiefelManifold{T}, 6, 4)
         Ybio = rand(Xoshiro(13), BiorthogonalManifold{T}, 6, 4)
@@ -191,8 +236,15 @@ end
         Ambient(; metric = CanonicalMetric(), transport = DifferentiatedCayleyTransport()),
         Ambient(; metric = EuclideanMetric(), transport = RotationTransport()),
         Ambient(; metric = EuclideanMetric(), transport = ProjectionTransport()),
-        Ambient(; metric = EuclideanMetric(), transport = DifferentiatedCayleyTransport())
+        Ambient(; metric = EuclideanMetric(), transport = DifferentiatedCayleyTransport()),
+        Ambient(; transport = RotationTransport(), retraction = Geodesic()),
+        Ambient(; transport = ProjectionTransport(), retraction = Geodesic())
     )
+    # `transport` rotates by the Cayley matrix of the step, so a geodesic rotation needs `exp(W)Ξ`.
+    function reference_transport(rep, y_out, Y, Δ, Ξ)
+        rep.retraction isa Geodesic && rep.transport isa RotationTransport ?
+        T.(_dense_exp(Y, Δ) * Ξ) : transport(y_out, Y, Δ, Ξ, rep.transport)
+    end
     reps_for(::Type{GrassmannManifold}) = (
         Lift(; retraction = Cayley()),
         Lift(; retraction = Geodesic()),
@@ -301,7 +353,7 @@ end
                         @test isapprox(inner(geo, y_pt, ξ_t, η_t), inner(geo, pt1, ξ, η);
                             rtol = 100 * eps(T), atol = 100 * eps(T))
                     elseif rep isa Ambient
-                        ref_t = transport(y_out, Y, α .* ξ_dir, η, rep.transport)
+                        ref_t = reference_transport(rep, y_out, Y, α .* ξ_dir, η)
                         @test norm(η_t - ref_t) ≤ 100 * eps(T) * max(one(T), norm(ref_t))
                     end
                 end
@@ -315,7 +367,7 @@ end
                     η_late = copy!!(zero_vector(geo, pt1), geo, η)
                     transport!!(η_late, geo, pt1, step, y_pt)
                     η_ref = copy!!(zero_vector(geo, pt1), geo, η)
-                    ref_t = transport(y_out, Y, α .* ξ_dir, η_ref, rep.transport)
+                    ref_t = reference_transport(rep, y_out, Y, α .* ξ_dir, η_ref)
                     @test norm(η_late - η_imm) ≤ 100 * eps(T) * max(one(T), norm(η_imm))
                     @test norm(η_late - ref_t) ≤ 100 * eps(T) * max(one(T), norm(ref_t))
                     if keeps_inner(geo)
@@ -338,7 +390,7 @@ end
             end
 
             # αmax on finite, zero and non-finite directions
-            longest = rep isa Lift && rep.retraction isa Geodesic ? π / 2 : 2π
+            longest = rep.retraction isa Geodesic ? π / 2 : 2π
             @test αmax(geo, pt1, ξ_dir)≈T(longest) / riemannian_norm(geo, pt1, ξ_dir) rtol=8 *
                                                                                            eps(T)
             @test αmax(geo, pt1, zero_vector(geo, pt1)) === T(Inf)
@@ -1201,4 +1253,204 @@ end
                                                                                           eps(T)
     d_jl_drift_huge = drift(geo_jl, StiefelManifold(huge .* Y_jl.A))
     @test isinf(d_jl_drift_huge) && d_jl_drift_huge > zero(T)
+end
+
+@testset "Geodesic step in Ambient: closed forms, $T" for T in REAL_ELTYPES
+    (; Y, ξ, η) = _rodrigues_fixture(T)
+    near(a, b) = eltype(a) === T && norm(a - b) ≤ 64 * eps(T) * max(one(T), T(norm(b)))
+    # `point(α)` and `transport(α)` of the fixture, at the three angles `3α` with rational values
+    points = (T(π) / 6 => T[4 -8; 4 1; 7 4] ./ 9, T(π) / 3 => T[-1 -4; -4 -7; 8 -4] ./ 9,
+        2 * T(π) / 3 => T[1 0; 0 1; 0 0])
+    η_rotated = T[-7 -4; -7 -4; 8 -7] ./ 9
+
+    for metric in (CanonicalMetric(), EuclideanMetric()), retraction in _geodesics(T)
+
+        geo = geometry(Y, Ambient(; metric, retraction))
+        pt = point(geo, Y)
+        y = point(geo, Y)
+        for (α, expected) in points
+            @test first(retract!!(y, geo, pt, ξ, α)) === y
+            @test near(y.A, expected)
+        end
+        retract!!(y, geo, pt, ξ, zero(T))
+        @test y.A == Y.A
+        # the length of `αξ` counts, not that of `ξ`
+        for s in (T(3e-8), T(3e8))
+            retract!!(y, geo, pt, s .* ξ, T(π) / 6 / s)
+            @test near(y.A, last(first(points)))
+        end
+        # the output may be the input
+        y_alias = point(geo, Y)
+        retract!!(y_alias, geo, y_alias, ξ, T(π) / 6)
+        @test near(y_alias.A, last(first(points)))
+
+        _, step = retract!!(y, geo, pt, ξ, T(π) / 6)
+        @test near(transport!!(copy(η), geo, pt, step, y), η_rotated)
+        # `slope` and `inner` between the step and its transport leave the step as it is
+        G = T[1 0; 0 0; 0 0]
+        # and the slope is the one at its own `α`, zero here, not at the `α` of the step
+        @test abs(slope(geo, pt, ξ, T(π) / 3, StiefelManifold(copy(last(points[2]))), G)) ≤
+              64 * eps(T) * 3
+        inner(geo, y, ξ, η)
+        @test near(transport!!(copy(η), geo, pt, step, y), η_rotated)
+
+        for (α, expected) in (T(π) / 6 => T(-5) / 3, T(π) / 3 => zero(T))
+            retract!!(y, geo, pt, ξ, α)
+            sl = slope(geo, pt, ξ, α, y, G)
+            @test sl isa T && abs(sl - expected) ≤ 64 * eps(T) * 3
+        end
+    end
+
+    # `n = 1` has no `A`, and `n = N` no `K`
+    for retraction in _geodesics(T)
+        rep = Ambient(; retraction)
+        e₁ = StiefelManifold(T[1; 0; 0;;])
+        y₁ = StiefelManifold(zeros(T, 3, 1))
+        retract!!(y₁, geometry(e₁, rep), e₁, T[0; 3; 4;;], T(0.2))
+        @test near(y₁.A, T[cos(1); 0.6 * sin(1); 0.8 * sin(1);;])
+        I₂ = StiefelManifold(T[1 0; 0 1])
+        y₂ = StiefelManifold(zeros(T, 2, 2))
+        retract!!(y₂, geometry(I₂, rep), I₂, T[0 -1; 1 0], T(0.5))
+        @test near(y₂.A, T[cos(0.5) -sin(0.5); sin(0.5) cos(0.5)])
+    end
+end
+
+@testset "Geodesic step in Ambient against the dense exponential, $T" for T in REAL_ELTYPES
+    for (N, n) in ((6, 3), (5, 5), (40, 6)), seed in 1:3
+
+        rng = Xoshiro(140 + seed)
+        Y = rand(rng, StiefelManifold{T}, N, n)
+        for retraction in (Geodesic(), Geodesic(NativePade())), s in (0.1, 1, 2π)
+
+            geo = geometry(Y, Ambient(; retraction))
+            pt = point(geo, Y)
+            ξ = gradient_rep!!(zero_vector(geo, pt), geo, pt, T.(randn(rng, N, n)))
+            η = gradient_rep!!(zero_vector(geo, pt), geo, pt, T.(randn(rng, N, n)))
+            scale!!(ξ, geo, T(s) / riemannian_norm(geo, pt, ξ))
+            E = _dense_exp(Y, ξ)
+            y = point(geo, Y)
+            # a step of length zero changes no bit of a point with rounding errors
+            retract!!(y, geo, pt, ξ, zero(T))
+            @test y.A == Y.A
+            _, step = retract!!(y, geo, pt, ξ, one(T))
+            @test norm(y.A - E * Y.A) ≤ 64 * eps(T) * norm(Y.A)
+            # the tangent space at `Y` goes onto the one at the new point, and `Y` to that point
+            transport!!(η, geo, pt, step, y)
+            @test eltype(η) === T
+            @test norm(y.A' * η + η' * y.A) ≤ 64 * eps(T) * max(1, norm(η))
+            Ξ = copy(Y.A)
+            transport!!(Ξ, geo, pt, step, y)
+            @test norm(Ξ - y.A) ≤ 64 * eps(T) * norm(Y.A)
+            Ξ = T.(randn(rng, N, n))
+            Ξ₀ = copy(Ξ)
+            transport!!(Ξ, geo, pt, step, y)
+            @test norm(Ξ - E * Ξ₀) ≤ 64 * eps(T) * max(1, norm(Ξ₀))
+            # a step off the tangent space is the step of its tangent projection
+            S = T.(randn(rng, n, n))
+            y_off = point(geo, Y)
+            retract!!(y_off, geo, pt, ξ + Y.A * (S + S') / 8, one(T))
+            @test norm(y_off.A - y.A) ≤ 64 * eps(T) * norm(Y.A)
+        end
+    end
+end
+
+@testset "Geodesic step in Ambient at non-finite and overflowing steps, $T" for T in REAL_ELTYPES
+    fx = _rodrigues_fixture(T)
+    huge = T === Float32 ? T(1e25) : T(1e160)
+    with(A, i, v) = (B = copy(A); B[i] = v; B)
+    bads = (T(NaN), T(Inf), -T(Inf))
+    I₄ = Matrix{T}(I, 4, 4)
+    skew(N) = T[i > j ? 1 : i < j ? -1 : 0 for i in 1:N, j in 1:N]
+    cases = (
+        ((fx.Y.A, fx.ξ, bad) for bad in bads)...,
+        ((fx.Y.A, zero(fx.ξ), bad) for bad in bads)...,
+        ((fx.Y.A, with(fx.ξ, i, bad), T(0.1)) for bad in bads, i in (1, 2, 3))...,
+        ((with(fx.Y.A, i, bad), fx.ξ, T(0.1)) for bad in bads, i in (1, 2, 3))...,
+        (fx.Y.A, fx.ξ, huge), (fx.Y.A, huge .* fx.ξ, one(T)),
+        # finite entries with an infinite norm, and a norm whose scaling `2^s` is not finite
+        (I₄, T(0.45) * floatmax(T) .* skew(4), one(T)),
+        (I₄[1:2, 1:2], T(0.4) * floatmax(T) .* skew(2), one(T)))
+    for retraction in _geodesics(T),
+        transport in (RotationTransport(), ProjectionTransport()),
+        metric in (CanonicalMetric(), EuclideanMetric())
+        rep = Ambient(; metric, transport, retraction)
+        for (A, ξ, α) in cases
+            Y = StiefelManifold(copy(A))
+            geo = geometry(Y, rep)
+            y = StiefelManifold(copy(A))
+            _, step = retract!!(y, geo, Y, ξ, α)
+            @test all(isnan, y.A)
+            @test all(isnan, transport!!(ones(T, size(A)), geo, Y, step, y))
+            G = ones(T, size(A))
+            on_manifold = StiefelManifold(Matrix{T}(I, size(A)...))
+            sl = slope(geo, Y, ξ, α, on_manifold, G)
+            @test sl isa T && isnan(sl)
+            # the next finite step does not see the failed one
+            Y_ok = on_manifold
+            retract!!(y, geo, Y_ok, zero(ξ), one(T))
+            @test y.A == Y_ok.A
+        end
+    end
+
+    # When `2 * sum(abs, VU) / θ` is still finite, `𝔄!` or `_rotation_transport!` can overflow
+    # on one block of a block-diagonal point while another block stays finite. Every non-finite
+    # step must still leave all entries of `y.A` and of a transported vector `NaN`.
+    rng = Xoshiro(6)
+    Y₅ = rand(rng, StiefelManifold{T}, 5, 5)
+    ξ₅ = T.(randn(rng, 5, 5))
+    ξ₅ = ξ₅ .- Y₅.A * ((Y₅.A' * ξ₅ + ξ₅' * Y₅.A) / 2)
+    Y₇ = StiefelManifold(Matrix{T}(I, 7, 7))
+    Y₇.A[1:5, 1:5] .= Y₅.A
+    on_manifold₇ = StiefelManifold(Matrix{T}(I, 7, 7))
+    scales = T === Float32 ? (T(2e9), T(5e9), T(1e10), T(1e12)) :
+             (T(1e70), T(1e75), T(1e80))
+    for retraction in _geodesics(T),
+        transport in (RotationTransport(), ProjectionTransport())
+
+        geo = geometry(Y₇, Ambient(; transport, retraction))
+        saw_nonfinite = false
+        for sc in scales
+            ξ₇ = zeros(T, 7, 7)
+            ξ₇[1:5, 1:5] .= ξ₅ .* (sc / norm(ξ₅))
+            ξ₇[6, 7] = T(0.5)
+            ξ₇[7, 6] = -T(0.5)
+            y = StiefelManifold(copy(Y₇.A))
+            _, step = retract!!(y, geo, Y₇, ξ₇, one(T))
+            if !all(isfinite, y.A)
+                saw_nonfinite = true
+                @test all(isnan, y.A)
+                @test all(isnan, transport!!(Matrix{T}(I, 7, 7), geo, Y₇, step, y))
+                @test all(isnan, transport!!(ones(T, 7, 7), geo, Y₇, step, y))
+                sl = slope(geo, Y₇, ξ₇, one(T), on_manifold₇, ones(T, 7, 7))
+                @test sl isa T && isnan(sl)
+                retract!!(y, geo, on_manifold₇, zero(ξ₇), one(T))
+                @test y.A == on_manifold₇.A
+            end
+        end
+        @test saw_nonfinite
+    end
+end
+
+@testset "Geodesic step in Ambient: storage and host allocations, $T" for T in REAL_ELTYPES
+    rep = Ambient(; retraction = Geodesic())
+    sizes = map((400, 800)) do N
+        Base.summarysize(geometry(rand(Xoshiro(151), StiefelManifold{T}, N, 3), rep))
+    end
+    @test last(sizes) ≤ 2.1 * first(sizes)
+    # the scratch of the exponential is there for the geodesic step alone
+    Y = rand(Xoshiro(152), StiefelManifold{T}, 6, 3)
+    @test geometry(Y, Ambient()).step_scratch === geometry(Y, Ambient()).slope_scratch ===
+          nothing
+
+    for retraction in _geodesics(T)
+        geo = geometry(Y, Ambient(; retraction))
+        pt, y = point(geo, Y), point(geo, Y)
+        G = T.(randn(Xoshiro(153), 6, 3))
+        ξ = gradient_rep!!(zero_vector(geo, pt), geo, pt, G)
+        η = copy(ξ)
+        _, step = @inferred retract!!(y, geo, pt, ξ, T(0.5))
+        @test min_allocated(retract!!, y, geo, pt, ξ, T(0.5)) == 0
+        @test min_allocated(transport!!, η, geo, pt, step, y) == 0
+        @test min_allocated(slope, geo, pt, ξ, T(0.5), y, G) == 0
+    end
 end
