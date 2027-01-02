@@ -329,6 +329,7 @@ function _move!!(state, method, α)
 end
 
 function _training_status(state, code)
-    OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls, 0, state.f,
-        state.gnorm, state.stepnorm, drift(state.geo, state.pt))
+    OptimizationStatus(
+        code, state.iterations, state.f_calls, state.g_calls, state.hvp_calls, 0,
+        state.f, state.gnorm, state.stepnorm, drift(state.geo, state.pt))
 end
