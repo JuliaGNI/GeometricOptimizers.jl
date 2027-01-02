@@ -1026,10 +1026,12 @@ unit step of a [`GeometricOptimizers.GradientRegularization`](@ref).
 
 ## Reference
 
+The docstrings of the geometries, of the line function and of the functions that a method supplies are on
+the page [Optimization Core API](@ref).
+
 ```@autodocs
 Modules = [GeometricOptimizers]
-Pages = ["/optimization/problem.jl", "/optimization/options.jl", "/optimization/geometry.jl",
-    "/optimization/section_geometry.jl", "/optimization/linefunction.jl", "/optimization/gradient.jl",
+Pages = ["/optimization/problem.jl", "/optimization/options.jl",
     "/optimization/first_order.jl", "/optimization/quasi_newton.jl", "/optimization/newton.jl",
     "/optimization/solver.jl"]
 ```
