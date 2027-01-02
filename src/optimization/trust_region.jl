@@ -408,8 +408,8 @@ function _precondition!!(pc::PreconditionerState, geo, pt, r, rnorm)
     (z, s, 0 ≤ rz < Inf ? sqrt(s) * sqrt(rz) : oftype(rz, NaN))
 end
 
-# The inner iteration of a trial. Where the preconditioner is not positive definite, it starts again without
-# one.
+# The inner iteration of a trial. Where a product with the preconditioner shows that it is not positive
+# definite, or is not finite, the iteration starts again without one.
 function _truncated_cg!!(state, method, prob, p)
     result = _truncated_cg!!(state, method, prob, p, state.preconditioner)
     result === nothing || return result
@@ -425,7 +425,8 @@ end
 #
 # With a preconditioner `P` all lengths are in the norm of `P`, and `rnorm` is the norm of the residual in
 # that of `P⁻¹`. `P` itself is never applied: `dnorm`, `steplength` and `along = ⟨ξ, d⟩` come from
-# recurrences. The result is `nothing` where a product with `P⁻¹` shows that `P` is not positive definite.
+# recurrences. The result is `nothing` where a product with `P⁻¹` shows that `P` is not positive definite, or
+# is not finite.
 function _truncated_cg!!(state, method, prob, p, pc)
     (; geo, pt, ξ) = state
     # the Euclidean norm, which `state.gnorm` is not with a `gradient_norm` of the caller
