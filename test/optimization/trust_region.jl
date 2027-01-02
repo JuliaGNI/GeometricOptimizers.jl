@@ -1154,9 +1154,14 @@ end
 @testset "The refusals, $T" for T in REAL_ELTYPES
     square = OptimizationProblem((x, p) -> sum(abs2, x);
         gradient = (g, x, p) -> (g .= 2 .* x; nothing))
-    for x₀ in (rand(Xoshiro(1), SymplecticStiefelManifold{T}, 6, 4),
-        rand(Xoshiro(1), BiorthogonalManifold{T}, 6, 4))
-        @test_throws r"^ArgumentError: a start is an `AbstractArray`" init(square, x₀, TR())
+    for M in (SymplecticStiefelManifold, BiorthogonalManifold),
+        representation in (nothing, Lift(), Ambient())
+
+        X = M(T.(rand(Xoshiro(1), M{Float64}, 6, 4).A))
+        refused = Regex("^ArgumentError: `RiemannianTrustRegion` does not run on `$(nameof(M))`")
+        for x₀ in (X, NetworkParameters((; l = (; X), v = ones(T, 2))))
+            @test_throws refused init(square, x₀, TR(; representation))
+        end
     end
     @test_throws r"^ArgumentError: `RiemannianTrustRegion` solves an `OptimizationProblem`" Optimizer(
         ones(T, 2), x -> sum(abs2, x); algorithm = TR())

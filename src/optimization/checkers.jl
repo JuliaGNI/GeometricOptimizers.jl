@@ -619,11 +619,12 @@ Compare the Hessian-vector product `hvp` at `x` with central differences of the 
 its symmetry, and return an [`GeometricOptimizers.HVPCheck`](@ref).
 
 `hvp(Hv, x, v, p)` writes the derivative of the Euclidean gradient at `x` along `v` into `Hv`, and its
-return value is not read. `x` is a start of [`init`](@ref CommonSolve.init) in `Float32` or `Float64`. At a
-manifold point `v` is a tangent matrix and the differences run along the retraction; `hvp` adds no term for
-the curvature of the manifold. In a tree, `v` and `Hv` are trees of plain arrays. The check calls `hvp`
-twice and does not call the objective where the gradient is a function. Where neither the keyword nor `prob`
-has an `hvp`, it raises an `ArgumentError`.
+return value is not read. `x` is a start of [`init`](@ref CommonSolve.init) in `Float32` or `Float64` without
+a [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref). At a manifold point `v` is a
+tangent matrix and the differences run along the retraction; `hvp` adds no term for the curvature of the
+manifold. In a tree, `v` and `Hv` are trees of plain arrays. The check calls `hvp` twice and does not call
+the objective where the gradient is a function. Where neither the keyword nor `prob` has an `hvp`, it raises
+an `ArgumentError`.
 
 - `v`, `w`: arrays of the shape of `x`, or trees of arrays with its keys. On a manifold they are tangent
   matrices. Their lengths do not matter. By default they are random. `product` reads the product with `v`,
@@ -646,6 +647,7 @@ function check_hvp(
     hvp === nothing && throw(ArgumentError(
         "`check_hvp` needs an `hvp`, from its keyword or from the problem"))
     check_start(prob, x)
+    _check_checkable(:check_hvp, x)
     accuracy = _check_rtol(_leaf_eltype(x), rtol)
     geo = geometry(x, representation)
     pt = _draw_point(geo, x, rng)

@@ -190,6 +190,7 @@ These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree
 - [`AdamWithEuclideanDecay`](@ref) and [`FactoredStiefelAdam`](@ref);
 - the [Quasi-Newton methods](@ref) [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref);
 - [`Newton`](@ref), which takes vectors only and refuses every manifold;
+- [`RiemannianTrustRegion`](@ref), whose curvature term is that of the other two manifolds;
 - `Ambient`, and `Geodesic(ProjectedSkew())`, whose lift must be skew-symmetric;
 - `reorthonormalize_every > 0`, because there is no projection onto these manifolds;
 - an element type other than `Float16`, `Float32` and `Float64`;

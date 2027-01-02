@@ -1111,6 +1111,7 @@ end
             (NetworkParameters((; l = (; X), v = x)),
             NetworkParameters((; l = (; X = zeros(T, 6, 4)), v = x))))
             @test_throws refused("check_gradient") check_gradient(matrix, x)
+            @test_throws refused("check_hvp") check_hvp(matrix, x; hvp)
             @test_throws refused("check_retraction") check_retraction(x, ξ)
         end
     end

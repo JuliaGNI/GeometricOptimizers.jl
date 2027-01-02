@@ -124,6 +124,13 @@ function _method_representation(method::RiemannianTrustRegion)
     _representation(method.representation)
 end
 
+# The curvature term of the product is that of the Stiefel and the Grassmann manifold.
+function _check_section_method(::RiemannianTrustRegion, name)
+    throw(ArgumentError(
+        "`RiemannianTrustRegion` does not run on `$name`; use `GradientMethod`, `MomentumMethod`, " *
+        "`Adam` or `ScalarMomentAdam`"))
+end
+
 """
     TrustRegionState
 
