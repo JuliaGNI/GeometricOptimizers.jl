@@ -634,7 +634,7 @@ function euclidean_geodesic(Y, Ξ, t)
     [Y Ξ] * block[:, 1:n] * taylor_exp(-t * A)
 end
 
-# The nearest points and tangents in `BigFloat`.
+# A point and a tangent matrix near the given ones, with the constraints to the precision of `BigFloat`.
 big_point(Y) = (Y = big.(Y); Y / cholesky(Symmetric(Y' * Y)).U)
 big_tangent(Y, Ξ) = (Ξ = big.(Ξ); Ξ - Y * (Y' * Ξ + Ξ' * Y) / 2)
 

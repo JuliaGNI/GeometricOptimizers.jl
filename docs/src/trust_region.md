@@ -164,13 +164,12 @@ does not read the `transport` of `Ambient`.
 | `representation` | `nothing` | [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref) for a manifold point; with `nothing`, `Lift()` |
 
 The radius is a length in the space of `x`, and on a manifold the length of a tangent vector in the metric of
-the representation. A solve adapts it, but a default of 1 suits unknowns of the
-scale 1. Where the unknowns have the scale ``10^6``, the radius doubles about twenty times before the steps
-have that length, and where they have the scale ``10^{-6}`` the first trials can be refused. Set `radius` to
-the distance that the first step may go. A problem whose unknowns have different scales needs a change of
-variables, because the ball has the same radius in every direction. With `g_abstol = 0`, the default, a
-positive factor on the objective changes neither the steps nor the tests, up to rounding, unless values
-overflow or underflow.
+the representation. A solve adapts it, but a default of 1 suits unknowns of the scale 1. Where the unknowns
+have the scale ``10^6``, the radius doubles about twenty times before the steps have that length, and where
+they have the scale ``10^{-6}`` the first trials can be refused. Set `radius` to the distance that the first
+step may go. A problem whose unknowns have different scales needs a change of variables, because the ball has
+the same radius in every direction. With `g_abstol = 0`, the default, a positive factor on the objective
+changes neither the steps nor the tests, up to rounding, unless values overflow or underflow.
 
 ### The cost of a step
 
