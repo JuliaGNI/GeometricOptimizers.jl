@@ -21,11 +21,15 @@ functions and an automatic-differentiation backend, and no array, parameter or c
   read, so `hessian` writes each entry there, also a zero: `H` holds other values before the call.
   Without `hessian`, `Newton` takes the Hessian of `AutoForwardDiff()`. A backend of `ADTypes` raises an
   `ArgumentError`. A method that needs no Hessian ignores `hessian`.
-- `hvp(Hv, x, v, p)` writes the product of the Hessian at `x` with `v` into `Hv`, for
-  [`RiemannianTrustRegion`](@ref). `Hv` and `v` are arrays like `x`, and `Hv` holds other values before
-  the call. Its return value is not read. Without `hvp`, the method takes differences of the gradient. A
-  backend of `ADTypes` raises an `ArgumentError`. Every other method ignores `hvp`.
-  [`GeometricOptimizers.check_hvp`](@ref) tests such a product.
+- `hvp(Hv, x, v, p)` writes the derivative of the Euclidean gradient at `x` along `v` into `Hv`, for
+  [`RiemannianTrustRegion`](@ref). On an array this is the product of the Hessian with `v`. `Hv` and `v`
+  have the form of the gradient `g`: arrays like `x`, plain matrices on a [`StiefelManifold`](@ref) or
+  [`GrassmannManifold`](@ref), where `v` is a tangent matrix, and trees of plain arrays on a
+  [`NeuralNetworkParameters.NetworkParameters`](@extref) tree. The method adds the curvature term of a
+  manifold, so `hvp` does not. `Hv` holds other values before the call, and the return value is not read.
+  Without `hvp`, the method takes differences of the gradient. A backend of `ADTypes` raises an
+  `ArgumentError`. Every other method ignores `hvp`. [`GeometricOptimizers.check_hvp`](@ref) tests such a
+  product.
 
 With neither `gradient` nor `value_and_gradient` the gradient comes from `AutoForwardDiff()`, which
 supports starts on the host: arrays, and points of a [`StiefelManifold`](@ref), a
@@ -40,12 +44,13 @@ what the functions read passes `p` to [`GeometricOptimizers.step!!`](@ref).
 
 # Which function a solve calls
 
-A line search asks for a value, for a slope, or for both at a trial. A value alone comes from `f`, and
-a gradient alone from `gradient` where the problem has one. `value_and_gradient` serves every request
-for both, and also a request for a gradient alone where it is the only gradient. In that last case the
-value comes with the gradient: a search that asks for values only, such as `Backtracking` of
-GeometricSolvers, then receives the value at the accepted step twice, once from `f` and once from
-`value_and_gradient`. With `gradient` beside `value_and_gradient` it receives that value once.
+A line search asks for a value, for a slope, or for both at a trial. A slope needs the value too, because
+it counts only where the value is finite. A value alone comes from `f`, and a gradient alone from
+`gradient` where the problem has one. `value_and_gradient` serves every request for both, and also a
+request for a gradient alone where it is the only gradient. In that last case the value comes with the
+gradient: a search that asks for values only, such as `Backtracking` of GeometricSolvers, then receives
+the value at the accepted step twice, once from `f` and once from `value_and_gradient`. With `gradient`
+beside `value_and_gradient` it receives that value once.
 
 Each step of `Newton` calls `hessian` once, at its iterate and with the parameters of the step. With
 `hessian` and a gradient from functions alone, no dual number reaches `f`.

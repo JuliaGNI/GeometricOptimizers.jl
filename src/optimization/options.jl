@@ -42,12 +42,12 @@ const MAXITERS = GeometricSolvers.MAXITERS
 """
     NONFINITE
 
-The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value or gradient is not finite at the
-start, or whose next step has no finite iterate, value and gradient. With [`Newton`](@ref) it is also
-the code where the Hessian of a step is not finite, and with [`RiemannianTrustRegion`](@ref) where a
-Hessian-vector product of a step is not finite (a solve whose start meets the gradient test takes no step
-and ends with `SUCCESS`), or where the 50 trials of a step are refused and the last value is not finite. The
-iterate is the last finite one.
+The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value, gradient or gradient norm is not
+finite at the start, or whose next step has no finite iterate, value, gradient and gradient norm. With
+[`Newton`](@ref) it is also the code where the Hessian of a step is not finite, and with
+[`RiemannianTrustRegion`](@ref) where a Hessian-vector product of a step is not finite (a solve whose start
+meets the gradient test takes no step and ends with `SUCCESS`), or where the 50 trials of a step are refused
+and the last value is not finite. The iterate is the last finite one.
 
 On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), a step to a point whose
 [`GeometricOptimizers.drift`](@ref) is 1 or more gives this code too, and is not taken. On a
@@ -75,7 +75,8 @@ The stop tests and periodic manifold maintenance of a solve in the element type 
 
 - `g_abstol`, `g_reltol`: the solve ends with `SUCCESS` where
   `‖∇f(x)‖ ≤ max(g_abstol, g_reltol · ‖∇f(x₀)‖)`. From a start near a minimiser `‖∇f(x₀)‖` is small
-  and the relative test is strict; set `g_abstol` there. [`ProximalGradient`](@ref) compares its own
+  and the relative test is strict; set `g_abstol` there. The keyword `gradient_norm` of
+  [`init`](@ref CommonSolve.init) replaces the norm. [`ProximalGradient`](@ref) compares its own
   measure of stationarity in place of `‖∇f‖`.
 - `max_iterations`: the cap on the iterations, `MAXITERS`.
 - `max_stalls`: the solve ends with `STALLED` after this many consecutive iterations that change `f` by
@@ -149,9 +150,13 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
   on where the step of such a search keeps or lowers `f`. [`ProximalGradient`](@ref) counts here
   the steps in which no step size lowers `f` enough. A refused unit step of a
   [`GeometricOptimizers.GradientRegularization`](@ref) counts too, and ends the solve.
+- `preconditioner_failures`: the steps of [`LBFGS`](@ref) at which the preconditioner was not positive
+  definite or gave a scale or product that is not positive and finite. Such a step goes along the negative
+  gradient.
 - `f`: the value at the iterate, with the nonsmooth term for [`ProximalGradient`](@ref).
 - `gnorm`: the measure of stationarity that the gradient test reads, by default the norm of the
-  gradient at the iterate, and ``\\|V\\|_F/t`` for [`ProximalGradient`](@ref).
+  gradient at the iterate, the caller's `gradient_norm` of it, or ``\\|V\\|_F/t`` for
+  [`ProximalGradient`](@ref).
 - `stepnorm`: the length of the last step, 0 before the first one.
 - `drift`: the distance of the iterate from its manifold constraint (`0` on vector spaces,
   ``\\|Y^T Y - I\\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
@@ -166,6 +171,7 @@ struct OptimizationStatus{T <: AbstractFloat}
     g_calls::Int
     hvp_calls::Int
     linesearch_failures::Int
+    preconditioner_failures::Int
     f::T
     gnorm::T
     stepnorm::T

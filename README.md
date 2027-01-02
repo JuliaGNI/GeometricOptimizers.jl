@@ -46,7 +46,8 @@ builds on this package; an optional extension integrates with
   nonsmooth term on a Stiefel or Grassmann manifold, `ADTypes`/`DifferentiationInterface` gradients,
   `GeometricOptimizers.Lift` and `GeometricOptimizers.Ambient` tangent representations, and
   optional periodic re-orthonormalization; the trust-region method `RiemannianTrustRegion` for an
-  `OptimizationProblem` on a plain array; `ParameterLeastSquaresProblem` with `HeldOutStopping`,
+  `OptimizationProblem` on an array, a `StiefelManifold`, a `GrassmannManifold` or a parameter tree;
+  `ParameterLeastSquaresProblem` with `HeldOutStopping`,
   weight decay, and variable projection; and `TrainingOptimizer` with `optimization_step!`, or with
   `GeometricOptimizers.step!!` on an `OptimizationProblem`, for minibatch updates, with the
   `LinearDecay` schedule and a saved state.
