@@ -385,6 +385,29 @@ end
         @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" rgrad(U, G, m)
         @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" metric(U, G, G, m)
     end
+    # the element type of the point decides on `ρ`, and the promoted one holds it
+    for S in REAL_ELTYPES
+        ξ = S.(G)
+        for ρ in (1e300, 1e-50)
+            m = CanonicalLikeMetric(; ρ)
+            if T === Float32
+                @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" rgrad(U, ξ, m)
+                @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" metric(U, ξ, ξ, m)
+            else
+                @test all(isfinite, rgrad(U, ξ, m)) && isfinite(metric(U, ξ, ξ, m))
+            end
+        end
+        W, third = promote_type(S, T), CanonicalLikeMetric(; ρ = 1 // 3)
+        # `U⁺G = [-4 -1; 2 1]` and `G - UU⁺G = [1 -1; -2 0; 0 0; 1 -1]`
+        for (a, b) in ((ξ, ξ), (G, ξ), (ξ, G))
+            value = metric(U, a, b, third)
+            @test typeof(value) === promote_type(T, eltype(a), eltype(b))
+            @test near(value, 3 * 22 + 8)
+        end
+        # only the term `ρUP` depends on `ρ`, with the Hamiltonian part `P = [-1/2 0; 4 1/2]` of `UᵀG`
+        d = rgrad(U, ξ, third) - rgrad(U, ξ, CanonicalLikeMetric(; ρ = 1))
+        @test d isa Matrix{W} && near(d, -2 / 3 * U.A * [-1/2 0; 4 1/2])
+    end
     for m in (CanonicalLikeMetric(), CanonicalLikeMetric(; ρ = T(1 / 2)))
         @test isbits(m) && !(m isa StiefelMetric)
         @test_throws r"^DimensionMismatch: a matrix of size \(2, 2\)" rgrad(U, G[1:2, :], m)

@@ -46,6 +46,14 @@ function drifted_matrix(rng, T, N, n, d)
     T.(A + lower * E)
 end
 
+# The defect of the frame `[U λ]` in the basis of a symplectic section.
+function frame_defect(pt)
+    S = hcat(pt.Y.A, pt.λ)
+    N, n = size(pt.Y.A)
+    norm(S' * poisson(eltype(S), N) * S - adapted_poisson(eltype(S), N, n))
+end
+frame_defect(pt::SymplecticStiefelManifold) = GeometricOptimizers.check(pt)
+
 # The canonical-like metric with the matrix of (4.2) and Proposition 4.1 (I) of Gao, Son, Absil and
 # Stykel, doi:10.1137/20M1348522, in `Float64`.
 function dense_canonical_like(U, Δ₁, Δ₂, ρ)

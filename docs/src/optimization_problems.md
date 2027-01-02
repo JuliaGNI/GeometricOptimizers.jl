@@ -1017,8 +1017,8 @@ manifold leaf on every `m`-th accepted step, then re-evaluates `(f, g, gnorm)` a
   manifold.
 
 With `Lift`, the complement of the section is projected too, after its part along the point is removed.
-If a projection fails, the solve stops with `NONFINITE` at the iterate before the step. The moments of a
-method are not projected.
+If a projection fails, the solve stops with `NONFINITE` at the iterate before the step, and the method
+keeps the moments or secant pairs that it had there. A projection does not change them.
 
 Here a start has a drift of 0.14. Without a projection, the iterates of this solve keep that drift. With
 one, the solve ends on the manifold:

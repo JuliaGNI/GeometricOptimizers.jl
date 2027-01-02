@@ -413,7 +413,7 @@ mutable struct LimitedMethodState{T <: AbstractFloat, V, P}
     const Y::Vector{V}
     const ρ::Vector{T}
     const a::Vector{T}
-    const base::P
+    base::P
     γ::T
     newest::Int
     npairs::Int
@@ -436,15 +436,17 @@ function reset_method!!(state, ::LBFGS)
     state
 end
 
-# Only a step with a re-orthonormalisation copies the state, and the geometries with a `base` refuse it.
+# Only a step with a re-orthonormalisation copies the state. A copy shares `base`, because
+# `update_method!!` replaces that point and never writes into it.
 function _alloc_method_state_like(ms::LimitedMethodState)
     LimitedMethodState(map(_similar_tangent, ms.S), map(_similar_tangent, ms.Y),
-        similar(ms.ρ), similar(ms.a), nothing, ms.γ, ms.newest, ms.npairs, ms.steepest)
+        similar(ms.ρ), similar(ms.a), ms.base, ms.γ, ms.newest, ms.npairs, ms.steepest)
 end
 function _copy_method_state!!(dest::LimitedMethodState, src::LimitedMethodState)
     foreach(_copy_tangent!!, dest.S, src.S)
     foreach(_copy_tangent!!, dest.Y, src.Y)
     copyto!(dest.ρ, src.ρ)
+    dest.base = src.base
     dest.γ = src.γ
     dest.newest = src.newest
     dest.npairs = src.npairs
@@ -570,7 +572,9 @@ function update_method!!(state, method::LBFGS, α, step, prev_pt, prev_g)
               _is_cautious(sy, ns, _riemannian_gradient_norm(geo, prev_pt, prev_g)))
     # a pair that is not used empties the memory on a `SectionGeometry` and leaves it elsewhere
     usable || return sec ? reset_method!!(state, method) : state
-    ms.npairs == 0 && ms.base !== nothing && copy_point!!(ms.base, geo, prev_pt)
+    if ms.npairs == 0 && ms.base !== nothing
+        ms.base = copy_point!!(_alloc_point_like(geo, prev_pt), geo, prev_pt)
+    end
     ρ[j] = inv(sy)
     ms.newest = j
     ms.npairs = min(ms.npairs + 1, method.memory)

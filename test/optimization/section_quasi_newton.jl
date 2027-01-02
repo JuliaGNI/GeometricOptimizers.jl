@@ -566,8 +566,12 @@ end
         for start in (identity, Y -> NetworkParameters((; l = (; Y), W = ones(T, 2))))
             for (options, keywords, hint) in (
                 ((; representation = Ambient()), (;), "`Lift()`"),
+                ((; representation = Ambient(; metric = CanonicalLikeMetric())),
+                (;), "`Lift()`"),
                 ((; representation = projected), (;), "`Cayley()`"),
                 ((;), (; reorthonormalize_every = 2), "`reorthonormalize_every = 0`"))
+                # the symplectic manifold has a projection
+                Y isa SymplecticStiefelManifold && !isempty(keywords) && continue
                 message = refusal(() -> init(
                     LINEAR, start(Y), method(; options...), G; keywords...))
                 @test occursin("`$name`", message) && occursin(hint, message)

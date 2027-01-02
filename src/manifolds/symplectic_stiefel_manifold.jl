@@ -293,8 +293,12 @@ function Base.show(io::IO, m::CanonicalLikeMetric)
         io, CanonicalLikeMetric, "(; ρ = ", repr(m.ρ), ")")
 end
 
-# The metric `m` with its parameter in the element type `T` of the point.
-_metric_in(::Type{T}, m::CanonicalLikeMetric) where {T} = CanonicalLikeMetric(; ρ = T(m.ρ))
+# The metric `m` at `U` with its parameter in the element type `T` of a result. The constructor checks the
+# parameter in the element type of `U` first, which can be a smaller one.
+function _metric_in(::Type{T}, U::SymplecticStiefelManifold, m::CanonicalLikeMetric) where {T}
+    CanonicalLikeMetric(; ρ = float(eltype(U))(m.ρ))
+    CanonicalLikeMetric(; ρ = T(m.ρ))
+end
 
 function _check_point_size(U::SymplecticStiefelManifold, X::AbstractMatrix)
     size(X) == size(U.A) || throw(DimensionMismatch(
@@ -321,7 +325,7 @@ function rgrad(U::SymplecticStiefelManifold, ∇L::AbstractMatrix, m::CanonicalL
     T = float(promote_type(eltype(U), eltype(∇L)))
     n = size(U, 2)
     _canonical_like_gradient!(similar(U.A, T), similar(U.A, T), similar(U.A, T, n, n),
-        similar(U.A, T, n, n), U, ∇L, _metric_in(T, m))
+        similar(U.A, T, n, n), U, ∇L, _metric_in(T, U, m))
 end
 
 # The gradient above into `ξ`, with the scratch matrices `X` of the size of `U` and `S` and `A` of the
@@ -357,7 +361,8 @@ function metric(U::SymplecticStiefelManifold, Δ₁::AbstractMatrix, Δ₂::Abst
         m::CanonicalLikeMetric)
     _check_point_size(U, Δ₁)
     _check_point_size(U, Δ₂)
-    (; ρ) = _metric_in(float(eltype(U)), m)
+    T = float(promote_type(eltype(U), eltype(Δ₁), eltype(Δ₂)))
+    (; ρ) = _metric_in(T, U, m)
     A₁, H₁ = _tangent_parts(U, Δ₁)
     A₂, H₂ = Δ₁ === Δ₂ ? (A₁, H₁) : _tangent_parts(U, Δ₂)
     dot(A₁, A₂) / ρ + dot(H₁, H₂)

@@ -342,14 +342,6 @@ end
     end
 end
 
-# The defect of the frame `[U λ]` in the basis of a symplectic section.
-function frame_defect(pt)
-    S = hcat(pt.Y.A, pt.λ)
-    N, n = size(pt.Y.A)
-    norm(S' * poisson(eltype(S), N) * S - adapted_poisson(eltype(S), N, n))
-end
-frame_defect(pt::SymplecticStiefelManifold) = GeometricOptimizers.check(pt)
-
 @testset "The projection of a symplectic iterate, $(nameof(typeof(rep))), $T" for T in REAL_ELTYPES,
     rep in (Ambient(), Ambient(; metric = CanonicalLikeMetric(), retraction = Geodesic()),
         Lift(), Lift(; retraction = Geodesic()))

@@ -52,7 +52,7 @@ function geometry(Y::SymplecticStiefelManifold{T}, rep::Ambient) where {T}
     rep.metric isa Union{CanonicalMetric, CanonicalLikeMetric} || throw(ArgumentError(
         "`Ambient` on `SymplecticStiefelManifold` supports `CanonicalMetric()`, which stands for " *
         "the default metric of the manifold, and `CanonicalLikeMetric(; ρ)`, not $(rep.metric)"))
-    metric = rep.metric isa CanonicalLikeMetric ? _metric_in(T, rep.metric) : rep.metric
+    metric = rep.metric isa CanonicalLikeMetric ? _metric_in(T, Y, rep.metric) : rep.metric
     _ambient_geometry(Y, Ambient(; metric, rep.transport, rep.retraction))
 end
 
