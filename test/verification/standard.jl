@@ -1,4 +1,4 @@
-# The standard test set: eleven problems with known minimum values × twenty columns of a method
+# The standard test set: eleven problems with known minimum values × twenty-one columns of a method
 # and its line search or least-squares solver × the element types of `REAL_ELTYPES`, compared with
 # the reference table `test/verification/standard_reference.csv`.
 #
@@ -434,6 +434,7 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         ("Newton core", 200, true, false),
         ("Newton core spectral", 200, true, false),
         ("RiemannianTrustRegion core", 200, false, false),
+        ("BarzilaiBorwein core", 200, false, false),
         ("LevenbergMarquardt", 200, false, true)]
     for T in REAL_ELTYPES
         for name in ("GradientMethod", "BFGS", "DFP", "LBFGS")
@@ -445,9 +446,10 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         end
     end
     for cells in (CELLS, REFERENCE)
-        @test length(cells) == (11 * 16 + 7 * 3 + 1) * 2 == 396
+        @test length(cells) == (11 * 17 + 7 * 3 + 1) * 2 == 418
         core = filter(c -> occursin(" core", c.column), cells)
-        @test length(core) == (11 * 8 + 7 * 2) * 2 == 204
+        @test length(core) == (11 * 9 + 7 * 2) * 2 == 226
+        @test count(c -> c.column == "BarzilaiBorwein core", cells) == 11 * 2
         trust = filter(c -> c.column == "RiemannianTrustRegion core", cells)
         @test length(trust) == 11 * 2
         # on the manifolds and the parameter trees
@@ -472,7 +474,7 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
             lm)
         @test allunique(cell_key.(cells))
         @test !any(c -> c.code == "ERROR", cells)
-        @test count(c -> !ismissing(c.heldout), cells) == 40
+        @test count(c -> !ismissing(c.heldout), cells) == 42
         @test all(c -> ismissing(c.heldout) == (c.problem != "network"), cells)
         # `StrongWolfe` can try two step lengths near the round-off floor that round to one point
         @test [cell_key(c)

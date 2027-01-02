@@ -15,8 +15,9 @@ function core_method(::Type{T}, method) where {T}
     throw(ArgumentError(
         "a solve of an `OptimizationProblem` runs a first-order method " *
         "(`GradientMethod`, `MomentumMethod`, `Adam`, `ScalarMomentAdam`, " *
-        "`AdamWithEuclideanDecay`, `FactoredStiefelAdam`, or `ProximalGradient`), a quasi-Newton " *
-        "method (`BFGS`, `DFP`, or `LBFGS`), `Newton`, or `RiemannianTrustRegion`, not $method"))
+        "`AdamWithEuclideanDecay`, `FactoredStiefelAdam`, `ProximalGradient`, or " *
+        "`BarzilaiBorwein`), a quasi-Newton method (`BFGS`, `DFP`, or `LBFGS`), `Newton`, or " *
+        "`RiemannianTrustRegion`, not $method"))
 end
 function core_method(::Type{T}, method::GradientMethod) where {T}
     GradientMethod(;
@@ -121,22 +122,24 @@ with the iterate as it was.
 
 The default runs the line search `method.linesearch` from the trial step 1. It takes the step that the
 search accepts, and also the step of a search that ends with another code where that step keeps or lowers
-the objective; `linesearch_failures` counts every such search. A method with a rule of its own, such as
-the ratio of the actual to the predicted decrease, adds a method for its type and moves `state` with
-[`GeometricOptimizers.take_step!!`](@ref). `state` holds no trial at the call. A method that changes the
-direction `state.ξ` after a trial calls `clear_trials!!(state)` before the next one.
+the objective; `linesearch_failures` counts every such search. With a non-monotone `Backtracking` the larger
+of the objective and the average `state.merit` takes the place of the objective in both tests. A method
+with a rule of its own, such as the ratio of the actual to the predicted decrease, adds a method for its
+type and moves `state` with [`GeometricOptimizers.take_step!!`](@ref). `state` holds no trial at the call.
+A method that changes the direction `state.ξ` after a trial calls `clear_trials!!(state)` before the next
+one.
 """
 function accept!!(state, method, prob, p)
     (; geo, pt, ξ, g, f) = state
     α_bound = min(αmax(geo, pt, ξ), _method_αmax(state, method))
     result = GeometricSolvers.linesearch(method.linesearch, ObjectiveLine(state, prob, p),
-        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), α_bound)
+        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), α_bound, _reference(state))
     if result.code !== SUCCESS
         state.linesearch_failures += 1
         # a search that evaluated nothing refused the slope, and its code says why
         result.evaluations == 0 && return result.code
         isfinite(result.φ) || return NONFINITE
-        result.φ ≤ f || return result.code
+        result.φ ≤ _reference(state) || return result.code
     end
     take_step!!(state, method, prob, p, result.α, result.φ)
 end

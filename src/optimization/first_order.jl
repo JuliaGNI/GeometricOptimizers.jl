@@ -238,12 +238,12 @@ end
 function accept!!(state, method::MomentumMethod, prob, p)
     (; geo, pt, ξ, g, f) = state
     result = GeometricSolvers.linesearch(method.linesearch, ObjectiveLine(state, prob, p),
-        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), αmax(geo, pt, ξ))
+        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), αmax(geo, pt, ξ), _reference(state))
     if result.code === SUCCESS
         return take_step!!(state, method, prob, p, result.α, result.φ)
     end
     state.linesearch_failures += 1
-    if result.evaluations > 0 && isfinite(result.φ) && result.φ ≤ f
+    if result.evaluations > 0 && isfinite(result.φ) && result.φ ≤ _reference(state)
         return take_step!!(state, method, prob, p, result.α, result.φ)
     end
     ms = state.method_state
@@ -254,10 +254,12 @@ function accept!!(state, method::MomentumMethod, prob, p)
         clear_trials!!(state)
         result = GeometricSolvers.linesearch(
             method.linesearch, ObjectiveLine(state, prob, p),
-            slope(geo, pt, state.ξ, zero(f), pt, g), f, one(f), αmax(geo, pt, state.ξ))
+            slope(geo, pt, state.ξ, zero(f), pt, g), f, one(f), αmax(geo, pt, state.ξ),
+            _reference(state))
         if result.code !== SUCCESS
             state.linesearch_failures += 1
-            if !(result.evaluations > 0 && isfinite(result.φ) && result.φ ≤ f)
+            if !(result.evaluations > 0 && isfinite(result.φ) &&
+                 result.φ ≤ _reference(state))
                 return _ls_failure_code(result, f)
             end
         end

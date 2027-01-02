@@ -556,7 +556,7 @@ GeometricOptimizers.leafmethod(m::VectorMethod, ::AbstractVector) = m.method
 
     # a method that the loop does not run: on an array, on a tree, and on one leaf of a composite
     for (name, method) in (("Newton", Newton()), ("BFGS", BFGS()), ("DFP", DFP()),
-        ("LBFGS", LBFGS()))
+        ("LBFGS", LBFGS()), ("BarzilaiBorwein", BarzilaiBorwein()))
         layered = NetworkParameters((; layer = (; v, A = zeros(T, 2, 2))))
         composite = refused(layered, VectorMethod(method))
         @test startswith(composite, "leaf `layer.v`: ")

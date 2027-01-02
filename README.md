@@ -47,6 +47,8 @@ builds on this package; an optional extension integrates with
   `GeometricOptimizers.Lift` and `GeometricOptimizers.Ambient` tangent representations, and
   optional periodic re-orthonormalization; the trust-region method `RiemannianTrustRegion` for an
   `OptimizationProblem` on an array, a `StiefelManifold`, a `GrassmannManifold` or a parameter tree;
+  the method `BarzilaiBorwein`, with a non-monotone line search, for one on any of these iterates, a
+  `SymplecticStiefelManifold` or a `BiorthogonalManifold`;
   `ParameterLeastSquaresProblem` with `HeldOutStopping`,
   weight decay, and variable projection; and `TrainingOptimizer` with `optimization_step!`, or with
   `GeometricOptimizers.step!!` on an `OptimizationProblem`, for minibatch updates, with the

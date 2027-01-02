@@ -244,7 +244,7 @@ end
 end
 
 @testset "the names of the solve core" begin
-    for s in (:OptimizationProblem, :RiemannianTrustRegion, :init,
+    for s in (:OptimizationProblem, :RiemannianTrustRegion, :BarzilaiBorwein, :init,
         :ParameterLeastSquaresProblem, :HeldOutStopping, :LinearDecay, :StochasticPolyak,
         :StochasticArmijo)
         @test Base.isexported(GeometricOptimizers, s)
@@ -258,7 +258,7 @@ end
         @test !Base.isexported(GeometricOptimizers, s)
     end
     documented = keys(Base.Docs.meta(GeometricOptimizers))
-    for s in (:OptimizationProblem, :RiemannianTrustRegion, :init,
+    for s in (:OptimizationProblem, :RiemannianTrustRegion, :BarzilaiBorwein, :init,
         :ParameterLeastSquaresProblem, :HeldOutStopping, :Representation, :Lift, :Ambient,
         :GradientRegularization, :SpectralModification,
         :OptimizationOptions, :OptimizationStatus,

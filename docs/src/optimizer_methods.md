@@ -386,6 +386,15 @@ in an [`Optimizer`](@ref) and in the solve of an [`OptimizationProblem`](@ref). 
 [Quasi-Newton methods](@ref) derives their updates, and states their safeguards and the conditions of
 their convergence.
 
+## Step sizes from the last step
+
+[`BarzilaiBorwein`](@ref) is steepest descent whose step size is a quotient of inner products of the last step
+and the change of the gradient along it. The change belongs to one objective, so the method is for a full
+objective and not for minibatches. It runs in the solve of an [`OptimizationProblem`](@ref) alone: an
+[`Optimizer`](@ref), a [`TrainingOptimizer`](@ref) and a [`CompositeMethod`](@ref) do not take it. The section
+[The Barzilai–Borwein step sizes](@ref) derives the two quotients, and states the safeguards and the
+conditions under which the gradient converges to zero.
+
 ## Library functions
 
 [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref), [`ScalarMomentAdam`](@ref),

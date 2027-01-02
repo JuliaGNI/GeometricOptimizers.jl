@@ -162,7 +162,7 @@ function _search(state, method, prob, p)
     line = ObjectiveLine(state, prob, p)
     d₀ = slope(geo, pt, ξ, zero(f), pt, g)
     α, ceiling = _first_trial(linesearch, line, d₀, αmax(geo, pt, ξ))
-    GeometricSolvers.linesearch(linesearch, line, d₀, f, α, ceiling)
+    GeometricSolvers.linesearch(linesearch, line, d₀, f, α, ceiling, _reference(state))
 end
 
 # The first trial step of the search along `line` with the slope `d₀`, and the ceiling of the search. With
@@ -209,7 +209,8 @@ function accept!!(state, method::QuasiNewtonOptimizerMethod, prob, p)
     end
     if result.code !== SUCCESS
         state.linesearch_failures += 1
-        lowers = result.evaluations > 0 && isfinite(result.φ) && result.φ ≤ state.f
+        lowers = result.evaluations > 0 && isfinite(result.φ) &&
+                 result.φ ≤ _reference(state)
         (result.code === STALLED || !lowers) && return _ls_failure_code(result, state.f)
     end
     take_step!!(state, method, prob, p, result.α, result.φ)
