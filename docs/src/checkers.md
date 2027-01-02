@@ -46,11 +46,12 @@ check.order, check.passed
 
 A failed check returns `passed = false` and raises nothing, so a test suite writes
 `@test check_gradient(prob, x).passed`. An input that cannot be checked raises an `ArgumentError`:
-a start that a solve refuses, a point off its manifold, a direction that is zero or not tangent, or a
+a start that a solve refuses, a point of a [`SymplecticStiefelManifold`](@ref) or a
+[`BiorthogonalManifold`](@ref), a point off its manifold, a direction that is zero or not tangent, or a
 point without a tangent direction.
 
-On a manifold point and on a parameter tree the call is the same. The gradient is the Euclidean one, as
-in a solve:
+On a Stiefel or a Grassmann point and on a parameter tree the call is the same. The gradient is the
+Euclidean one, as in a solve:
 
 ```@example checkers
 using LinearAlgebra: Diagonal, tr
@@ -142,6 +143,9 @@ check_gradient(cancelling, [1.3]; rtol = 1024 * eps()).passed
   not see it, and it is harmless, because the projection of the solve leaves it as it is. On a
   [`StiefelManifold`](@ref) the gradient of the canonical metric is seen. That of the Euclidean metric is
   not, and is harmless as well: its product with a tangent vector is that of the Euclidean gradient.
+- **The manifolds are the Stiefel and the Grassmann manifold.** A point of a
+  [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) raises an `ArgumentError`, also
+  as a leaf of a tree, although a solve starts from it.
 - **`check_hvp` takes an `AbstractArray`.** A manifold point or a parameter tree raises an
   `ArgumentError`.
 - **Devices.** The random numbers are drawn on the host and copied. [`Cayley`](@ref), the default

@@ -136,6 +136,13 @@ the iterate that a training step makes.
 [`ScalarMomentAdam`](@ref) steps a whole parameter set here, and not only a single `StiefelManifold`. The
 `representation` of a method holds the retraction, as [Optimization Problems](@ref) describes.
 
+[`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and [`ScalarMomentAdam`](@ref) also step
+[`SymplecticStiefelManifold`](@ref) and [`BiorthogonalManifold`](@ref) leaves.
+[The symplectic Stiefel and the biorthogonal manifold](@ref) has the limits that hold there. The loop has a
+fixed or a scheduled step size, so a momentum that ascends is not retried. A step to a point with a drift of 1
+or more is not taken, and its code is `NONFINITE`. The same holds where the norm of the gradient or of the step is not finite, such as in the
+symplectic metric at an ill-conditioned point.
+
 ## Packed leaves
 
 A parameter set can hold a [`SymmetricMatrix`](@ref), a [`SkewSymMatrix`](@ref), a

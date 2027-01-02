@@ -33,7 +33,8 @@ its iterate is `opt.solver.state.x`.
 - `method` is a [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref),
   [`ScalarMomentAdam`](@ref), [`AdamWithEuclideanDecay`](@ref) or [`FactoredStiefelAdam`](@ref), or, on
   a tree, a [`CompositeMethod`](@ref). Its `representation` holds the retraction. A `method` with a
-  `linesearch` raises an `ArgumentError`.
+  `linesearch` raises an `ArgumentError`. The first four run on a [`SymplecticStiefelManifold`](@ref) and
+  a [`BiorthogonalManifold`](@ref) too.
 - `step_size` is a finite positive number or a schedule: an `isbits` callable from the schedule index
   to the step size, such as [`LinearDecay`](@ref) or [`DecayingStatic`](@ref). All leaves take the same
   step size. The cap `α_max` of a method shortens the step of its own leaf; that of a single method on
@@ -193,8 +194,10 @@ function _training_geometry(::Type{T}, methods, nt::NamedTuple{K}, path) where {
         x isa NamedTuple && return _training_geometry(T, method, x, (path..., k))
         _at_leaf((path..., k)) do
             _check_method_start(method, x)
-            x isa VectorStorageMatrix ? _packed_geometry(x) :
-            _leaf_geometry(x, _method_representation(method))
+            x isa VectorStorageMatrix && return _packed_geometry(x)
+            geo = _leaf_geometry(x, _method_representation(method))
+            _check_point(geo, x)
+            geo
         end
     end)
     grad_tmp = _tree_grad_tmp_nt(Val(K), leaves, nt)
@@ -274,15 +277,18 @@ point. `f` and `gnorm` of the status therefore belong to the iterate before the 
 and `drift` to the step. The code is `MAXITERS`, also at a zero gradient, because the loop has no stop
 test. Where the value, the gradient or the new point is not finite, the code is `NONFINITE`, and the
 iterate, the state of the method, `iterations` and the epoch stay as they were; the next batch continues
-from there. They also stay where the objective throws. In a status with the code `NONFINITE`, `stepnorm`
-is that of the last step taken (or zero after [`GeometricOptimizers.import_state!!`](@ref) until the
-next accepted step), and `drift` that of the iterate.
+from there. The same holds for a new point on a [`SymplecticStiefelManifold`](@ref) or a
+[`BiorthogonalManifold`](@ref) whose [`GeometricOptimizers.drift`](@ref) is 1 or more, and for a
+gradient or a step whose norm is not finite. They also stay where the
+objective throws. In a status with the code `NONFINITE`, `stepnorm` is that of the last step taken (or zero after
+[`GeometricOptimizers.import_state!!`](@ref) until the next accepted step), and `drift` that of the
+iterate.
 
 An `epoch` below 1, a schedule that gives no finite nonnegative number, and a `p` of another type than
 that of the constructor raise an `ArgumentError` before the evaluation. The caller may edit the iterate
 between two steps; the moments of an edited manifold leaf start again. The next step takes up the edit
 before it reads the batch, so these moments start again also where that step returns `NONFINITE` or the
-objective throws.
+objective throws. An edit with a drift that the constructor refuses raises an `ArgumentError` there.
 """
 function step!!(opt::TrainingSolver, p, epoch::Union{Nothing, Integer} = nothing)
     (; solver) = opt
@@ -306,13 +312,15 @@ function step!!(opt::TrainingSolver, p, epoch::Union{Nothing, Integer} = nothing
     _training_status(state, code)
 end
 
-# Move `state` by `α` along its direction, or return `NONFINITE` and leave it where the new point is not
-# finite.
+# Move `state` by `α` along its direction, or return `NONFINITE` and leave it where `_finite_point`
+# refuses the new point or the norm of the step is not finite.
 function _move!!(state, method, α)
     (; geo, pt, prev_pt, ξ) = state
     state.y, step = retract!!(state.y, geo, pt, ξ, α)
     _finite_point(geo, state.y) || return NONFINITE
-    state.stepnorm = α * riemannian_norm(geo, pt, ξ)
+    stepnorm = α * riemannian_norm(geo, pt, ξ)
+    isfinite(stepnorm) || return NONFINITE
+    state.stepnorm = stepnorm
     copy_point!!(prev_pt, geo, pt)
     copy_point!!(pt, geo, state.y)
     update_method!!(state, method, α, step, prev_pt, state.g)

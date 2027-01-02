@@ -1,6 +1,6 @@
 # Quasi-Newton methods on the solve core: `BFGS`, `DFP` and `LBFGS`.
 
-## `core_method`, `_method_representation`, and `_check_method_start`
+## `core_method`, `_method_representation`, `_check_section_method`, and `_check_own_start`
 
 function _method_representation(method::QuasiNewtonOptimizerMethod)
     _representation(method.representation)
@@ -21,7 +21,16 @@ function core_method(::Type{T}, method::LBFGS) where {T}
     LBFGS(; memory = method.memory, initial = method.initial, _core_options(T, method)...)
 end
 
-function _check_method_start(method::Union{BFGS, DFP}, x₀)
+# On these manifolds the inner product is not the dot product of the coordinates, which `BFGS` and `DFP`
+# take for it, and a transport changes the inner products of the pairs that `LBFGS` holds.
+function _check_section_method(method::QuasiNewtonOptimizerMethod, name)
+    throw(ArgumentError(
+        "`$(nameof(typeof(method)))` does not run on `$name` in a solve of an " *
+        "`OptimizationProblem`; use `GradientMethod`, `MomentumMethod`, `Adam` or " *
+        "`ScalarMomentAdam`"))
+end
+
+function _check_own_start(method::Union{BFGS, DFP}, x₀)
     if method.representation isa Ambient && _start_has_manifold(x₀)
         throw(ArgumentError(
             "`$(nameof(typeof(method)))` requires `Lift()` on manifolds (its dense matrix needs " *

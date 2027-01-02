@@ -35,17 +35,48 @@ _representation(rep::Representation) = rep
 _method_representation(method::GradientMethod) = _representation(method.representation)
 _method_representation(_) = Lift()
 
-_check_method_start(_, _) = nothing
+# Raise an `ArgumentError` for a method that does not run from `x₀`: first for the manifolds of
+# `SectionManifold`, and then for the requirements of the method. `Newton`, which takes vectors only, has a
+# method of its own.
+function _check_method_start(method, x₀)
+    name = _section_manifold_name(x₀)
+    name === nothing || _check_section_method(method, name)
+    _check_own_start(method, x₀)
+end
+_check_own_start(_, _) = nothing
 
-# Method-state lifecycle hooks. Stateless methods (`GradientMethod`) use `nothing` with zero-overhead
-# no-op defaults.
+# The name of the first `SectionManifold` leaf of a start, or `nothing`.
+_section_manifold_name(_) = nothing
+_section_manifold_name(x::SectionManifold) = nameof(typeof(x))
+_section_manifold_name(x::NetworkParameters) = _section_manifold_name(params(x))
+function _section_manifold_name(x::NamedTuple)
+    for v in values(x)
+        name = _section_manifold_name(v)
+        name === nothing || return name
+    end
+    nothing
+end
+
+function _check_section_method(method, name)
+    _method_representation(method) isa Ambient && throw(ArgumentError(
+        "`$name` has no `Ambient` representation; give the `$(nameof(typeof(method)))` the " *
+        "representation `Lift()`"))
+    nothing
+end
+
+# Method-state lifecycle hooks. `GradientMethod` has no memory and uses the no-op defaults, except that
+# its state on a `SectionGeometry` is the empty `(;)`.
 """
     init_method_state(method, geo, pt)
 
 Allocate and initialise the per-solve state of `method` on `geo` at `pt`, or return `nothing` for
-stateless methods.
+stateless methods. A solve keeps a copy of its iterate, `state.prev_pt`, only for a method with a state.
 """
 init_method_state(_, geo, pt) = nothing
+# A section is completed again only after an edit, which the comparison with `state.prev_pt` shows.
+function init_method_state(::GradientMethod, geo, pt)
+    _has_section_leaf(geo) ? (;) : nothing
+end
 
 """
     reset_method!!(state, method)
