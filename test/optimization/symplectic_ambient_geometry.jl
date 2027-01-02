@@ -586,11 +586,17 @@ end
     a = T === Float32 ? T(2)^13 : T(2)^27
     U = SymplecticStiefelManifold(T[a 1; 0 1 / a])
     G = symplectic_fixture(T)[2]
-    geo, pt, ξ = at(U, G; metric = CanonicalLikeMetric())
-    @test drift(geo, pt) == 0 && all(isnan, ξ)
-    for method in methods_with(Ambient(; metric = CanonicalLikeMetric()), T)
-        x, status = solve(LINEAR, U, method, G)
-        @test status.code === NONFINITE && status.iterations == 0 && x.A == U.A
+    geo, pt, _ = at(U, G; metric = CanonicalLikeMetric())
+    @test drift(geo, pt) == 0
+    # a solve with the failed factor is not finite at `U`, and finite at the points of `finite`
+    _, finite = failed_factor_points(T)
+    @test !isempty(finite)
+    for V in (U, finite...)
+        @test all(isnan, last(at(V, G; metric = CanonicalLikeMetric())))
+        for method in methods_with(Ambient(; metric = CanonicalLikeMetric()), T)
+            x, status = solve(LINEAR, V, method, G)
+            @test status.code === NONFINITE && status.iterations == 0 && x.A == V.A
+        end
     end
 end
 

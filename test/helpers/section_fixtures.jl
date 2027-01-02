@@ -2,8 +2,8 @@
 # and `BiorthogonalManifold`. `symplectic_points.jl` is included before it.
 
 using GeometricOptimizers
-using GeometricOptimizers: evaluate!!, direction!!
-using LinearAlgebra: I, dot, eigvals, norm, tr
+using GeometricOptimizers: evaluate!!, direction!!, _gram_factor
+using LinearAlgebra: I, dot, eigvals, issuccess, norm, tr
 using Random: Xoshiro
 
 # Two square points with a linear loss `⟨G, Y.A⟩`. Their section has no free part, and every expected
@@ -72,6 +72,13 @@ function ill_conditioned_points(::Type{T}) where {T}
     stretch(κ) = [sqrt(κ) 0; 0 1 / sqrt(κ)]
     [SymplecticStiefelManifold(T.(rotation(θ) * stretch(κ) * rotation(φ)))
      for κ in (κ₀, 1.5κ₀) for θ in 0.05:0.1:1.55 for φ in 0.05:0.1:1.55]
+end
+
+# Those of them where the factor of `UᵀU` fails, and of these the ones where a solve with the failed
+# factor is finite. It is finite where the last pivot is negative, and not where the pivot is zero.
+function failed_factor_points(::Type{T}) where {T}
+    failed = filter(U -> !issuccess(_gram_factor(U)), ill_conditioned_points(T))
+    (failed, filter(U -> all(isfinite, _gram_factor(U) \ Matrix(U.A')), failed))
 end
 
 linear_loss(Y, G) = dot(G, Y.A)

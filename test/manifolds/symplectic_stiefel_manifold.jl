@@ -369,7 +369,7 @@ end
         G = T.(randn(rng, 10, 4))
         ξ = Float64.(rgrad(U, G, CanonicalLikeMetric()))
         H = ξ - U.A * (dense_adjoint(U.A) * ξ)
-        @test norm(H) ≤ (1 + 64 * 16^2 * eps(T)) * norm(G)
+        @test norm(H) ≤ (1 + 64 * eps(T)) * norm(G)
     end
 end
 
@@ -405,6 +405,10 @@ end
     a = T === Float32 ? T(2)^13 : T(2)^27
     U, G = SymplecticStiefelManifold(T[a 1; 0 1/a]), symplectic_fixture(T)[2]
     @test all(isnan, rgrad(U, G, CanonicalLikeMetric()))
+    # there the failed factor gives `NaN` too, and at the points of `finite` it does not
+    failed, finite = failed_factor_points(T)
+    @test !isempty(finite)
+    @test all(V -> all(isnan, rgrad(V, G, CanonicalLikeMetric())), failed)
 end
 
 @testset "`resymplectize!` of a scaled point, $T" for T in REAL_ELTYPES
@@ -446,8 +450,8 @@ end
     R, L = symplectic_draw(rng, Float64, 4, 4).A, symplectic_draw(rng, Float64, 10, 10).A
     projected(B) = resymplectize!(SymplecticStiefelManifold(T.(B))).A
     @test dense_drift(A) > 1e-2
-    @test near(projected(A * R), projected(A) * R; tol = 256 * eps(T))
-    @test near(projected(L * A), L * projected(A); tol = 256 * eps(T))
+    @test near(projected(A * R), projected(A) * R)
+    @test near(projected(L * A), L * projected(A))
 end
 
 @testset "`resymplectize!` refuses, $T" for T in REAL_ELTYPES
