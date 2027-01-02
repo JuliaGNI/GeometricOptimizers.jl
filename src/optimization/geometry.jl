@@ -1054,7 +1054,8 @@ function _checked_step_factor!(retraction::Geodesic, ws::DirectCayleyWorkspace{T
     # `Int`, or the scaled matrix is zero.
     (; algorithm) = retraction
     isfinite(2 * sum(abs, ws.M₂ₖ) / T(algorithm.θ)) || return nothing
-    𝔄!(scratch, ws.M₂ₖ, algorithm)
+    F = 𝔄!(scratch, ws.M₂ₖ, algorithm)
+    all(isfinite, F) ? F : nothing
 end
 
 # A step factor that belongs to no step, for a failed step and for the type of `AmbientStep`.
@@ -1110,6 +1111,10 @@ function _ambient_retract!!(y, geo::AmbientGeometry{<:Any, T}, x, ξ::AbstractMa
     end
     # The new point is the group element of the step applied to `x`.
     _rotation_transport!(y.A, geo.ws, F, x.A)
+    if !all(isfinite, y.A)
+        fill!(y.A, T(NaN))
+        fill!(geo.ws.U, T(NaN))
+    end
     (y, AmbientStep(geo.scaled, F))
 end
 

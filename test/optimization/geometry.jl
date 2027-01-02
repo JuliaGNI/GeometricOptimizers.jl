@@ -1389,6 +1389,44 @@ end
             @test y.A == Y_ok.A
         end
     end
+
+    # When `2 * sum(abs, VU) / θ` is still finite, `𝔄!` or `_rotation_transport!` can overflow
+    # on one block of a block-diagonal point while another block stays finite. Every non-finite
+    # step must still leave all entries of `y.A` and of a transported vector `NaN`.
+    rng = Xoshiro(6)
+    Y₅ = rand(rng, StiefelManifold{T}, 5, 5)
+    ξ₅ = T.(randn(rng, 5, 5))
+    ξ₅ = ξ₅ .- Y₅.A * ((Y₅.A' * ξ₅ + ξ₅' * Y₅.A) / 2)
+    Y₇ = StiefelManifold(Matrix{T}(I, 7, 7))
+    Y₇.A[1:5, 1:5] .= Y₅.A
+    on_manifold₇ = StiefelManifold(Matrix{T}(I, 7, 7))
+    scales = T === Float32 ? (T(2e9), T(5e9), T(1e10), T(1e12)) :
+             (T(1e70), T(1e75), T(1e80))
+    for retraction in _geodesics(T),
+        transport in (RotationTransport(), ProjectionTransport())
+
+        geo = geometry(Y₇, Ambient(; transport, retraction))
+        saw_nonfinite = false
+        for sc in scales
+            ξ₇ = zeros(T, 7, 7)
+            ξ₇[1:5, 1:5] .= ξ₅ .* (sc / norm(ξ₅))
+            ξ₇[6, 7] = T(0.5)
+            ξ₇[7, 6] = -T(0.5)
+            y = StiefelManifold(copy(Y₇.A))
+            _, step = retract!!(y, geo, Y₇, ξ₇, one(T))
+            if !all(isfinite, y.A)
+                saw_nonfinite = true
+                @test all(isnan, y.A)
+                @test all(isnan, transport!!(Matrix{T}(I, 7, 7), geo, Y₇, step, y))
+                @test all(isnan, transport!!(ones(T, 7, 7), geo, Y₇, step, y))
+                sl = slope(geo, Y₇, ξ₇, one(T), on_manifold₇, ones(T, 7, 7))
+                @test sl isa T && isnan(sl)
+                retract!!(y, geo, on_manifold₇, zero(ξ₇), one(T))
+                @test y.A == on_manifold₇.A
+            end
+        end
+        @test saw_nonfinite
+    end
 end
 
 @testset "Geodesic step in Ambient: storage and host allocations, $T" for T in REAL_ELTYPES
