@@ -64,7 +64,7 @@ end
     @test iterate(opt) == T[1]
     @test (status.f, status.gnorm, status.stepnorm) === (T(2), T(2), T(1))
     @test status.code === MAXITERS && status.drift === zero(T)
-    @test status.linesearch_failures == 0
+    @test status.linesearch_failures == status.preconditioner_failures == 0
     step!!(opt, T(4))
     @test iterate(opt) == T[2.5]
     @test iterate(opt) isa Vector{T}
