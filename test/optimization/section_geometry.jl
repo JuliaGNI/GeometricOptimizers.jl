@@ -7,7 +7,8 @@ using GeometricOptimizers: Ambient, EuclideanGeometry, Lift, ProjectedSkew, Sect
                            drift, geometry, gradient_rep!!, inner, keeps_inner, point,
                            retract!!, riemannian_norm, slope, transport!!, zero_vector,
                            αmax,
-                           _derivative_rep!!, _finite_point, _section_tangent
+                           _derivative_rep!!, _finite_point, _reset_point!!,
+                           _section_tangent
 using JLArrays: JLArray
 using LinearAlgebra: I, dot, norm
 using NeuralNetworkParameters: NetworkParameters
@@ -343,6 +344,40 @@ end
     ξ = zero_vector(geo, pt)
     ξ.v .= 1
     @test isnan(inner(geo, pt, ξ, ξ))
+    # a mismatched `SectionManifold` of the same matrix size is rejected by `point`, `drift` and
+    # `_reset_point!!`
+    geo_s = geometry(SymplecticStiefelManifold(T[1 2; 0 1]), Lift())
+    pt_s = point(geo_s, SymplecticStiefelManifold(T[1 2; 0 1]))
+    geo_b = geometry(BiorthogonalManifold(T[1 1; 0 0]), Lift())
+    pt_b = point(geo_b, BiorthogonalManifold(T[1 1; 0 0]))
+    for bad in (BiorthogonalManifold(T[1 0; 0 1]), BiorthogonalManifold(T[NaN 0; 0 1]))
+        @test_throws r"^MethodError: no method matching .*point\(" point(geo_s, bad)
+        @test_throws r"^MethodError: no method matching .*drift\(" drift(geo_s, bad)
+        @test_throws r"^MethodError: no method matching .*_reset_point!!\(" _reset_point!!(
+            pt_s, geo_s, bad, Xoshiro(1), nothing)
+    end
+    for bad in (SymplecticStiefelManifold(T[1 2; 0 1]), SymplecticStiefelManifold(T[NaN 2;
+                                                                                    0 1]))
+        @test_throws r"^MethodError: no method matching .*point\(" point(geo_b, bad)
+        @test_throws r"^MethodError: no method matching .*drift\(" drift(geo_b, bad)
+        @test_throws r"^MethodError: no method matching .*_reset_point!!\(" _reset_point!!(
+            pt_b, geo_b, bad, Xoshiro(1), nothing)
+    end
+end
+
+@testset "Symplectic `riemannian_norm` avoids squaring overflow at small singular values, $T" for T in REAL_ELTYPES
+    s = T === Float32 ? T(1.5f19) : T(1e154)
+    U = SymplecticStiefelManifold(T[s 0; 0 0; 0 inv(s); 0 0])
+    geo = geometry(U, Lift())
+    pt = point(geo, U, Xoshiro(1))
+    ξ = zero_vector(geo, pt)
+    ξ.D.B .= T[-1 -1; 0 -1]
+    r = riemannian_norm(geo, pt, ξ)
+    Δ = _section_tangent(pt, ξ.D)
+    ref = hypot(norm(BigFloat.(Δ[:, 1])) / BigFloat(s), norm(BigFloat.(Δ[:, 2])) *
+                                                        BigFloat(s))
+    @test r isa T && isfinite(r)
+    @test abs(BigFloat(r) - ref) ≤ 64 * eps(T) * ref
 end
 
 # Near the condition number `1/√eps(T)` the factor of `UᵀU` exists and can be so inaccurate that the
