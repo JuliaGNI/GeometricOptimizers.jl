@@ -57,7 +57,9 @@ end
         AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls),
         AdamWithEuclideanDecay(; δ = zero(T), λ = T(0.1), linesearch = ls),
         BFGS(; linesearch = ls), DFP(; linesearch = ls), LBFGS(; linesearch = ls),
-        LBFGS(; memory = 2, linesearch = ls, representation = Ambient()))
+        LBFGS(; memory = 2, linesearch = ls, representation = Ambient()),
+        BarzilaiBorwein(),
+        BarzilaiBorwein(; linesearch = GeometricSolvers.Static(T(1 / 2))))
         s_h = init(prob, x0, m, d)
         s_d = init(prob, JLArray(copy(x0)), m, JLArray(copy(d)))
         _assert_method_state_backend(s_d.state.method_state, JLArray, T)
@@ -159,7 +161,12 @@ end
             AdamWithEuclideanDecay(; λ = T(0.1), linesearch = ls, representation = rep)),
         ("BFGS", BFGS(; linesearch = ls, representation = rep)),
         ("DFP", DFP(; linesearch = ls, representation = rep)),
-        ("LBFGS", LBFGS(; linesearch = ls, representation = rep))
+        ("LBFGS", LBFGS(; linesearch = ls, representation = rep)),
+        ("BarzilaiBorwein", BarzilaiBorwein()),
+        ("BarzilaiBorwein Lift", BarzilaiBorwein(; representation = rep)),
+        ("BarzilaiBorwein ProjectionTransport",
+            BarzilaiBorwein(;
+                representation = Ambient(; transport = ProjectionTransport())))
     )
 
     @testset "$name" for (name, method) in methods
@@ -243,7 +250,8 @@ end
             GradientMethod(; representation),
             MomentumMethod(; α = 0.5, linesearch, representation),
             Adam(; linesearch, representation),
-            ScalarMomentAdam(; linesearch, representation)),
+            ScalarMomentAdam(; linesearch, representation),
+            BarzilaiBorwein(; representation)),
         x in (Y, NetworkParameters((; Y, W)))
 
         host = init(prob, x, method, C; rng = Xoshiro(75))

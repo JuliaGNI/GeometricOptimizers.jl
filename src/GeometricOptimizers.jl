@@ -307,7 +307,7 @@ include("optimizers/composite_method.jl")
 # step under `solve!` and under a caller's loop, and one status with a return code.
 export OptimizationProblem, init
 export ParameterLeastSquaresProblem, HeldOutStopping
-export RiemannianTrustRegion
+export RiemannianTrustRegion, BarzilaiBorwein
 public OptimizationOptions, OptimizationStatus, OptimizationSolver, step!!
 public refresh!
 public ParameterLeastSquaresSolver, reset!
@@ -324,6 +324,7 @@ include("optimization/first_order.jl")
 include("optimization/quasi_newton.jl")
 include("optimization/newton.jl")
 include("optimization/trust_region.jl")
+include("optimization/barzilai_borwein.jl")
 include("optimization/solver.jl")
 include("optimization/proximal_gradient.jl")
 include("optimization/heldout.jl")

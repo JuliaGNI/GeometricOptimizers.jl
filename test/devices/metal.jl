@@ -256,6 +256,34 @@ if Metal.functional()
         end
     end
 
+    @testset "BarzilaiBorwein runs on Metal and matches the host" begin
+        T = Float32
+        allowscalar(false)
+        prob = OptimizationProblem((x, p) -> sum(p .* x .^ 2) / 2 - sum(x);
+            gradient = (g, x, p) -> (g .= p .* x .- 1; nothing))
+        x₀, d = T[1, -2, 3], T[1, 4, 10]
+        x, status = solve(prob, MtlArray(x₀), BarzilaiBorwein(), MtlArray(d))
+        @test x isa MtlVector{T}
+        @test status.code === GeometricOptimizers.SUCCESS
+        # the smallest curvature is 1, so the error is at most the norm of the gradient
+        @test norm(Array(x) - 1 ./ d) ≤ sqrt(eps(T)) * norm(d .* x₀ .- 1)
+
+        device(Y::StiefelManifold) = StiefelManifold(MtlArray(Y.A))
+        device(Y::GrassmannManifold) = GrassmannManifold(MtlArray(Y.A))
+        for M in (StiefelManifold, GrassmannManifold),
+            representation in (nothing, Lift(; retraction = Geodesic()))
+
+            method = BarzilaiBorwein(; representation)
+            Y₀, p = trace_point(M, T), trace_data(M, T)
+            Y, _ = solve(TRACE, Y₀, method, p; rng = Random.Xoshiro(1), max_iterations = 3)
+            Z, status = solve(TRACE, device(Y₀), method, map(MtlArray, p);
+                rng = Random.Xoshiro(1), max_iterations = 3)
+            @test Z.A isa MtlMatrix{T} && status.iterations == 3
+            @test norm(Array(Z.A) - Y.A) ≤ 1000 * eps(T)
+            @test norm(Y.A - Y₀.A) > 0.1
+        end
+    end
+
     @testset "ParameterLeastSquaresProblem runs on Metal under allowscalar(false)" begin
         T = Float32
         allowscalar(false)
@@ -801,6 +829,7 @@ if Metal.functional()
                 (MomentumMethod(; α = T(0.5), linesearch, representation), C),
                 (Adam(; linesearch, representation), C),
                 (ScalarMomentAdam(; linesearch, representation), C),
+                (BarzilaiBorwein(; representation), C),
                 (BFGS(; linesearch = fixed, representation), near),
                 (DFP(; linesearch = fixed, representation), near),
                 (LBFGS(; linesearch = fixed, representation), near),

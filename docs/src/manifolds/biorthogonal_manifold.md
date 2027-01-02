@@ -125,7 +125,7 @@ The gradient [`GradientMethod`](@ref) and [`MomentumMethod`](@ref) hold is [`glo
 
 The path of [`Adam`](@ref) does, through its entrywise moments, and [`Adam`](@ref) holds [`GeometricOptimizers.gradient_rep!`](@ref) instead of `global_rep`, for the reason the next section gives.
 
-In a solve of an [`OptimizationProblem`](@ref), and in its training loop, [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and [`ScalarMomentAdam`](@ref) run on this manifold. In a solve, [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) run on it too, and [Metrics that depend on the point](@ref) gives their formulas. [The symplectic Stiefel and the biorthogonal manifold](@ref) has the limits, and [Derivative and Step Bound of a Lift](@ref) the derivation.
+In a solve of an [`OptimizationProblem`](@ref), and in its training loop, [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and [`ScalarMomentAdam`](@ref) run on this manifold. In a solve, [`BarzilaiBorwein`](@ref), [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) run on it too, and [Metrics that depend on the point](@ref) gives the formulas of the last three. [The symplectic Stiefel and the biorthogonal manifold](@ref) has the limits, and [Derivative and Step Bound of a Lift](@ref) the derivation.
 
 ## Adam on the biorthogonal manifold
 

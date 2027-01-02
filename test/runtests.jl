@@ -75,6 +75,7 @@ const TESTS = [
         "Core: section quasi-Newton   " => "optimization/section_quasi_newton.jl",
         "Core: preconditioner         " => "optimization/preconditioner.jl",
         "Core: Newton                 " => "optimization/newton.jl",
+        "Core: Barzilai–Borwein       " => "optimization/barzilai_borwein.jl",
         "Core: solver                 " => "optimization/solver.jl",
         "Core: proximal gradient      " => "optimization/proximal_gradient.jl",
         "Core: known issues           " => "optimization/known_issues.jl",

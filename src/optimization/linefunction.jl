@@ -49,7 +49,9 @@ geometry point `pt`, with its value `f` and Euclidean gradient `g`, which are va
 `ξ`; the geometry buffer object `geo`; the method-specific state `method_state`, with `prev_pt`, a copy
 of the point it belongs to, which shows a change of `x` by the caller (both are `nothing` for a method
 without state); the `preconditioner` of the caller with its buffer and its count of failures, or `nothing`;
-the caller's `gradient_norm`, or `nothing`; the counters; and the reference values of the stop tests.
+the caller's `gradient_norm`, or `nothing`; the counters; the reference values of the stop tests; and the
+average `merit` of the values of the iterates with its `weight`, which a non-monotone line search compares its
+trials with. They are the ``C`` and the ``Q`` of Zhang and Hager, and `merit` is `f` for a monotone search.
 `gnorm` is the norm of the gradient that the stop test reads. `ad` is the preparation of an automatic
 gradient, or `nothing`.
 
@@ -89,6 +91,8 @@ mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS, PC, GN}
     reference::T
     smallest::T
     stalls::Int
+    merit::T
+    weight::T
 end
 
 function OptimizationState(geo, pt, ad, method_state = nothing;
@@ -111,8 +115,13 @@ function OptimizationState(geo, pt, ad, method_state = nothing;
         x, pt, nan, g, nan, false, false, ξ, y, y_x, nan, nothing, prev_pt,
         TrialRecord(T, _euclidean_gradient(geo, x)),
         TrialRecord(T, _euclidean_gradient(geo, x)),
-        geo, ad, method_state, pc, gradient_norm, 0, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
+        geo, ad, method_state, pc, gradient_norm, 0, 0, 0, 0, 0, zero(T), nan, nan, nan, 0,
+        nan, one(T))
 end
+
+# The value that a line search compares its trials with. An average below `f` does not count, so that a step
+# that keeps `f` passes.
+_reference(state) = max(state.f, state.merit)
 
 ## Counted evaluations
 

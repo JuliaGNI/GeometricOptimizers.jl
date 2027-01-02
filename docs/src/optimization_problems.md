@@ -85,6 +85,7 @@ Grassmann manifold. [The symplectic Stiefel and the biorthogonal manifold](@ref)
 | [`AdamWithEuclideanDecay`](@ref) | `Static(1e-3)` | `Lift()` | `Lift` only (`Ambient` throws `ArgumentError`) | section-dependent as [`Adam`](@ref); decoupled decay acts on Euclidean leaves only |
 | [`ScalarMomentAdam`](@ref) | `Static(1e-3)` | `Ambient(; transport = RotationTransport())` | `Ambient`, `Lift` | section-invariant; default `Ambient` holds no ``N \times N`` `GlobalSection` |
 | [`FactoredStiefelAdam`](@ref) | `Static(1e-3)` | ambient from `(metric, transport)` | `StiefelManifold` only | section-free and left ``O(M)``-equivariant; supports `ProjectionTransport`, `DifferentiatedCayleyTransport`, and `RotationTransport` |
+| [`BarzilaiBorwein`](@ref) | `Backtracking(; nonmonotone = 0.85)` | `Ambient(; transport = RotationTransport())` | `Ambient`, `Lift` | section-invariant; `Lift(Cayley)` matches `Ambient(CanonicalMetric, RotationTransport)` |
 
 [`MomentumMethod`](@ref) retries with steepest descent if a searching line search rejects the
 momentum direction. A step taken there restarts the momentum from `p = 0`, and a failed retry keeps
@@ -98,20 +99,21 @@ evaluation.
 and step counter. A caller that changes a manifold leaf of `solver.state.x` between two steps resets
 the momentum or the tangent moments of that leaf, which belong to the tangent space at the old point.
 Where the iterate is a single manifold point, the whole method state is reset, with the step counter.
-A change of an array leaf keeps its moments.
+A change of an array leaf keeps its moments. In [`BarzilaiBorwein`](@ref) a change of any manifold leaf
+clears the step size of the whole tree.
 
 In exact arithmetic, `Lift(; retraction = Cayley())` and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` produce the same
-`GradientMethod`, `MomentumMethod`, and `ScalarMomentAdam` iterates on the Stiefel and the Grassmann
-manifold, independent of the global section chosen for `Lift`. The same holds for
+`GradientMethod`, `MomentumMethod`, `ScalarMomentAdam`, and `BarzilaiBorwein` iterates on the Stiefel and
+the Grassmann manifold, independent of the global section chosen for `Lift`. The same holds for
 `Lift(; retraction = Geodesic())` and `Ambient(; retraction = Geodesic())` on a `StiefelManifold`.
 
 ### A geodesic step without a section
 
 `Ambient(; retraction = Geodesic())` steps along ``\exp(\alpha W)Y`` on a [`StiefelManifold`](@ref),
 with no `GlobalSection` and no ``N \times N`` array. [`GradientMethod`](@ref),
-[`MomentumMethod`](@ref), [`ScalarMomentAdam`](@ref) and [`LBFGS`](@ref) take it, for a single point
-and for the `StiefelManifold` leaves of a tree:
+[`MomentumMethod`](@ref), [`ScalarMomentAdam`](@ref), [`BarzilaiBorwein`](@ref) and [`LBFGS`](@ref) take
+it, for a single point and for the `StiefelManifold` leaves of a tree:
 
 ```@example geodesic
 using GeometricOptimizers
@@ -154,8 +156,8 @@ geodesic step are:
 ## The symplectic Stiefel and the biorthogonal manifold
 
 [`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref), [`ScalarMomentAdam`](@ref),
-[`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) run on a [`SymplecticStiefelManifold`](@ref) and a
-[`BiorthogonalManifold`](@ref), as the start and as a leaf of a tree, with
+[`BarzilaiBorwein`](@ref), [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) run on a
+[`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), as the start and as a leaf of a tree, with
 [`GeometricOptimizers.Lift`](@ref) and either retraction. Here the loss is half the squared distance to a
 point of the manifold:
 
@@ -180,14 +182,15 @@ they do not depend on the section.
 | [`GradientMethod`](@ref) | the gradient in the metric | no |
 | [`MomentumMethod`](@ref) | the gradient in the metric | no |
 | [`ScalarMomentAdam`](@ref) | the gradient in the metric and its norm | no |
+| [`BarzilaiBorwein`](@ref) | the gradient in the metric, and inner products in it | no |
 | [`Adam`](@ref) | the derivative with respect to the coordinates | yes for ``n < N``, through its entrywise moments |
 | [`BFGS`](@ref), [`DFP`](@ref) | the derivative, and the inverse ``M^{-1}`` of the metric | only where the test of ``Q`` against round-off acts |
 | [`LBFGS`](@ref) | the derivative, and the inverse ``M^{-1}`` of the metric | no |
 
 [Metrics that depend on the point](@ref) gives the formulas of the last three methods. "No" holds in exact
-arithmetic. With `representation = nothing`, [`ScalarMomentAdam`](@ref) takes the representation of each
-leaf from its type: `Ambient(; transport = RotationTransport())` on a Stiefel or a Grassmann leaf and
-`Lift()` on these two. A representation that is given holds for all leaves.
+arithmetic. With `representation = nothing`, [`ScalarMomentAdam`](@ref) and [`BarzilaiBorwein`](@ref) take
+the representation of each leaf from its type: `Ambient(; transport = RotationTransport())` on a Stiefel or
+a Grassmann leaf and `Lift()` on these two. A representation that is given holds for all leaves.
 
 These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree:
 
@@ -225,6 +228,209 @@ the symplectic Stiefel manifold, so a step size that is small enough at one poin
 ([#189](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/189)). The step bound
 ``\alpha\leq1/\rho(\xi)`` keeps the step away from the poles of the Cayley transform. It does not make
 the loss decrease.
+
+## The Barzilai–Borwein step sizes
+
+[`BarzilaiBorwein`](@ref) is steepest descent with a step size from the last step, after Barzilai and
+Borwein [barzilai1988two](@cite) and, on a manifold, Iannazzo and Porcelli
+[iannazzo2018riemannian](@cite). It reads values and gradients, and keeps one tangent vector and two
+numbers from step to step. This example minimises ``f(Y) = -\mathrm{tr}(Y^T A Y)/2``. The columns of the
+solution span the plane of the eigenvectors of ``A`` for its two largest eigenvalues, and the minimum value
+is ``-(6 + 5)/2``:
+
+```jldoctest barzilaiborwein
+julia> using GeometricOptimizers, LinearAlgebra
+
+julia> using Random: Xoshiro
+
+julia> A = Diagonal([6.0, 5.0, 3.0, 2.0, 1.0]);
+
+julia> rayleigh = OptimizationProblem((Y, p) -> -tr(Y.A' * p * Y.A) / 2;
+           gradient = (g, Y, p) -> (g .= -(p * Y.A); nothing));
+
+julia> Y₀ = rand(Xoshiro(1), StiefelManifold{Float64}, 5, 2);
+
+julia> Y, status = solve(rayleigh, Y₀, BarzilaiBorwein(), A);
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+
+julia> isapprox(status.f, -5.5; atol = 1e-8)
+true
+```
+
+The options select one of the two step sizes, another line search or another representation:
+
+```jldoctest barzilaiborwein
+julia> using GeometricOptimizers: GeometricSolvers, Lift
+
+julia> method = BarzilaiBorwein(; variant = :bb2, representation = Lift(),
+           linesearch = GeometricSolvers.Backtracking());
+
+julia> Y, status = solve(rayleigh, Y₀, method, A);
+
+julia> isapprox(status.f, -5.5; atol = 1e-8)
+true
+```
+
+### The two step sizes as least-squares solutions
+
+Let ``x`` be the iterate, ``\xi = -\lambda\,\mathrm{grad} f(x)`` with ``\lambda > 0`` the direction, and
+``x_+`` the point after a step of the length ``\alpha`` along it. On a vector space the step and the change
+of the gradient are
+```math
+s = x_+ - x = \alpha\xi , \qquad y = \nabla{}f(x_+) - \nabla{}f(x) .
+```
+Newton's method takes the direction ``-H^{-1}\nabla{}f`` with the Hessian ``H``, for which ``y \approx Hs``.
+A step size ``\lambda`` puts the multiple ``\lambda{}I`` of the identity in the place of ``H^{-1}``. No
+multiple of the identity fulfils ``y = \lambda^{-1}s`` or ``s = \lambda{}y`` in general, so each of the two
+equations is solved in the sense of least squares.
+
+For the first one, ``\mu = \lambda^{-1}`` minimises
+``\|\mu s - y\|^2 = \mu^2\langle s, s \rangle - 2\mu\langle s, y \rangle + \langle y, y \rangle``. The
+derivative vanishes at ``\mu = \langle s, y \rangle / \langle s, s \rangle``, and its inverse is
+```math
+\lambda_\mathrm{BB1} = \frac{\langle s, s \rangle}{\langle s, y \rangle} .
+```
+For the second one, ``\lambda`` minimises
+``\|s - \lambda y\|^2 = \langle s, s \rangle - 2\lambda\langle s, y \rangle + \lambda^2\langle y, y \rangle``,
+and the derivative vanishes at
+```math
+\lambda_\mathrm{BB2} = \frac{\langle s, y \rangle}{\langle y, y \rangle} .
+```
+Both are positive exactly where ``\langle s, y \rangle > 0``. Then the inequality of Cauchy and Schwarz,
+``\langle s, y \rangle^2 \leq \langle s, s \rangle \langle y, y \rangle``, gives
+``\lambda_\mathrm{BB2} \leq \lambda_\mathrm{BB1}``.
+
+On a quadratic with a symmetric positive definite Hessian ``H`` it holds that ``y = Hs``, so
+``1/\lambda_\mathrm{BB1} = \langle s, Hs \rangle / \langle s, s \rangle`` is the Rayleigh quotient of ``H``
+at ``s``, and ``1/\lambda_\mathrm{BB2} = \langle s, H^2s \rangle / \langle s, Hs \rangle`` is the one at
+``H^{1/2}s``. Both step sizes therefore lie between the inverses of the largest and of the smallest
+eigenvalue of ``H``.
+
+`variant = :alternating`, the default, takes BB1 for the first pair, BB2 for the second, and so on. `:bb1`
+and `:bb2` take one of them in every step. The code evaluates
+```math
+\lambda_\mathrm{BB1} = \frac{\|s\|}{\langle s, y \rangle}\|s\| , \qquad
+\lambda_\mathrm{BB2} = \frac{\langle s, y \rangle / \|y\|}{\|y\|} ,
+```
+which form no square of a norm.
+
+### The transport
+
+On a manifold the gradients at ``x`` and at ``x_+`` are in two tangent spaces, and their difference has no
+meaning. A transport ``T`` takes tangent vectors at ``x`` to tangent vectors at ``x_+``, and the pair is
+```math
+s = \alpha T\xi , \qquad
+y = \mathrm{grad} f(x_+) - T\,\mathrm{grad} f(x) = \mathrm{grad} f(x_+) + \lambda^{-1}T\xi .
+```
+The last form holds because ``T`` is linear and ``\mathrm{grad} f(x) = -\lambda^{-1}\xi``. So one transport,
+that of ``\xi``, serves both vectors, and the old gradient is not kept. With ``s`` and ``y`` in one tangent space,
+the two least-squares problems and their solutions are those above, with the products in the metric at
+``x_+``.
+
+| representation | transport | keeps the inner product |
+|:--|:--|:--|
+| `Ambient(; transport = RotationTransport())`, the default on a [`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref) | the rotation of the step | yes |
+| `Lift()` on these two | the coordinates of the lift stay as they are | yes |
+| `Ambient(; transport = ProjectionTransport())` | the projection onto the tangent space at ``x_+`` | no |
+| `Lift()` on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), the default there | the coordinates of the lift stay as they are, and the metric changes with the point | no |
+
+A transport that does not keep the inner product changes the pair, and with it the next ``\lambda``. It
+changes nothing else: the direction ``-\lambda\,\mathrm{grad} f`` descends for every ``\lambda > 0``. The
+formulas are the same for all transports, without a correction factor.
+
+On a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree each product is the sum over the leaves, and
+all leaves share one ``\lambda`` and one ``\alpha``.
+
+### The bounds and the step size without a pair
+
+``\lambda`` is clamped to ``[\alpha_\mathrm{min}, \alpha_\mathrm{max}]``, by default ``[10^{-10}, 10^{10}]``.
+A quotient can be very large where ``\langle s, y \rangle`` is small against ``\|s\|^2``, and very small where
+``y`` is large. ``\lambda`` has the scale of an inverse curvature of ``f``. Set the two bounds where the
+inverse curvatures of a problem leave this interval, as for an objective in very small or very large units.
+
+The geometric bound on the length of a step on a manifold is another one. It limits ``\alpha`` for every
+method, also with `Static`.
+
+A pair with ``\langle s, y \rangle \leq 0`` shows no positive curvature along the step, and gives no step size.
+Neither does a pair with a product that is not finite. The next step then has
+```math
+\lambda = \frac{1}{\|\mathrm{grad} f(x)\|} ,
+```
+clamped to the bounds, as the first step of a solve has. Its full length is 1 where no bound acts. Such a pair
+does not count in the alternation.
+
+``\lambda`` is not read again after a change of a manifold leaf by the caller, which clears it for the whole
+tree. It stays after a change of the parameters or of an array, because each pair belongs to one step with one
+value of the parameters.
+
+### The reference value of the search
+
+A step of this method can raise the objective, and a search that asks for a decrease in every step shortens
+it. The default search is therefore `Backtracking(; nonmonotone = 0.85)` of GeometricSolvers, which compares a
+trial with an average of the values of the iterates, that of Zhang and Hager [zhang2004nonmonotone](@cite).
+With the value ``f_k`` at the iterate ``k`` and the weight ``0 \leq \eta < 1``,
+```math
+C_0 = f_0 , \quad Q_0 = 1 , \qquad
+Q_{k+1} = \eta Q_k + 1 , \quad C_{k+1} = \frac{\eta Q_k C_k + f_{k+1}}{Q_{k+1}} .
+```
+``Q_k`` is the sum of the weights ``\eta^j`` of the values so far, and ``C_k`` their weighted mean. A trial
+passes where
+```math
+f(R_x(\alpha\xi)) \leq \max(f_k, C_k) + c_1\alpha\langle \mathrm{grad} f(x), \xi \rangle
+```
+up to round-off, with the retraction ``R_x``, which is ``x + \alpha\xi`` on a vector space. For ``\eta = 0`` it
+is ``C_k = f_k``, and the search is monotone. In exact arithmetic a step that passes has
+``f_{k+1} \leq C_k``, so that ``f_{k+1} \leq C_{k+1} \leq C_k``, and the maximum is ``C_k``.
+
+Three consequences for a caller:
+
+- The value can rise from one step to the next, so the last iterate, which a solve returns, need not have the
+  smallest value.
+- `solve`, `solve!` and [`GeometricOptimizers.step!!`](@ref)`(solver, p)` start the average at the value of
+  their iterate, because values of two objectives do not compare. A loop that calls only
+  `step!!(solver, p)` therefore has a monotone search. `step!!(solver)` continues the average.
+- The reference is not a feature of this method alone. Every method that holds a line search passes it to a
+  `Backtracking` with `nonmonotone > 0`.
+
+### When the gradient converges to zero
+
+The following statement is about the default search in exact arithmetic on ``\mathbb{R}^n``, without the limit
+on its number of trials, continued with `step!!(solver)` or within one solve. Let ``f`` be bounded from below,
+and let its gradient be Lipschitz continuous with the constant ``L``. Then ``\nabla{}f(x_k) \to 0``.
+
+The reason is that the clamp and the average each give one bound. With ``g = \nabla{}f(x_k)`` and
+``\xi = -\lambda{}g``, the Lipschitz condition gives
+```math
+f(x_k + \alpha\xi) \leq f_k - \alpha\lambda\|g\|^2 + \frac{L}{2}\alpha^2\lambda^2\|g\|^2 .
+```
+So every trial with ``\alpha\lambda \leq 2(1 - c_1)/L`` passes, and the more so against ``C_k \geq f_k``. The
+search starts from ``\alpha = 1`` and shortens a refused step at most by the factor 10. The step that it takes
+has therefore
+```math
+\alpha\lambda \geq \delta , \qquad \delta = \min\left(\alpha_\mathrm{min}, \frac{2(1 - c_1)}{10L}\right) ,
+```
+and ``f_{k+1} \leq C_k - c_1\delta\|g\|^2``. With ``Q_{k+1} \leq 1/(1 - \eta)``, the recurrence gives
+```math
+C_{k+1} = C_k - \frac{C_k - f_{k+1}}{Q_{k+1}} \leq C_k - (1 - \eta)c_1\delta\|\nabla{}f(x_k)\|^2 .
+```
+``C_k \geq f_k`` is bounded from below, so the sum of the ``\|\nabla{}f(x_k)\|^2`` is finite.
+
+The statement holds for every ``\lambda`` within the bounds, and not only for the quotients. It says nothing
+about a rate, about the convergence of the iterates, or about `Static`, which tests no step. It does not cover a
+manifold. A convergence result of Iannazzo and Porcelli for their own line search is not carried over to this
+one.
+
+### The range and the cost
+
+The iterates do not change where the objective is multiplied by a factor, while the inverse curvatures stay
+within the bounds. The tests use the factors ``3 \cdot 10^{-8}`` and ``3 \cdot 10^{8}`` on a quadratic. There is
+no claim for a scaled ``x``, because the first step has the length 1 in its units.
+
+``k`` steps without a refused trial evaluate ``k + 1`` values and ``k + 1`` gradients, and each refused trial
+one value more. The method does not run in a training loop and raises an `ArgumentError` there, because a pair
+needs two gradients with the same parameters. It takes no `preconditioner`.
 
 ## Quasi-Newton methods
 
@@ -927,7 +1133,7 @@ status
 | `STALLED` | it makes no more progress, and the gradient test does not hold, or [`RiemannianTrustRegion`](@ref) refused the 50 trials of a step and the last value is finite |
 | `MAXITERS` | it reached `max_iterations` |
 | `NONFINITE` | the value, the gradient or its norm is not finite at the start, or one of them or the iterate is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, or where the norm of the gradient or of the step is not finite |
-| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or [`ProximalGradient`](@ref) found no step size that lowers it enough, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
+| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective (with a non-monotone `Backtracking`, none at or below its reference value), or [`ProximalGradient`](@ref) found no step size that lowers it enough, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
 with the start ``x_0`` of the solve. By default `g_abstol` is 0 and `g_reltol` is the square root of
@@ -1014,7 +1220,9 @@ of the other methods). The searches differ in what they evaluate at a trial and 
 
 - `Static` takes a fixed step and evaluates nothing before it. Its step does not adapt to the objective.
 - `Backtracking` evaluates values. Where the decrease along the direction is below the rounding error of
-  the objective, as with a large constant offset, a comparison of values does not show it.
+  the objective, as with a large constant offset, a comparison of values does not show it. With
+  `nonmonotone > 0` it compares a trial with an average of the values of the iterates, as
+  [The reference value of the search](@ref) describes.
 - `Bisection` evaluates a value and, where that is finite, a slope at every trial.
 - `StrongWolfe` evaluates values, and a slope where the value passes. With `approximate = true` it also
   accepts a step by its slope where the change of the value is within its rounding error. With a
@@ -1031,5 +1239,5 @@ Modules = [GeometricOptimizers]
 Pages = ["/optimization/problem.jl", "/optimization/options.jl", "/optimization/geometry.jl",
     "/optimization/section_geometry.jl", "/optimization/linefunction.jl", "/optimization/gradient.jl",
     "/optimization/first_order.jl", "/optimization/quasi_newton.jl", "/optimization/newton.jl",
-    "/optimization/solver.jl"]
+    "/optimization/barzilai_borwein.jl", "/optimization/solver.jl"]
 ```

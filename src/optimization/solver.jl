@@ -321,9 +321,10 @@ the caller changed in place; of what the objective reads; or of the iterate `sol
 `p` and evaluates the value and the gradient at the iterate again before the step, whatever `p` is, at
 the cost of one value and one gradient. The gradient there becomes the reference of the relative gradient
 test, and the count of stalled iterations starts again, because the values of two objectives do not
-compare. A caller that changed the objective alone passes `solver.p`. A `p` of another type than that of
-[`init`](@ref CommonSolve.init), and a changed iterate with a drift that `init` refuses, raise an
-`ArgumentError`.
+compare. For the same reason the reference value of a non-monotone `Backtracking` becomes the value there,
+so a loop that calls only this form has a monotone search. A caller that changed the objective alone passes
+`solver.p`. A `p` of another type than that of [`init`](@ref CommonSolve.init), and a changed iterate with a
+drift that `init` refuses, raise an `ArgumentError`.
 """
 function step!!(solver::OptimizationSolver)
     (; state, method, options, prob) = solver
@@ -375,6 +376,8 @@ function evaluate!!(solver::OptimizationSolver; refresh::Bool = true)
     state.gnorm = _stop_norm(state, state.pt, state.g)
     state.measure = state.reference = state.smallest = stationarity(state, method)
     state.stalls = 0
+    state.merit = state.f
+    state.weight = one(state.f)
     state.held = true
     state
 end
@@ -385,7 +388,7 @@ end
 
 # Count a step taken from the value `f`, and whether it is a stall: a change of the value within its
 # rounding error without a new smallest measure of stationarity. A step that lowers that measure is
-# progress that the value cannot show.
+# progress that the value cannot show. Advance the reference value of the line search.
 function record_step!!(state, method, f)
     state.iterations += 1
     state.measure = stationarity(state, method)
@@ -393,6 +396,24 @@ function record_step!!(state, method, f)
     lower = state.measure < state.smallest
     state.stalls = flat && !lower ? state.stalls + 1 : 0
     lower && (state.smallest = state.measure)
+    _advance_reference!!(state, oftype(state.f, _nonmonotone(method)))
+end
+
+# The weight `η` of the earlier values in the reference of the line search of `method`. Only `Backtracking`
+# reads a reference, and with 0 the reference is the value at the iterate.
+function _nonmonotone(method)
+    hasfield(typeof(method), :linesearch) ? _search_nonmonotone(method.linesearch) : 0
+end
+_search_nonmonotone(_) = 0
+_search_nonmonotone(linesearch::GeometricSolvers.Backtracking) = linesearch.nonmonotone
+
+# The recurrence of Zhang and Hager for the average `merit` and its `weight`, with the value at the new
+# iterate: `Q₊ = ηQ + 1` and `C₊ = (ηQC + f₊)/Q₊`.
+function _advance_reference!!(state, η)
+    weight = η * state.weight + 1
+    old = η * state.weight / weight
+    state.merit = old * state.merit + (1 - old) * state.f
+    state.weight = weight
     state
 end
 

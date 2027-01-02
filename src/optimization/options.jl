@@ -26,7 +26,8 @@ const SUCCESS = GeometricSolvers.SUCCESS
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve that makes no more progress while its gradient
 test fails: `max_stalls` consecutive iterations changed `f` within its rounding error and did not lower
 the smallest measure of stationarity, by default the gradient norm, or the line search found no decrease
-above that error, or a [`RiemannianTrustRegion`](@ref) refused all trials of a step. `gnorm` of the
+above that error, or a [`RiemannianTrustRegion`](@ref) refused all trials of a step. A non-monotone
+`Backtracking` measures the decrease from its reference value, which can be above `f`. `gnorm` of the
 status says how far the gradient test is from holding.
 """
 const STALLED = GeometricSolvers.STALLED
@@ -61,7 +62,8 @@ const NONFINITE = GeometricSolvers.NONFINITE
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose line search found no step that keeps or
 lowers `f`, such as one along a direction that does not descend, and of a [`ProximalGradient`](@ref)
-solve in which no step size gives an accepted step. A [`Newton`](@ref) with a
+solve in which no step size gives an accepted step. For a non-monotone `Backtracking` the step is at or
+below its reference value, in place of `f`. A [`Newton`](@ref) with a
 [`GeometricOptimizers.GradientRegularization`](@ref) has no line search: the code says that its shifted
 Hessian is not positive definite, or that its unit step raises `f` by more than the rounding error.
 """
@@ -145,7 +147,8 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
 - `hvp_calls`: the products of the Hessian with a vector, which [`RiemannianTrustRegion`](@ref) takes. A
   product by a difference of gradients also counts its evaluation in `g_calls`.
 - `linesearch_failures`: the line searches that ended with another code than `SUCCESS`. The solve goes
-  on where the step of such a search keeps or lowers `f`. [`ProximalGradient`](@ref) counts here
+  on where the step of such a search keeps or lowers `f`, or is at or below the reference value of a
+  non-monotone `Backtracking`. [`ProximalGradient`](@ref) counts here
   the steps in which no step size lowers `f` enough. A refused unit step of a
   [`GeometricOptimizers.GradientRegularization`](@ref) counts too, and ends the solve.
 - `preconditioner_failures`: the steps of [`LBFGS`](@ref) at which the preconditioner was not positive

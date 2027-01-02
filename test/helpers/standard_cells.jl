@@ -50,15 +50,15 @@ standard_fixed_step(T) = Static(T(1e-3))
 """
     STANDARD_COLUMNS
 
-The twenty columns of the standard test set, all with the default retraction. The three columns of
-`Newton` run on the problems on a `Vector` only. The ten `core` columns solve an `OptimizationProblem`:
+The twenty-one columns of the standard test set, all with the default retraction. The three columns of
+`Newton` run on the problems on a `Vector` only. The eleven `core` columns solve an `OptimizationProblem`:
 `GradientMethod core`, `GradientMethod core Backtracking`, `MomentumMethod core Static`,
-`Adam core Static`, `BFGS core`, `DFP core`, `LBFGS core`, and `RiemannianTrustRegion core`, with the
-products of the Hessian by differences of gradients, across all eleven problems (in the default `Lift()`
-representation on manifolds and parameter trees), and `Newton core` and `Newton core spectral`, with a
-`SpectralModification`, on those on a `Vector`.
-`GradientMethod core`, `BFGS core`, `DFP core`, `LBFGS core`, and the two of `Newton` have the default
-line search of their method.
+`Adam core Static`, `BFGS core`, `DFP core`, `LBFGS core`, `RiemannianTrustRegion core`, with the
+products of the Hessian by differences of gradients, and `BarzilaiBorwein core` across all eleven problems
+(in the default representation of the method on manifolds and parameter trees), and `Newton core` and
+`Newton core spectral`, with a `SpectralModification`, on those on a `Vector`.
+`GradientMethod core`, `BFGS core`, `DFP core`, `LBFGS core`, `BarzilaiBorwein core`, and the two of
+`Newton` have the default line search of their method.
 `LevenbergMarquardt` runs on problems with a residual (`residual_only = true`) through
 `ParameterLeastSquaresProblem`.
 """
@@ -99,6 +99,8 @@ const STANDARD_COLUMNS = (
         T -> nothing, 200, true),
     StandardColumn(
         "RiemannianTrustRegion core", RiemannianTrustRegion(), T -> nothing, 200, false),
+    StandardColumn("BarzilaiBorwein core",
+        GeometricOptimizers.core_method(Float64, BarzilaiBorwein()), T -> nothing, 200, false),
     StandardColumn("LevenbergMarquardt",
         GeometricSolvers.GaussNewton(;
             globalization = GeometricSolvers.LevenbergMarquardt()),
