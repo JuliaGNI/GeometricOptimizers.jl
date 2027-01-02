@@ -1081,13 +1081,3 @@ of the other methods). The searches differ in what they evaluate at a trial and 
 `status.linesearch_failures` counts the searches that did not reach their own condition, for
 [`ProximalGradient`](@ref) the steps in which no step size lowers the objective enough, and a refused
 unit step of a [`GeometricOptimizers.GradientRegularization`](@ref).
-
-## Reference
-
-```@autodocs
-Modules = [GeometricOptimizers]
-Pages = ["/optimization/problem.jl", "/optimization/options.jl", "/optimization/geometry.jl",
-    "/optimization/section_geometry.jl", "/optimization/linefunction.jl", "/optimization/gradient.jl",
-    "/optimization/first_order.jl", "/optimization/quasi_newton.jl", "/optimization/newton.jl",
-    "/optimization/solver.jl"]
-```
