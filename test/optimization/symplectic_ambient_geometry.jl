@@ -333,6 +333,14 @@ end
     @test status.code === NONFINITE && status.iterations == 0 && x.A == U.A
 end
 
+# The norm of `small_singular_value` is finite, and its square overflows.
+@testset "The norm at a small singular value, $T" for T in REAL_ELTYPES
+    U, Δ, s = small_singular_value(T)
+    geo = geometry(U, Ambient())
+    r = riemannian_norm(geo, point(geo, U), Δ)
+    @test r isa T && isinf(r^2) && near(r / s, sqrt(2))
+end
+
 @testset "20 steps of `Ambient` and `Lift`, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
     R in RETRACTIONS
 

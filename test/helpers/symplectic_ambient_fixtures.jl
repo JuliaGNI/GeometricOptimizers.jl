@@ -19,6 +19,13 @@ function methods_with(representation, T)
         ScalarMomentAdam(; linesearch, representation))
 end
 
+# A point with the singular values `s` and `1/s`, for `1/s` near `1/√floatmax(T)`, and a tangent vector
+# there whose norm in the metric is `√(2s² + 1/s²)`.
+function small_singular_value(::Type{T}) where {T}
+    s = T === Float32 ? T(1.5f19) : T(1e154)
+    (SymplecticStiefelManifold(T[s 0; 0 0; 0 inv(s); 0 0]), T[0 0; -1 -1; 0 0; 0 -1], s)
+end
+
 # A Stiefel leaf, a symplectic leaf and a vector, each with the loss of its distance to a target.
 array(x::Manifold) = x.A
 array(x) = x

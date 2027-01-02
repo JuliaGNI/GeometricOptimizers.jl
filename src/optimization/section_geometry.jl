@@ -82,7 +82,7 @@ end
 
 # `𝕁` and `𝕀` have all singular values 1, so a matrix without full rank has a drift of at least 1, and a
 # drift below 1 is enough for a section and for the metric.
-function _check_point(
+function _check_section_point(
         geo::Union{SectionGeometry, SymplecticAmbientGeometry}, Y::SectionManifold)
     all(isfinite, Y.A) || return nothing
     d = drift(geo, Y)
@@ -90,6 +90,15 @@ function _check_point(
         "the matrix is no point of `$(nameof(typeof(Y)))`: it has the drift $d from the manifold, " *
         "and a solve needs one below 1; start from a point of the manifold, such as one of `rand`"))
     nothing
+end
+function _check_point(
+        geo::Union{SectionGeometry{<:SymplecticStiefelManifold}, SymplecticAmbientGeometry},
+        Y::SymplecticStiefelManifold)
+    _check_section_point(geo, Y)
+end
+function _check_point(
+        geo::SectionGeometry{<:BiorthogonalManifold}, Y::BiorthogonalManifold)
+    _check_section_point(geo, Y)
 end
 
 # The section of `Y`, which is `NaN` where `Y` is not finite.
@@ -100,12 +109,21 @@ function _complete_section(geo::SectionGeometry{MT, T}, Y, rng::AbstractRNG) whe
     all(isfinite, Y.A) ? copyto!(λ, global_section(rng, Y)) : fill!(λ, T(NaN))
 end
 
-function point(geo::SectionGeometry{MT, T}, Y::SectionManifold{T},
-        rng::AbstractRNG = Random.default_rng()) where {MT, T}
+function _section_point(geo::SectionGeometry{MT, T}, Y, rng::AbstractRNG) where {MT, T}
     size(Y) == _manifold_size(geo) || throw(DimensionMismatch(
         "point of size $(size(Y)) does not match geometry size $(_manifold_size(geo))"))
     Y_owned = _wrap_manifold(Y, copy(Y.A))
     _global_section_unchecked(Y_owned, _complete_section(geo, Y_owned, rng))
+end
+function point(geo::SectionGeometry{<:SymplecticStiefelManifold, T},
+        Y::SymplecticStiefelManifold{T},
+        rng::AbstractRNG = Random.default_rng()) where {T}
+    _section_point(geo, Y, rng)
+end
+function point(geo::SectionGeometry{<:BiorthogonalManifold, T},
+        Y::BiorthogonalManifold{T},
+        rng::AbstractRNG = Random.default_rng()) where {T}
+    _section_point(geo, Y, rng)
 end
 
 # The section of a point is never tested for validity: the round-off of many steps is no edit, and a new
@@ -116,14 +134,25 @@ function _refresh_point_changed!!(pt::GlobalSection, geo::SectionGeometry, rng::
     true
 end
 
-function _reset_point!!(
+function _reset_section_point!!(
         pt::GlobalSection, geo::SectionGeometry, x::SectionManifold, rng::AbstractRNG, ref)
     copyto!(pt.Y.A, x.A)
     _refresh_point_changed!!(pt, geo, rng, ref)
     pt
 end
+function _reset_point!!(pt::GlobalSection{T, <:SymplecticStiefelManifold},
+        geo::SectionGeometry{<:SymplecticStiefelManifold, T},
+        x::SymplecticStiefelManifold{T}, rng::AbstractRNG, ref) where {T}
+    _reset_section_point!!(pt, geo, x, rng, ref)
+end
+function _reset_point!!(pt::GlobalSection{T, <:BiorthogonalManifold},
+        geo::SectionGeometry{<:BiorthogonalManifold, T},
+        x::BiorthogonalManifold{T}, rng::AbstractRNG, ref) where {T}
+    _reset_section_point!!(pt, geo, x, rng, ref)
+end
 
-function drift(geo::SectionGeometry{MT, T}, U::SymplecticStiefelManifold) where {MT, T}
+function drift(geo::SectionGeometry{<:SymplecticStiefelManifold, T},
+        U::SymplecticStiefelManifold) where {T}
     mul!(geo.S, U.A', _poisson_mul(U.A))
     k = geo.ws.n ÷ 2
     @views begin
@@ -132,7 +161,8 @@ function drift(geo::SectionGeometry{MT, T}, U::SymplecticStiefelManifold) where 
     end
     T(norm(geo.S))
 end
-function drift(geo::SectionGeometry{MT, T}, Y::BiorthogonalManifold) where {MT, T}
+function drift(geo::SectionGeometry{<:BiorthogonalManifold, T},
+        Y::BiorthogonalManifold) where {T}
     Φ, Ψ = _biorthogonal_halves(Y)
     mul!(geo.S, Ψ', Φ)
     geo.S .-= geo.ws.unit
@@ -179,21 +209,41 @@ function inner(::SectionGeometry{MT, T}, x::GlobalSection, ξ::LiftVector,
     T(_metric_inner(x.Y, Δ₁, ξ === η ? Δ₁ : _section_tangent(x, η.D)))
 end
 
-# The metric divides by the largest entry first, so that no square overflows or underflows. Its square is
-# positive in exact arithmetic. Where the condition number of a symplectic point is near `1/√eps(T)`, the
-# Cholesky factor can be so inaccurate that the square is negative, and then the norm is `NaN`, as
-# where the factorisation fails.
 function riemannian_norm(::SectionGeometry, x::GlobalSection, ξ::LiftVector)
     _metric_norm!(x.Y, _section_tangent(x, ξ.D))
 end
 
-# The norm of the tangent vector `Δ` at `Y`, which divides `Δ` in place.
-function _metric_norm!(Y::SectionManifold, Δ::AbstractMatrix{T}) where {T}
+# The norm of the tangent vector `Δ` at a point, for both representations. It overwrites `Δ`, which it
+# divides by the largest entry first, so that no square overflows or underflows.
+function _metric_norm!(::BiorthogonalManifold, Δ::AbstractMatrix{T}) where {T}
+    isempty(Δ) && return zero(T)
     m = T(maximum(abs, Δ))
     iszero(m) && return m
     Δ ./= m
-    s = T(_metric_inner(Y, Δ, Δ))
+    s = T(dot(Δ, Δ))
     s > 0 ? m * sqrt(s) : T(NaN)
+end
+
+# Scales `Δ` by its largest entry and `E = ΔR⁻¹` by its norm before squaring so that a small singular value
+# of `U` near `1/√floatmax(T)` does not overflow `dot(E, E)` while the Riemannian norm fits in `T`. Where the
+# condition number of `U` is near `1/√eps(T)`, the Cholesky factor can be so inaccurate that `1 - ‖F‖²/2`
+# is not positive, and then the norm is `NaN`, as where the factorisation fails.
+function _metric_norm!(U::SymplecticStiefelManifold, Δ::AbstractMatrix{T}) where {T}
+    isempty(Δ) && return zero(T)
+    m = T(maximum(abs, Δ))
+    iszero(m) && return m
+    isfinite(m) || return T(NaN)
+    Δ ./= m
+    C = _gram_factor(U)
+    issuccess(C) || return T(NaN)
+    E = _divide_by_factor(Δ, C.U)
+    nE = T(norm(E))
+    (isfinite(nE) && nE > 0) || return iszero(nE) ? zero(T) : T(NaN)
+    E ./= nE
+    F = C.L \ Array(_poisson_tmul(U.A)' * E)
+    r = T(norm(F))
+    s = one(T) - r^2 / 2
+    s > 0 ? (nE >= 1 ? m * (nE * sqrt(s)) : (m * nE) * sqrt(s)) : T(NaN)
 end
 
 # The metrics of the two manifolds. That of `SymplecticStiefelManifold` is
@@ -202,7 +252,7 @@ end
 # gives `NaN`. It is computed on the host, as are the solves with the small matrices.
 _metric_inner(::BiorthogonalManifold, Δ₁, Δ₂) = dot(Δ₁, Δ₂)
 function _metric_inner(U::SymplecticStiefelManifold, Δ₁, Δ₂)
-    C = cholesky(Symmetric(Array(U.A' * U.A)); check = false)
+    C = _gram_factor(U)
     issuccess(C) || return eltype(Δ₁)(NaN)
     X = _poisson_tmul(U.A)
     function factors(Δ)
@@ -212,6 +262,11 @@ function _metric_inner(U::SymplecticStiefelManifold, Δ₁, Δ₂)
     E₁, F₁ = factors(Δ₁)
     E₂, F₂ = Δ₁ === Δ₂ ? (E₁, F₁) : factors(Δ₂)
     dot(E₁, E₂) - dot(F₁, F₂) / 2
+end
+
+# The Cholesky factorisation of `UᵀU`, on the host also for a `U` on a device.
+function _gram_factor(U::SymplecticStiefelManifold)
+    cholesky(Symmetric(Array(U.A' * U.A)); check = false)
 end
 
 # `ΔR⁻¹` for a triangular `R` on the host. A `Δ` on a device is multiplied there by a copy of `R⁻¹`.

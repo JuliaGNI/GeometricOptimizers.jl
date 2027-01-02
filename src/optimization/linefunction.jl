@@ -260,7 +260,7 @@ Move `state` to the point at the step `α` along its direction, update `state.me
 [`GeometricOptimizers.update_method!!`](@ref) when `method` carries state, and return the
 `ReturnCode`: `SUCCESS`, or [`NONFINITE`](@ref GeometricOptimizers.NONFINITE) where the trial point,
 value, or gradient there is not finite, the trial point is too far from its manifold, or the norm of the
-gradient there or of the step is `NaN`, which leaves both the iterate and `state.method_state` as they were.
+gradient there or of the step is not finite, which leaves both the iterate and `state.method_state` as they were.
 
 The value and the gradient of the trial at `α` become those of the new iterate, and what no trial has is
 evaluated. `φα` is the value at `α` where a search returned it, and `NaN` otherwise.
@@ -274,7 +274,7 @@ function take_step!!(state, method, prob, p, α, φα = oftype(α, NaN))
     gnorm = _riemannian_gradient_norm(state.geo, state.y, trial.g)
     isfinite(trial.f) && isfinite(gnorm) || return NONFINITE
     stepnorm = α * riemannian_norm(state.geo, state.pt, state.ξ)
-    isnan(stepnorm) && return NONFINITE
+    isfinite(stepnorm) || return NONFINITE
     state.stepnorm = stepnorm
     if state.method_state !== nothing
         copy_point!!(state.prev_pt, state.geo, state.pt)

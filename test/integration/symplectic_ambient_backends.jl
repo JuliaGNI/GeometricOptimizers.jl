@@ -3,7 +3,7 @@
 # Cholesky factorisation, so that one has to be taken on the host.
 
 using GeometricOptimizers
-using GeometricOptimizers: Ambient, step!!
+using GeometricOptimizers: Ambient, geometry, point, riemannian_norm, step!!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
 using LinearAlgebra: norm
@@ -21,6 +21,14 @@ on_device(x::Manifold) = typeof(x).name.wrapper(JLArray(x.A))
 on_device(x::NetworkParameters) = NetworkParameters(map(on_device, params(x)))
 on_device(x::NamedTuple) = map(on_device, x)
 on_device(x::AbstractArray) = JLArray(x)
+
+@testset "The norm of a `JLArray` at a small singular value, $T" for T in REAL_ELTYPES
+    U, Δ, s = small_singular_value(T)
+    V = on_device(U)
+    geo = geometry(V, Ambient())
+    r = riemannian_norm(geo, point(geo, V), on_device(Δ))
+    @test r isa T && near(r / s, sqrt(2))
+end
 
 @testset "A `JLArray` and the host, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
     R in RETRACTIONS

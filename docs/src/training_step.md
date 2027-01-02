@@ -139,8 +139,8 @@ more than the one evaluation at the iterate that a training step makes.
 [`SymplecticStiefelManifold`](@ref) and [`BiorthogonalManifold`](@ref) leaves.
 [The symplectic Stiefel and the biorthogonal manifold](@ref) has the limits that hold there. The loop has a
 fixed or a scheduled step size, so a momentum that ascends is not retried. A step to a point with a drift of 1
-or more is not taken, and its code is `NONFINITE`. The same holds where the norm of the gradient
-or of the step in the symplectic metric is `NaN`, at an ill-conditioned point.
+or more is not taken, and its code is `NONFINITE`. The same holds where the norm of the gradient or of the step is not finite, such as in the
+symplectic metric at an ill-conditioned point.
 
 ## Packed leaves
 
