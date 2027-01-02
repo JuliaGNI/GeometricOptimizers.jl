@@ -156,9 +156,10 @@ check_gradient(cancelling, [1.3]; rtol = 1024 * eps()).passed
 - **A Riemannian product in place of the Euclidean one.** `check_hvp` compares the whole matrix that `hvp`
   writes, its normal part too. A product that already holds the curvature term, or only the tangent part,
   fails.
-- **Devices.** The random numbers are drawn on the host and copied. [`Cayley`](@ref) and
-  [`GeometricOptimizers.Ambient`](@ref) need an LU factorisation on the device of the point;
-  `Lift(; retraction = Geodesic())` needs none.
+- **Devices.** The random numbers are drawn on the host and copied. [`Cayley`](@ref), the default
+  retraction of [`GeometricOptimizers.Lift`](@ref) and [`GeometricOptimizers.Ambient`](@ref), needs an LU
+  factorisation on the device of the point; `Lift(; retraction = Geodesic())` and, on a
+  [`StiefelManifold`](@ref), `Ambient(; retraction = Geodesic())` need none.
 
 **Evaluations.** For the ``n`` steps of an element type, 24 in `Float32` and 53 in `Float64`,
 `check_gradient` evaluates the objective ``2n + 1`` times and the gradient once. `check_hvp` evaluates
@@ -245,7 +246,8 @@ expansion ``Y + hWY + \frac{h^2}{2}W^2Y + O(h^3)``. It agrees with the canonical
 order, and [`Cayley`](@ref) and [`Geodesic`](@ref) both read 2. In
 `Ambient(; metric = EuclideanMetric())` the retraction is the same Cayley transform and the geodesic is
 another one. The two second derivatives differ by ``(\mathbb{I} - YY^T)\, \Xi Y^T \Xi``, and the reading is
-1 where this matrix is not zero. The retraction is then of first order, and the check passes.
+1 where this matrix is not zero. The retraction is then of first order, and the check passes. The same
+holds with `retraction = Geodesic()`, whose curve ``\exp(hW)\, Y`` is the canonical geodesic.
 
 ### The rounding error
 

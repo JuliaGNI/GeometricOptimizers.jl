@@ -342,7 +342,9 @@ numbers the solve converts to the element type of its iterate, and `nothing` sta
 [`GeometricOptimizers.Ambient`](@ref), which holds no section. In exact arithmetic the iterates on a
 [`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref) do not depend on the section, and
 `Lift(; retraction = Cayley())` and
-`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones.
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` give the same ones. On
+`StiefelManifold`, `Lift(; retraction = Geodesic())` and `Ambient(; retraction = Geodesic())` agree in
+the same way.
 
 The pairs are tangent vectors, with the metric as their inner product, and ``M = I``. The solve
 holds `memory` pairs and the buffers of one more. The curvature test, the restart and a change of the
@@ -517,7 +519,8 @@ step taken there restarts the momentum from `p = 0`, and a failed retry keeps `p
 [`GeometricOptimizers.Ambient`](@ref). `nothing` stands for `Lift()`. On [`StiefelManifold`](@ref)
 and [`GrassmannManifold`](@ref), the iterates of `MomentumMethod` do not depend on the section
 chosen for `Lift` in exact arithmetic, and `Lift(; retraction = Cayley())` agrees with
-`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`.
+`Ambient(; metric = CanonicalMetric(), transport = RotationTransport())`. On `StiefelManifold`,
+`Lift(; retraction = Geodesic())` agrees with `Ambient(; retraction = Geodesic())` in the same way.
 
 [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` take a line search of their own and do not accept
 a `representation`, so they refuse a `MomentumMethod` that holds either.
@@ -750,8 +753,10 @@ In a solve of an [`OptimizationProblem`](@ref), `ScalarMomentAdam` runs on plain
 [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), the iterates do not depend on the section
 chosen for `Lift` in exact arithmetic, and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agrees with
-`Lift(; retraction = Cayley())`. [`Optimizer`](@ref) and [`TrainingOptimizer`](@ref)`(x; …)` refuse a
-`ScalarMomentAdam` with non-`nothing` `α_max`, `linesearch` or `representation`.
+`Lift(; retraction = Cayley())`. On `StiefelManifold`, `Ambient(; retraction = Geodesic())` agrees
+with `Lift(; retraction = Geodesic())` in the same way. [`Optimizer`](@ref) and
+[`TrainingOptimizer`](@ref)`(x; …)` refuse a `ScalarMomentAdam` with non-`nothing` `α_max`,
+`linesearch` or `representation`.
 """
 struct ScalarMomentAdam{
     T,

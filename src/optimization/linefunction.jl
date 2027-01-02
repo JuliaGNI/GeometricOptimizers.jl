@@ -19,11 +19,7 @@ end
 # `y_step` type parameter `ST` across CPU, `Metal`, and parameter trees without abstract fields.
 _dummy_step(::EuclideanGeometry) = nothing
 _dummy_step(::LiftGeometry) = nothing
-function _dummy_step(geo::AmbientGeometry{<:Any, T}) where {T}
-    fill!(geo.ws.M₂ₖ, zero(T))
-    view(geo.ws.M₂ₖ, LinearAlgebra.diagind(geo.ws.M₂ₖ)) .= one(T)
-    AmbientStep(geo.scaled, LinearAlgebra.lu!(geo.ws.M₂ₖ))
-end
+_dummy_step(geo::AmbientGeometry) = AmbientStep(geo.scaled, _placeholder_factor!(geo))
 function _dummy_step(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
     _tree_map(_dummy_step, Val(K), geo.leaves)
 end

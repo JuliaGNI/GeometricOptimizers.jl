@@ -223,6 +223,16 @@ end
     end
 end
 
+@testset "the names of the proximal gradient method" begin
+    documented = keys(Base.Docs.meta(GeometricOptimizers))
+    for s in (:ProximalGradient, :ProximalTerm, :RowNormSum, :AbsoluteSum, :term_value, :prox!,
+        :prox_jacobian!, :is_rotation_invariant)
+        @test Base.ispublic(GeometricOptimizers, s)
+        @test Base.isexported(GeometricOptimizers, s) == (s === :ProximalGradient)
+        @test Base.Docs.Binding(GeometricOptimizers, s) in documented
+    end
+end
+
 @testset "the checkers are public, documented and not exported" begin
     documented = keys(Base.Docs.meta(GeometricOptimizers))
     for s in (:check_gradient, :check_retraction, :check_hvp,

@@ -77,7 +77,7 @@ save("f_ls_optimizer.png", fig)
 nothing # hide
 ```
 
-![](f_ls_optimizer.png)
+![The line search problem of the Newton optimizer as a function of the step length, for steps between -2 and 1.](f_ls_optimizer.png)
 
 !!! info
     Note the different shape of the line search problem in the case of the optimizer, especially that the line search problem can take negative values in this case!

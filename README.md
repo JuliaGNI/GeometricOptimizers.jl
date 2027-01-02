@@ -42,7 +42,8 @@ builds on this package; an optional extension integrates with
   (with the `AdamOptimizerWithDecay` convenience pairing), `Backtracking`, `Quadratic`,
   `BierlaireQuadratic`, `Bisection`, and `StrongWolfe` line searches.
 - **Problem interfaces and minibatch training:** `OptimizationProblem` with `init`, `solve`,
-  `solve!`, and `GeometricOptimizers.step!!`, `ADTypes`/`DifferentiationInterface` gradients,
+  `solve!`, and `GeometricOptimizers.step!!`, `ProximalGradient` for an objective with a convex
+  nonsmooth term on a Stiefel or Grassmann manifold, `ADTypes`/`DifferentiationInterface` gradients,
   `GeometricOptimizers.Lift` and `GeometricOptimizers.Ambient` tangent representations, and
   optional periodic re-orthonormalization; the trust-region method `RiemannianTrustRegion` for an
   `OptimizationProblem` on an array, a `StiefelManifold`, a `GrassmannManifold` or a parameter tree;
