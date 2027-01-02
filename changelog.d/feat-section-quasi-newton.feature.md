@@ -1,0 +1,5 @@
+- **`BFGS`, `DFP` and `LBFGS` solve an `OptimizationProblem` on a `SymplecticStiefelManifold` and a `BiorthogonalManifold`, as the start and as a leaf of a parameter tree** (relates to #189). They run with `Lift`, and with `Cayley` or `Geodesic`.
+  - The secant pairs hold differences of the derivative with respect to the coordinates of a lift, and the approximate inverse Hessian starts from the inverse of the metric, which has a closed form.
+  - A pair needs positive curvature in the metric and the cautious test of Li and Fukushima. A pair that fails either empties the memory, and the next step is along the negative gradient. `Optimizer` skips such a pair and keeps its memory.
+  - Before the first pair in use, and after the memory empties, the direction is the negative gradient at the present point. In `Optimizer`, `BFGS` and `DFP` keep the inverse of the metric at the start after a rejected first pair.
+  - The manual derives the formulas in *Metrics that depend on the point*, and states which assumptions of the convergence theorems do not hold on these manifolds.

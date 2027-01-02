@@ -195,6 +195,35 @@ function _derivative_rep!!(geo::SectionGeometry{<:BiorthogonalManifold}, x::Glob
     geo.grad_tmp
 end
 
+# A Euclidean gradient whose derivative form is `c`: `⟨G, λ(Y)BE⟩ = ⟨c, B⟩` for every lift `B`. A
+# symplectic `c` leaves the block `X₂₂` of `X` free, and an off-diagonal entry of a symmetric block of a
+# lift is stored once and occurs twice, so `X` holds half of it.
+function _euclidean_covector(x::GlobalSection, c::SymplecticLieAlgHorMatrix)
+    function symmetric(S)
+        M = Matrix(S)
+        (M .+ LinearAlgebra.Diagonal(LinearAlgebra.diag(M))) ./ 2
+    end
+    X = vcat(hcat(c.A₁, symmetric(c.B₁)), hcat(symmetric(c.C₁), zero(c.A₁)))
+    _poisson_mul(x.Y.A * _poisson_tmul(X) .+ x.λ * _poisson_tmul(Matrix(c.B)))
+end
+function _euclidean_covector(x::GlobalSection, c::BiorthogonalLieAlgHorMatrix)
+    _, Ψ = _biorthogonal_halves(x.Y)
+    K, K̃ = _biorthogonal_halves(x.λ)
+    hcat(Ψ * c.A .+ K̃ * c.B, .-(K * transpose(c.C)))
+end
+
+# `M⁻¹c` for the matrix `M` of the metric at `x` in the coordinates of a lift: the tangent vector whose
+# inner product with every lift is the dot product of the coordinates with those of `c`. It is the
+# gradient of the metric for the derivative `c`, so it needs no linear solver. The result is in the
+# scratch tangent of `geo`, or is `c` itself where `M` is the identity.
+_metric_inverse!!(geo, x, c) = c
+function _metric_inverse!!(geo::SectionGeometry, x::GlobalSection, c::LiftVector)
+    gradient_rep!!(geo.grad_tmp, geo, x, _euclidean_covector(x, c.D))
+end
+function _metric_inverse!!(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x, c) where {K}
+    _tree_map(_metric_inverse!!, Val(K), geo.leaves, _check_tree_container(Val(K), x), c)
+end
+
 function inner(::SectionGeometry{MT, T}, x::GlobalSection, ξ::LiftVector,
         η::LiftVector) where {MT, T}
     Δ₁ = _section_tangent(x, ξ.D)

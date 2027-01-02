@@ -3,7 +3,8 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: evaluate!!, direction!!
-using LinearAlgebra: I, dot, eigvals, norm, tr
+using LinearAlgebra: Diagonal, I, dot, eigvals, norm, qr, tr
+using NeuralNetworkParameters: NetworkParameters
 using Random: Xoshiro
 
 # Two square points with a linear loss `⟨G, Y.A⟩`. Their section has no free part, and every expected
@@ -23,6 +24,15 @@ end
 function biorthogonal_draw(rng, T, N, n2)
     BiorthogonalManifold(T.(rand(rng, BiorthogonalManifold{Float64}, N, n2).A))
 end
+# A pair `(Q₁DE, Q₁D⁻¹E)` with an orthogonal `Q₁`, orthonormal columns of `E` and the entries of the
+# diagonal `D` in `[1/2, 2]`, as in `conditioned_point`, so that no singular value of `Φ` or `Ψ` exceeds 2.
+# A draw of `rand` has no such bound, and the round-off of a check of the algebra then has none either.
+function conditioned_pair(rng, T, N, n2)
+    Q₁, Q₂ = (Matrix(qr(randn(rng, N, N)).Q) for _ in 1:2)
+    d = exp2.(2 .* rand(rng, N) .- 1)
+    E = Q₂[:, 1:(n2 ÷ 2)]
+    BiorthogonalManifold(T.(hcat(Q₁ * (d .* E), Q₁ * (E ./ d))))
+end
 
 # Points of `Sp(2) = SL(2)` with the condition numbers `κ₀ ≈ 1/√eps(T)` and `1.5κ₀`, between two
 # rotations. The squared norm of a tangent rounds to a negative number at some points of each. The
@@ -34,6 +44,54 @@ function ill_conditioned_points(::Type{T}) where {T}
     stretch(κ) = [sqrt(κ) 0; 0 1 / sqrt(κ)]
     [SymplecticStiefelManifold(T.(rotation(θ) * stretch(κ) * rotation(φ)))
      for κ in (κ₀, 1.5κ₀) for θ in 0.05:0.1:1.55 for φ in 0.05:0.1:1.55]
+end
+
+# Put the completion `λ` into the point of a solver, as the state holds it after `init`.
+function set_section!(pt, prev_pt, λ)
+    copyto!(pt.λ, λ)
+    copyto!(prev_pt.λ, λ)
+end
+# The section `λ` after the group element `h` of condition number 32 that fixes the point.
+function other_section(::SymplecticStiefelManifold, λ)
+    m = size(λ, 2) ÷ 2
+    Q = orthosymplectic_point(Xoshiro(51), Float64, 2m, 2m).A
+    D = Diagonal(vcat(fill(sqrt(32), m), fill(1 / sqrt(32), m)))
+    λ * (Q * D)
+end
+function other_section(::BiorthogonalManifold, λ)
+    m = size(λ, 2) ÷ 2
+    Q = Matrix(qr(randn(Xoshiro(52), m, m)).Q)
+    D = Diagonal(range(1, 32; length = m))
+    hcat(λ[:, 1:m] * (Q * D), λ[:, (m + 1):end] * (Q * inv(D)))
+end
+
+# A tree of a Stiefel, a symplectic and a biorthogonal leaf and a matrix, and the targets of its leaves.
+function section_tree(::Type{T}; seed = 61) where {T}
+    rng = Xoshiro(seed)
+    St = StiefelManifold(T.(rand(rng, StiefelManifold{Float64}, 6, 2).A))
+    Sp = symplectic_draw(rng, T, 6, 2)
+    Bi = biorthogonal_draw(rng, T, 6, 4)
+    x = NetworkParameters((; St, l = (; Sp, Bi), W = T.(randn(rng, 2, 3))))
+    draw(dims...) = T.(randn(rng, dims...))
+    (x, (; St = draw(6, 2), Sp = draw(6, 2), Bi = draw(6, 4), W = draw(2, 3)))
+end
+array(x::Manifold) = x.A
+array(x) = x
+leaves(x) = (; x.St, x.l..., x.W)
+tree_loss(x, p) = sum(k -> sum(abs2, array(leaves(x)[k]) .- p[k]) / 2, keys(p))
+function tree_gradient!(g, x, p)
+    foreach(k -> leaves(g)[k] .= array(leaves(x)[k]) .- p[k], keys(p))
+end
+const TREE = OptimizationProblem(tree_loss; gradient = tree_gradient!)
+
+# The message of the `ArgumentError` of `f`, or "accepted".
+function refusal(f)
+    try
+        f()
+        "accepted"
+    catch e
+        e isa ArgumentError ? e.msg : rethrow()
+    end
 end
 
 linear_loss(Y, G) = dot(G, Y.A)

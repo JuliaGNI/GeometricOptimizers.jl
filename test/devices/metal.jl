@@ -746,16 +746,24 @@ if Metal.functional()
         device(x) = NetworkParameters((; Y = device(x.Y), W = MtlArray(x.W)))
         stored(Y::BiorthogonalManifold) = Array(Y.A)
         stored(x) = vcat(vec(Array(x.Y.A)), vec(Array(x.W)))
-        for method in (GradientMethod(; linesearch, representation),
+        # the quasi-Newton methods start near the target, where the pairs have positive curvature
+        near = T.(Y.A .+ randn(rng, N, n2) ./ 10)
+        fixed = GeometricOptimizers.GeometricSolvers.Static(T(0.25))
+        for (method, target) in (
+                (GradientMethod(; linesearch, representation), C),
             # the default search evaluates the slope at trials
-                GradientMethod(; representation),
-                MomentumMethod(; α = T(0.5), linesearch, representation),
-                Adam(; linesearch, representation),
-                ScalarMomentAdam(; linesearch, representation)),
+                (GradientMethod(; representation), C),
+                (MomentumMethod(; α = T(0.5), linesearch, representation), C),
+                (Adam(; linesearch, representation), C),
+                (ScalarMomentAdam(; linesearch, representation), C),
+                (BFGS(; linesearch = fixed, representation), near),
+                (DFP(; linesearch = fixed, representation), near),
+                (LBFGS(; linesearch = fixed, representation), near),
+                (LBFGS(; initial = :bfgs, linesearch = fixed, representation), near)),
             x in (Y, NetworkParameters((; Y, W)))
 
-            host = init(prob, x, method, C; rng = Random.Xoshiro(75))
-            dev = init(prob, device(x), method, MtlArray(C); rng = Random.Xoshiro(75))
+            host = init(prob, x, method, target; rng = Random.Xoshiro(75))
+            dev = init(prob, device(x), method, MtlArray(target); rng = Random.Xoshiro(75))
             for _ in 1:5
                 a = GeometricOptimizers.step!!(host)
                 b = GeometricOptimizers.step!!(dev)
