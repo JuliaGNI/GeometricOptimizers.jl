@@ -188,15 +188,14 @@ makedocs(;
             "Row-Sparse Subspaces on the Grassmann Manifold" => "examples/sparse_grassmann.md"
         ],
         "References" => "references.md",
-        # The docstrings are split into seven pages by topic, so that no page reaches Documenter's
-        # default 200 KiB `size_threshold`; those of `src/optimization/` are on the page
-        # "Optimization Core" below and on the pages "Optimization Problems", "The Trust Region",
-        # "Least-Squares Parameter Fits", "The Proximal Gradient Method", "The Training Step" and
-        # "Checking Derivatives and Retractions". Each page's `@autodocs` block lists its source
-        # files; `Pages` matches by `endswith`, so each entry starts with `/` to match at a
-        # directory boundary. A docstring on no page fails the build in `checkdocs`, and one on two
-        # pages fails it as a duplicate. An entry that matches no file, such as one left behind by a
-        # renamed file, fails nothing.
+        # The docstrings are split into six pages by topic, so that no page reaches Documenter's
+        # default 200 KiB `size_threshold`; those of `src/optimization/` are on the pages
+        # "Optimization Problems", "The Trust Region", "Least-Squares Parameter Fits",
+        # "The Proximal Gradient Method", "The Training Step" and "Checking Derivatives and
+        # Retractions". Each page's `@autodocs` block lists its source files; `Pages` matches by
+        # `endswith`, so each entry starts with `/` to match at a directory boundary. A docstring
+        # on no page fails the build in `checkdocs`, and one on two pages fails it as a duplicate.
+        # An entry that matches no file, such as one left behind by a renamed file, fails nothing.
         "API" => [
             "Overview" => "api/index.md",
             "Manifolds" => "api/manifolds.md",
@@ -204,7 +203,6 @@ makedocs(;
             "Retractions" => "api/retractions.md",
             "Optimizers" => "api/optimizers.md",
             "Optimizer Methods" => "api/optimizer_methods.md",
-            "Optimization Core" => "api/optimization_core.md",
             "Linesearch" => "api/linesearch.md"
         ]
     ]
