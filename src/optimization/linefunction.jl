@@ -19,11 +19,7 @@ end
 # `y_step` type parameter `ST` across CPU, `Metal`, and parameter trees without abstract fields.
 _dummy_step(::EuclideanGeometry) = nothing
 _dummy_step(::AbstractLiftGeometry) = nothing
-function _dummy_step(geo::AmbientGeometry{<:Any, T}) where {T}
-    fill!(geo.ws.M₂ₖ, zero(T))
-    view(geo.ws.M₂ₖ, LinearAlgebra.diagind(geo.ws.M₂ₖ)) .= one(T)
-    AmbientStep(geo.scaled, LinearAlgebra.lu!(geo.ws.M₂ₖ))
-end
+_dummy_step(geo::AmbientGeometry) = AmbientStep(geo.scaled, _placeholder_factor!(geo))
 function _dummy_step(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
     _tree_map(_dummy_step, Val(K), geo.leaves)
 end
@@ -66,6 +62,7 @@ mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS}
     iterations::Int
     f_calls::Int
     g_calls::Int
+    hvp_calls::Int
     linesearch_failures::Int
     stepnorm::T
     measure::T
@@ -91,7 +88,7 @@ function OptimizationState(geo, pt, ad, method_state = nothing)
         x, pt, nan, g, nan, false, false, ξ, y, y_x, nan, nothing, prev_pt,
         TrialRecord(T, _euclidean_gradient(geo, x)),
         TrialRecord(T, _euclidean_gradient(geo, x)),
-        geo, ad, method_state, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
+        geo, ad, method_state, 0, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
 end
 
 ## Counted evaluations
@@ -264,7 +261,7 @@ Move `state` to the point at the step `α` along its direction, update `state.me
 [`GeometricOptimizers.update_method!!`](@ref) when `method` carries state, and return the
 `ReturnCode`: `SUCCESS`, or [`NONFINITE`](@ref GeometricOptimizers.NONFINITE) where the trial point,
 value, or gradient there is not finite, the trial point is too far from its manifold, or the norm of the
-gradient there or of the step is `NaN`, which leaves both the iterate and `state.method_state` as they were.
+gradient there or of the step is not finite, which leaves both the iterate and `state.method_state` as they were.
 
 The value and the gradient of the trial at `α` become those of the new iterate, and what no trial has is
 evaluated. `φα` is the value at `α` where a search returned it, and `NaN` otherwise.
@@ -278,7 +275,7 @@ function take_step!!(state, method, prob, p, α, φα = oftype(α, NaN))
     gnorm = _riemannian_gradient_norm(state.geo, state.y, trial.g)
     isfinite(trial.f) && isfinite(gnorm) || return NONFINITE
     stepnorm = α * riemannian_norm(state.geo, state.pt, state.ξ)
-    isnan(stepnorm) && return NONFINITE
+    isfinite(stepnorm) || return NONFINITE
     state.stepnorm = stepnorm
     if state.method_state !== nothing
         copy_point!!(state.prev_pt, state.geo, state.pt)

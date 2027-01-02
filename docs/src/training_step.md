@@ -129,9 +129,10 @@ gradient or the new point is not finite, the code is `NONFINITE`, the iterate an
 method stay as they were after any pending iterate edit is taken up, and the next batch continues
 from there. `stepnorm` is then that of the last step taken.
 
-The method is one of the first-order methods of an [`OptimizationProblem`](@ref), without a line search.
-A method of another kind, such as `BFGS` or `Newton`, raises an `ArgumentError`, because its step needs
-more than the one evaluation at the iterate that a training step makes.
+The method is one of the first-order methods of an [`OptimizationProblem`](@ref) other than
+[`ProximalGradient`](@ref), without a line search. `ProximalGradient` and a method of another kind, such
+as `BFGS` or `Newton`, raise an `ArgumentError`, because their step needs more than the one evaluation at
+the iterate that a training step makes.
 [`ScalarMomentAdam`](@ref) steps a whole parameter set here, and not only a single `StiefelManifold`. The
 `representation` of a method holds the retraction, as [Optimization Problems](@ref) describes.
 
@@ -139,8 +140,8 @@ more than the one evaluation at the iterate that a training step makes.
 [`SymplecticStiefelManifold`](@ref) and [`BiorthogonalManifold`](@ref) leaves.
 [The symplectic Stiefel and the biorthogonal manifold](@ref) has the limits that hold there. The loop has a
 fixed or a scheduled step size, so a momentum that ascends is not retried. A step to a point with a drift of 1
-or more is not taken, and its code is `NONFINITE`. The same holds where the norm of the gradient
-or of the step in the symplectic metric is `NaN`, at an ill-conditioned point.
+or more is not taken, and its code is `NONFINITE`. The same holds where the norm of the gradient or of the step is not finite, such as in the
+symplectic metric at an ill-conditioned point.
 
 ## Packed leaves
 

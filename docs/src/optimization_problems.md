@@ -42,7 +42,9 @@ with `AutoForwardDiff()` or a [`NeuralNetworkParameters.NetworkParameters`](@ext
 `ADTypes` backend needs a function `gradient` or `value_and_gradient`.
 
 The keyword `hessian` gives [`Newton`](@ref) a Hessian in place of the automatic one, as
-[A Hessian from the caller](@ref) describes. The other methods ignore it.
+[A Hessian from the caller](@ref) describes. The other methods ignore it. The keyword `hvp` gives
+[`RiemannianTrustRegion`](@ref) the product of the Hessian with a vector, as [The Trust Region](@ref)
+describes, and the other methods ignore it too.
 
 ## First-order methods and representations
 
@@ -52,7 +54,10 @@ of the shape of `x.A` for a manifold, or a `NetworkParameters` of plain arrays w
 for a tree). The solve core converts it into the Riemannian gradient internally through the geometry
 interface.
 
-Every first-order method on the solve core accepts `linesearch` (a line search of GeometricSolvers,
+[`ProximalGradient`](@ref) minimises the sum of `f` and a nonsmooth term on a manifold. It takes neither a
+line search nor a representation, and it has a page of its own, [The Proximal Gradient Method](@ref).
+
+Every other first-order method on the solve core accepts `linesearch` (a line search of GeometricSolvers,
 or `nothing` for the method's default) and, except [`FactoredStiefelAdam`](@ref), `representation`
 ([`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), or `nothing` for the
 method's default):
@@ -61,9 +66,10 @@ method's default):
   horizontal lifts at a [`GlobalSection`](@ref) and retracts with [`Cayley`](@ref) or
   [`Geodesic`](@ref). Pass `rng = Xoshiro(seed)` to `init` or `solve` to thread a caller's random
   number generator into `GlobalSection` without perturbing `Random.default_rng()`.
-- [`GeometricOptimizers.Ambient`](@ref)`(; metric = CanonicalMetric(), transport = RotationTransport())`:
+- [`GeometricOptimizers.Ambient`](@ref)`(; metric = CanonicalMetric(), transport = RotationTransport(), retraction = Cayley())`:
   represents tangent vectors as ambient ``N \times n`` matrices and retracts with
-  [`cayley_direct!`](@ref). `StiefelManifold` supports [`CanonicalMetric`](@ref) and
+  [`cayley_direct!`](@ref), or on `StiefelManifold` with the geodesic of
+  [A geodesic step without a section](@ref). `StiefelManifold` supports [`CanonicalMetric`](@ref) and
   [`EuclideanMetric`](@ref); `GrassmannManifold` supports [`CanonicalMetric`](@ref) only. There is no
   `Ambient` representation on a [`SymplecticStiefelManifold`](@ref) or a
   [`BiorthogonalManifold`](@ref), where it raises an `ArgumentError`.
@@ -97,7 +103,53 @@ A change of an array leaf keeps its moments.
 In exact arithmetic, `Lift(; retraction = Cayley())` and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` produce the same
 `GradientMethod`, `MomentumMethod`, and `ScalarMomentAdam` iterates on the Stiefel and the Grassmann
-manifold, independent of the global section chosen for `Lift`.
+manifold, independent of the global section chosen for `Lift`. The same holds for
+`Lift(; retraction = Geodesic())` and `Ambient(; retraction = Geodesic())` on a `StiefelManifold`.
+
+### A geodesic step without a section
+
+`Ambient(; retraction = Geodesic())` steps along ``\exp(\alpha W)Y`` on a [`StiefelManifold`](@ref),
+with no `GlobalSection` and no ``N \times N`` array. [`GradientMethod`](@ref),
+[`MomentumMethod`](@ref), [`ScalarMomentAdam`](@ref) and [`LBFGS`](@ref) take it, for a single point
+and for the `StiefelManifold` leaves of a tree:
+
+```@example geodesic
+using GeometricOptimizers
+using GeometricOptimizers: Ambient
+using LinearAlgebra: Diagonal, tr
+using Random: Xoshiro
+
+# the plane of the two largest eigenvalues of `M`
+M = Diagonal([6.0, 5.0, 3.0, 2.0, 1.0])
+rayleigh = OptimizationProblem((Y, p) -> -tr(Y.A' * p * Y.A) / 2;
+    gradient = (g, Y, p) -> (g .= -(p * Y.A); nothing))
+
+Y₀ = rand(Xoshiro(1), StiefelManifold{Float64}, 5, 2)
+method = GradientMethod(; representation = Ambient(; retraction = Geodesic()))
+Y, status = solve(rayleigh, Y₀, method, M)
+@assert status.code === GeometricOptimizers.SUCCESS && abs(status.f + 5.5) < 1e-8 # hide
+status.code, status.f
+```
+
+| `retraction` | `transport` | manifolds | needs of the backend |
+|:--|:--|:--|:--|
+| `Cayley()` | `RotationTransport()`, `ProjectionTransport()`, `DifferentiatedCayleyTransport()` | `StiefelManifold`, `GrassmannManifold` | an `lu!` and its `ldiv!`, products, broadcasts and reductions |
+| `Geodesic()` | `RotationTransport()`, `ProjectionTransport()` | `StiefelManifold` | products, broadcasts and reductions |
+
+Any other combination raises an `ArgumentError` before the objective is evaluated. The limits of the
+geodesic step are:
+
+- **Algorithms.** `Geodesic(ScaledSquaring(θ))`, the default, and `Geodesic(NativePade(θ))`, both of
+  `GeometricOptimizers`. Any other exponential algorithm raises an `ArgumentError`.
+- **Metric.** The curve is the geodesic of [`CanonicalMetric`](@ref). With [`EuclideanMetric`](@ref)
+  it is a retraction, and in general not the geodesic of that metric.
+- **Step length.** The round-off stays of the order of ten machine epsilons for a step ``\alpha\xi``
+  of norm up to ``2\pi``, and no step of `solve` is longer. For a longer step the error can grow much
+  faster than the norm, depending on the shape and the direction, and the new point can lie far from
+  the manifold. The step is not projected onto the manifold: `status.drift` shows the distance.
+  `reorthonormalize_every` projects, but it does not recover the point of the geodesic.
+
+[The Geodesic Step without a Section](@ref) derives the point, the transport and the slope.
 
 ## The symplectic Stiefel and the biorthogonal manifold
 
@@ -188,7 +240,9 @@ needs no second derivative. They accept the starts of [`GradientMethod`](@ref), 
 
 In exact arithmetic the iterates on a [`StiefelManifold`](@ref) and a [`GrassmannManifold`](@ref) do
 not depend on the section of `Lift`, and those of `LBFGS` with `Lift(; retraction = Cayley())` and
-with `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agree.
+with `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` agree. On a
+`StiefelManifold`, so do those with `Lift(; retraction = Geodesic())` and with
+`Ambient(; retraction = Geodesic())`.
 
 ### The secant pairs
 
@@ -717,6 +771,14 @@ julia> status.code
 SUCCESS::ReturnCode = 0x00
 ```
 
+## The trust-region method
+
+[`RiemannianTrustRegion`](@ref)`(; radius = 1, max_radius = Inf, inner_iterations = nothing)` minimises a
+quadratic model inside a ball by conjugate gradients, and accepts a step by the ratio of the decrease of `f`
+to that of the model. It takes a plain `AbstractArray` of any shape, also on a device, holds no line search,
+and needs products of the Hessian with a vector in place of the matrix. [The Trust Region](@ref) has its
+options, its limits and its derivation.
+
 ## Manifold drift and periodic re-orthonormalisation
 
 `status.drift` reports the distance of the iterate from its manifold constraint: `0` on vector
@@ -744,15 +806,16 @@ status
 | code | the solve ended because |
 |:--|:--|
 | `SUCCESS` | the gradient test holds |
-| `STALLED` | it makes no more progress, and the gradient test does not hold |
+| `STALLED` | it makes no more progress, and the gradient test does not hold, or [`RiemannianTrustRegion`](@ref) refused the 50 trials of a step and the last value is finite |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`); on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, and on the symplectic Stiefel manifold where the norm of the gradient or of the step is `NaN` |
-| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
+| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, or where the norm of the gradient or of the step is not finite |
+| `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or [`ProximalGradient`](@ref) found no step size that lowers it enough, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
 with the start ``x_0`` of the solve. By default `g_abstol` is 0 and `g_reltol` is the square root of
 the machine epsilon. The keywords of [`GeometricOptimizers.OptimizationOptions`](@ref) set them, for
-`solve` and for `init`:
+`solve` and for `init`. [`ProximalGradient`](@ref) puts its own measure of stationarity in the place of the
+gradient norm, in the test and in `status.gnorm`.
 
 ```@example problem
 x, status = solve(prob, [-1.2, 1.0], GradientMethod(), [10.0, 1.0]; g_reltol = 1e-4, max_iterations = 500)
@@ -799,10 +862,11 @@ gradient test of the steps that follow is relative to the gradient at that itera
 
 ## The line search
 
-First-order and quasi-Newton methods on the solve core, and [`Newton`](@ref) without a
-[`GeometricOptimizers.GradientRegularization`](@ref), hold a line search of GeometricSolvers: `Static`,
-`Backtracking`, `Bisection` or `StrongWolfe`. The searches that this package exports under the same
-names are those of SimpleSolvers, which [`Optimizer`](@ref) takes, so the ones here are qualified:
+On the solve core, quasi-Newton methods, first-order methods other than [`ProximalGradient`](@ref), and
+[`Newton`](@ref) without a [`GeometricOptimizers.GradientRegularization`](@ref) hold a line search of
+GeometricSolvers: `Static`, `Backtracking`, `Bisection` or `StrongWolfe`. The searches that this package
+exports under the same names are those of SimpleSolvers, which [`Optimizer`](@ref) takes, so the ones
+here are qualified:
 
 ```@example problem
 method = GradientMethod(; linesearch = GeometricSolvers.Backtracking(; expand = true))
@@ -822,7 +886,8 @@ of the other methods). The searches differ in what they evaluate at a trial and 
   accepts a step by its slope where the change of the value is within its rounding error. With a
   `value_and_gradient` it takes both at every trial.
 
-`status.linesearch_failures` counts the searches that did not reach their own condition, and a refused
+`status.linesearch_failures` counts the searches that did not reach their own condition, for
+[`ProximalGradient`](@ref) the steps in which no step size lowers the objective enough, and a refused
 unit step of a [`GeometricOptimizers.GradientRegularization`](@ref).
 
 ## Reference

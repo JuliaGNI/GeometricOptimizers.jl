@@ -279,7 +279,7 @@ test. Where the value, the gradient or the new point is not finite, the code is 
 iterate, the state of the method, `iterations` and the epoch stay as they were; the next batch continues
 from there. The same holds for a new point on a [`SymplecticStiefelManifold`](@ref) or a
 [`BiorthogonalManifold`](@ref) whose [`GeometricOptimizers.drift`](@ref) is 1 or more, and for a
-gradient or a step whose [`GeometricOptimizers.riemannian_norm`](@ref) is `NaN`. They also stay where the
+gradient or a step whose norm is not finite. They also stay where the
 objective throws. In a status with the code `NONFINITE`, `stepnorm` is that of the last step taken (or zero after
 [`GeometricOptimizers.import_state!!`](@ref) until the next accepted step), and `drift` that of the
 iterate.
@@ -313,13 +313,13 @@ function step!!(opt::TrainingSolver, p, epoch::Union{Nothing, Integer} = nothing
 end
 
 # Move `state` by `α` along its direction, or return `NONFINITE` and leave it where `_finite_point`
-# refuses the new point or the norm of the step is `NaN`.
+# refuses the new point or the norm of the step is not finite.
 function _move!!(state, method, α)
     (; geo, pt, prev_pt, ξ) = state
     state.y, step = retract!!(state.y, geo, pt, ξ, α)
     _finite_point(geo, state.y) || return NONFINITE
     stepnorm = α * riemannian_norm(geo, pt, ξ)
-    isnan(stepnorm) && return NONFINITE
+    isfinite(stepnorm) || return NONFINITE
     state.stepnorm = stepnorm
     copy_point!!(prev_pt, geo, pt)
     copy_point!!(pt, geo, state.y)
@@ -329,6 +329,7 @@ function _move!!(state, method, α)
 end
 
 function _training_status(state, code)
-    OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls, 0, state.f,
-        state.gnorm, state.stepnorm, drift(state.geo, state.pt))
+    OptimizationStatus(
+        code, state.iterations, state.f_calls, state.g_calls, state.hvp_calls, 0,
+        state.f, state.gnorm, state.stepnorm, drift(state.geo, state.pt))
 end

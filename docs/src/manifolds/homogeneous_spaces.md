@@ -169,7 +169,79 @@ Y_new = cayley_direct(Y, Δ / (2norm(Δ)))
 norm(Y_new' * Y_new - I)
 ```
 
-[`transport`](@ref) and [`transport!`](@ref) move a vector ``\Xi`` from ``Y`` to the retracted point. An [`AbstractVectorTransport`](@ref) selects how: [`ProjectionTransport`](@ref) projects ``\Xi`` onto the tangent space at the new point, and [`DifferentiatedCayleyTransport`](@ref) applies the differential of the Cayley retraction, through the same ``2n\times{}2n`` matrix.
+[`transport`](@ref) and [`transport!`](@ref) move a vector ``\Xi`` from ``Y`` to the retracted point. An [`AbstractVectorTransport`](@ref) selects how: [`ProjectionTransport`](@ref) projects ``\Xi`` onto the tangent space at the new point, and [`DifferentiatedCayleyTransport`](@ref) applies the differential of the Cayley retraction, through the same ``2n\times{}2n`` matrix. [`RotationTransport`](@ref) applies the orthogonal matrix ``(\mathbb{I}_N - \tfrac{1}{2}W)^{-1}(\mathbb{I}_N + \tfrac{1}{2}W)`` itself.
+
+## The Geodesic Step without a Section
+
+[`GeometricOptimizers.Ambient`](@ref)`(; retraction = Geodesic())` takes the step ``\alpha\mapsto\exp(\alpha{}W)Y`` of the [solve core](@ref "Optimization Problems") on the Stiefel manifold, with the generator ``W`` above and without a global section. The step, the transport and the slope of a line search all follow from the factors ``W = UV``. Let ``\xi\in{}T_YSt(n,N)`` be the direction, and write
+
+```math
+A = Y^T\xi = -A^T, \qquad K = \xi - YA, \qquad Y^TK = \mathbb{O}, \qquad \xi = YA + K.
+```
+
+**The generator.** The factors are
+
+```math
+U = \begin{bmatrix} Y & K \end{bmatrix}\in\mathbb{R}^{N\times{}2n}, \qquad
+V = \begin{bmatrix} AY^T - K^T \\ Y^T \end{bmatrix}\in\mathbb{R}^{2n\times{}N}, \qquad
+W = UV = YAY^T - YK^T + KY^T.
+```
+
+``W`` is skew-symmetric, and ``WY = YA + K = \xi``, because ``Y^TY = \mathbb{I}_n`` and ``K^TY = \mathbb{O}``. It is the horizontal lift ``\Omega(\xi)`` of the direction.
+
+**The point.** For ``k\geq1`` we have ``(UV)^k = U(VU)^{k-1}V``. The exponential series therefore reduces to the ``2n\times{}2n`` matrix ``VU``:
+
+```math
+\exp(W) = \mathbb{I}_N + \sum_{k=1}^\infty\frac{1}{k!}U(VU)^{k-1}V = \mathbb{I}_N + U\,\mathfrak{A}(VU)\,V, \qquad
+\mathfrak{A}(X) = \sum_{k=1}^\infty\frac{X^{k-1}}{k!}, \qquad
+VU = \begin{bmatrix} A & -K^TK \\ \mathbb{I}_n & \mathbb{O} \end{bmatrix}.
+```
+
+With the factors of the step ``\alpha\xi`` in place of those of ``\xi``, the new point is
+
+```math
+Y(\alpha) = \exp(\alpha{}W)Y = Y + U\,\mathfrak{A}(VU)\,(VY).
+```
+
+The cost is ``O(Nn^2 + n^3)``. [Exponential Algorithms](@ref) describes the evaluation of ``\mathfrak{A}`` by [`GeometricOptimizers.ScaledSquaring`](@ref) and [`GeometricOptimizers.NativePade`](@ref), which use matrix products and no solve of a library. In general ``VU`` is not skew-symmetric, so [`GeometricOptimizers.ProjectedSkew`](@ref) does not apply to it.
+
+**The transport.** ``Q = \exp(\alpha{}W)`` is orthogonal, and ``Y(\alpha) = QY``. For a tangent vector ``\Xi`` at ``Y``,
+
+```math
+(QY)^T(Q\Xi) + (Q\Xi)^T(QY) = Y^T\Xi + \Xi^TY = \mathbb{O},
+```
+
+so ``Q\Xi = \Xi + U\,\mathfrak{A}(VU)\,(V\Xi)`` is tangent at ``Y(\alpha)``. This is [`RotationTransport`](@ref) for the geodesic step, and it uses the ``\mathfrak{A}(VU)`` of the step again. The products ``\Xi_1^T\Xi_2`` and ``Y^T\Xi`` do not change under ``Q``, and both metrics are functions of these products alone. The transport therefore preserves [`CanonicalMetric`](@ref) and [`EuclideanMetric`](@ref).
+
+**The slope.** ``W`` commutes with ``\exp(\alpha{}W)``, so the velocity of the curve is the transported direction:
+
+```math
+\frac{d}{d\alpha}Y(\alpha) = \exp(\alpha{}W)WY = \exp(\alpha{}W)\xi.
+```
+
+The derivative of ``\alpha\mapsto{}L(Y(\alpha))`` is ``g_{Y(\alpha)}(\mathrm{grad}_{Y(\alpha)}L, \exp(\alpha{}W)\xi)`` in either metric. No differential of a retraction enters.
+
+**The metric of the geodesic.** ``St(n,N)`` with the canonical metric is the quotient of ``SO(N)``, or of ``O(N)`` for ``n = N``, with the bi-invariant metric ``\frac{1}{2}\mathrm{Tr}(V_1^TV_2)``. The geodesics of that group through ``\mathbb{I}`` are its one-parameter subgroups. One with a horizontal generator stays horizontal, and the quotient map carries it to a geodesic. So ``\exp(\alpha{}W)Y`` is the geodesic of the canonical metric with the initial velocity ``\xi``.
+
+For the Euclidean metric, a curve on ``St(n,N)`` is a geodesic when its second derivative is normal to the manifold, that is, of the form ``Y(\alpha)S`` with a symmetric ``S``. Here
+
+```math
+\frac{d^2}{d\alpha^2}Y(\alpha) = \exp(\alpha{}W)W\xi, \qquad W\xi = Y(A^2 - K^TK) + KA.
+```
+
+``A^2 - K^TK`` is symmetric, and ``KA`` is orthogonal to the columns of ``Y``. The curve is therefore a geodesic of the Euclidean metric if and only if ``KA = \mathbb{O}``, which holds for ``n = 1`` and for ``n = N``. In general it is only a retraction for that metric: ``Y(0) = Y`` and ``Y'(0) = \xi``.
+
+We compare the step with the dense exponential of the ``N\times{}N`` generator:
+
+```@example omega_metric
+using GeometricOptimizers: Ambient, geometry, retract!!
+
+geo = geometry(Y, Ambient(; retraction = Geodesic()))
+Y_geodesic = StiefelManifold(zero(Y.A))
+retract!!(Y_geodesic, geo, Y, Δ, 0.5)
+@assert norm(Y_geodesic.A - exp(0.5 * Ω(Y, Δ)) * Y.A) < 1e-13 # hide
+norm(Y_geodesic.A - exp(0.5 * Ω(Y, Δ)) * Y.A) < 1e-13
+```
 
 # The Grassmann Manifold
 
@@ -245,7 +317,7 @@ Main.proof(raw"In a first step we identify charts on the Grassmann manifold to m
 [`StiefelMetric`](@ref), [`CanonicalMetric`](@ref), [`EuclideanMetric`](@ref),
 [`cayley_direct`](@ref), [`cayley_direct!`](@ref), [`DirectCayleyWorkspace`](@ref),
 [`AbstractVectorTransport`](@ref), [`ProjectionTransport`](@ref),
-[`DifferentiatedCayleyTransport`](@ref), [`transport`](@ref) and [`transport!`](@ref). Their docstrings are on the [reference page](@ref GeometricOptimizers), where every docstring in the package is rendered once; the names above link to them.
+[`RotationTransport`](@ref), [`DifferentiatedCayleyTransport`](@ref), [`transport`](@ref) and [`transport!`](@ref). Their docstrings are on the [reference page](@ref GeometricOptimizers), where every docstring in the package is rendered once; the names above link to them.
 
 ```@raw latex
 \begin{comment}
