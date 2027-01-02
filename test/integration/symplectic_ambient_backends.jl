@@ -3,11 +3,13 @@
 # Cholesky factorisation, so that one has to be taken on the host.
 
 using GeometricOptimizers
-using GeometricOptimizers: Ambient, geometry, point, resymplectize!, riemannian_norm, step!!
+using GeometricOptimizers: Ambient, geometry, inner, point, resymplectize!, riemannian_norm,
+                           step!!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
 using LinearAlgebra: norm
 using NeuralNetworkParameters: NetworkParameters, params
+using Random: Xoshiro
 using Test
 
 include("../helpers/eltypes.jl")
@@ -28,6 +30,15 @@ on_device(x::AbstractArray) = JLArray(x)
     geo = geometry(V, Ambient())
     r = riemannian_norm(geo, point(geo, V), on_device(Δ))
     @test r isa T && near(r / s, sqrt(2))
+end
+
+@testset "The inner product of a `JLArray` and the host, $T" for T in REAL_ELTYPES
+    U = first(tree_start(T)).Sp
+    ξ, η = (T.(randn(Xoshiro(seed), size(U)...)) for seed in 1:2)
+    V = on_device(U)
+    host = inner(geometry(U, Ambient()), U, ξ, η)
+    device = inner(geometry(V, Ambient()), V, on_device(ξ), on_device(η))
+    @test device isa T && near(device, host)
 end
 
 @testset "A `JLArray` and the host, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
