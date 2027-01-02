@@ -75,7 +75,7 @@ end
 
 _live_point(::EuclideanGeometry, pt) = pt
 _live_point(::AmbientGeometry, pt) = pt.A
-_live_point(::LiftGeometry, pt) = (; Y = pt.Y.A, λ = pt.λ)
+_live_point(::AbstractLiftGeometry, pt) = (; Y = pt.Y.A, λ = pt.λ)
 function _live_point(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
     _tree_map(_live_point, Val(K), geo.leaves, _align_nt(Val(K), pt))
 end

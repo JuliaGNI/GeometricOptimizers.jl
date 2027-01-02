@@ -46,11 +46,12 @@ check.order, check.passed
 
 A failed check returns `passed = false` and raises nothing, so a test suite writes
 `@test check_gradient(prob, x).passed`. An input that cannot be checked raises an `ArgumentError`:
-a start that a solve refuses, a point off its manifold, a direction that is zero or not tangent, or a
+a start that a solve refuses, a point of a [`SymplecticStiefelManifold`](@ref) or a
+[`BiorthogonalManifold`](@ref), a point off its manifold, a direction that is zero or not tangent, or a
 point without a tangent direction.
 
-On a manifold point and on a parameter tree the call is the same. The gradient is the Euclidean one, as
-in a solve:
+On a Stiefel or a Grassmann point and on a parameter tree the call is the same. The gradient is the
+Euclidean one, as in a solve:
 
 ```@example checkers
 using LinearAlgebra: Diagonal, tr
@@ -156,6 +157,9 @@ check_gradient(cancelling, [1.3]; rtol = 1024 * eps()).passed
 - **A Riemannian product in place of the Euclidean one.** `check_hvp` compares the whole matrix that `hvp`
   writes, its normal part too. A product that already holds the curvature term, or only the tangent part,
   fails.
+- **The manifolds are the Stiefel and the Grassmann manifold.** A point of a
+  [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref) raises an `ArgumentError`, also
+  as a leaf of a tree, although a solve starts from it.
 - **Devices.** The random numbers are drawn on the host and copied. [`Cayley`](@ref), the default
   retraction of [`GeometricOptimizers.Lift`](@ref) and [`GeometricOptimizers.Ambient`](@ref), needs an LU
   factorisation on the device of the point; `Lift(; retraction = Geodesic())` and, on a

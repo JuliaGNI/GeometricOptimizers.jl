@@ -1104,11 +1104,15 @@ end
         OptimizationProblem(tree_objective; gradient = tree_gradient!(1)), tree; hvp,
         v = (Y = tangent(Y), W = zeros(T, 2, 2)))
 
-    for start in (rand(Xoshiro(1), SymplecticStiefelManifold{T}, 6, 4),
-        rand(Xoshiro(1), BiorthogonalManifold{T}, 6, 4))
-        @test_throws r"^ArgumentError: a start is an" check_gradient(matrix, start)
-        @test_throws r"^ArgumentError: `geometry` does not support" check_retraction(
-            start, zeros(T, 6, 4))
+    for M in (SymplecticStiefelManifold, BiorthogonalManifold)
+        X = M(T.(rand(Xoshiro(1), M{Float64}, 6, 4).A))
+        refused(check) = Regex("^ArgumentError: `$check` does not run on `$(nameof(M))`")
+        for (x, ξ) in ((X, zeros(T, 6, 4)),
+            (NetworkParameters((; l = (; X), v = x)),
+            NetworkParameters((; l = (; X = zeros(T, 6, 4)), v = x))))
+            @test_throws refused("check_gradient") check_gradient(matrix, x)
+            @test_throws refused("check_retraction") check_retraction(x, ξ)
+        end
     end
 end
 

@@ -167,6 +167,16 @@ end
 # The relative size below which a tangent part, a tangency defect or a drift is rounding error.
 _geometric_tolerance(::Type{T}) where {T} = cbrt(eps(T))^2
 
+# Raise an `ArgumentError` for a point of a `SectionManifold`, or a tree with one: the projections onto the
+# tangent space and the geodesics below are those of the Stiefel and the Grassmann manifold.
+function _check_checkable(check, x)
+    name = _section_manifold_name(x)
+    name === nothing || throw(ArgumentError(
+        "`$check` does not run on `$name`; it takes arrays, `StiefelManifold` and " *
+        "`GrassmannManifold` points, and `NetworkParameters` trees of them"))
+    nothing
+end
+
 function _check_on_manifold(geo, pt, x)
     T = _geo_eltype(geo)
     d = drift(geo, pt)
@@ -439,9 +449,9 @@ Compare the gradient of `prob` at `x` with central differences of its objective 
 direction, and return an [`GeometricOptimizers.OrderCheck`](@ref). The error of a right gradient has the
 order 2, and that of a wrong one the order 0.
 
-`x` is a start of [`init`](@ref CommonSolve.init) in `Float32` or `Float64`, and `p` holds the
-parameters. A wrong gradient gives `passed = false`, and an input that cannot be checked raises an
-`ArgumentError`.
+`x` is a start of [`init`](@ref CommonSolve.init) in `Float32` or `Float64` without a
+[`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref), and `p` holds the parameters. A
+wrong gradient gives `passed = false`, and an input that cannot be checked raises an `ArgumentError`.
 
 - `direction`: an array of the shape of `x`, or a tree of arrays with its keys. On a manifold it is
   a tangent matrix, and for a structured matrix such as a `Diagonal` it has that structure. Its length
@@ -497,6 +507,7 @@ function check_gradient(prob::OptimizationProblem, x, p = nothing; direction = n
         representation::Representation = Lift(), rng::AbstractRNG = Random.default_rng(),
         rtol::Union{Nothing, Real} = nothing)
     check_start(prob, x)
+    _check_checkable(:check_gradient, x)
     T = _leaf_eltype(x)
     accuracy = _check_rtol(T, rtol)
     geo = geometry(x, representation)
@@ -553,6 +564,7 @@ an `ArgumentError`.
 """
 function check_retraction(x, ξ; representation::Representation = Lift(),
         rng::AbstractRNG = Random.default_rng())
+    _check_checkable(:check_retraction, x)
     geo = geometry(x, representation)
     T = _geo_eltype(geo)
     pt = point(geo, x, rng)

@@ -18,7 +18,7 @@ end
 # Compute a concrete dummy step value for `geo` so `OptimizationState` binds the concrete
 # `y_step` type parameter `ST` across CPU, `Metal`, and parameter trees without abstract fields.
 _dummy_step(::EuclideanGeometry) = nothing
-_dummy_step(::LiftGeometry) = nothing
+_dummy_step(::AbstractLiftGeometry) = nothing
 _dummy_step(geo::AmbientGeometry) = AmbientStep(geo.scaled, _placeholder_factor!(geo))
 function _dummy_step(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
     _tree_map(_dummy_step, Val(K), geo.leaves)
@@ -245,7 +245,7 @@ function _finite_point(
         ::AmbientGeometry, pt::Union{StiefelManifold, GrassmannManifold})
     all(isfinite, pt.A)
 end
-function _finite_point(::LiftGeometry, pt::GlobalSection)
+function _finite_point(::AbstractLiftGeometry, pt::GlobalSection)
     all(isfinite, pt.Y.A) && all(isfinite, pt.λ)
 end
 function _finite_point(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
@@ -259,8 +259,9 @@ end
 
 Move `state` to the point at the step `α` along its direction, update `state.method_state` via
 [`GeometricOptimizers.update_method!!`](@ref) when `method` carries state, and return the
-`ReturnCode`: `SUCCESS`, or `NONFINITE` where the trial point, value, or gradient there is not
-finite, which leaves both the iterate and `state.method_state` as they were.
+`ReturnCode`: `SUCCESS`, or [`NONFINITE`](@ref GeometricOptimizers.NONFINITE) where the trial point,
+value, or gradient there is not finite, the trial point is too far from its manifold, or the norm of the
+gradient there or of the step is not finite, which leaves both the iterate and `state.method_state` as they were.
 
 The value and the gradient of the trial at `α` become those of the new iterate, and what no trial has is
 evaluated. `φα` is the value at `α` where a search returned it, and `NaN` otherwise.
@@ -273,7 +274,9 @@ function take_step!!(state, method, prob, p, α, φα = oftype(α, NaN))
     complete!!(state, trial, prob, p)
     gnorm = _riemannian_gradient_norm(state.geo, state.y, trial.g)
     isfinite(trial.f) && isfinite(gnorm) || return NONFINITE
-    state.stepnorm = α * riemannian_norm(state.geo, state.pt, state.ξ)
+    stepnorm = α * riemannian_norm(state.geo, state.pt, state.ξ)
+    isfinite(stepnorm) || return NONFINITE
+    state.stepnorm = stepnorm
     if state.method_state !== nothing
         copy_point!!(state.prev_pt, state.geo, state.pt)
     end

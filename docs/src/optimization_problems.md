@@ -6,9 +6,10 @@ CurrentModule = GeometricOptimizers
 
 An [`OptimizationProblem`](@ref) is the minimisation of a function `f(x, p)` over an iterate `x`,
 with parameters `p`. It holds the functions alone: the start, the method and the parameters are
-arguments of the solve. Supported starts are plain `AbstractArray`s, [`StiefelManifold`](@ref) and
-[`GrassmannManifold`](@ref) points, and [`NeuralNetworkParameters.NetworkParameters`](@extref) trees of them with a uniform
-concrete floating-point element type and backend.
+arguments of the solve. Supported starts are plain `AbstractArray`s, points of a
+[`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), a [`SymplecticStiefelManifold`](@ref) or a
+[`BiorthogonalManifold`](@ref), and [`NeuralNetworkParameters.NetworkParameters`](@extref) trees of
+them with a uniform concrete floating-point element type and backend.
 
 ```@example problem
 using GeometricOptimizers
@@ -33,9 +34,9 @@ The gradient can have one of four forms:
 - `gradient`, a backend of ADTypes such as `AutoZygote()`;
 - neither `gradient` nor `value_and_gradient`, for `AutoForwardDiff()`.
 
-`AutoForwardDiff()` runs on the host and supports plain host arrays as well as host
-[`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref) starts (differentiating with respect to
-the underlying matrix `Y.A` into a plain Euclidean gradient buffer `g`); other `ADTypes` backends
+`AutoForwardDiff()` runs on the host and supports plain host arrays as well as host points of the
+four manifolds (differentiating with respect to the underlying matrix `Y.A` into a plain Euclidean
+gradient buffer `g`); other `ADTypes` backends
 such as `AutoZygote()` work on arrays and manifolds through the same wrapper. A start on a device
 with `AutoForwardDiff()` or a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree with any
 `ADTypes` backend needs a function `gradient` or `value_and_gradient`.
@@ -47,8 +48,8 @@ describes, and the other methods ignore it too.
 
 ## First-order methods and representations
 
-On a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref), or a [`NeuralNetworkParameters.NetworkParameters`](@extref)
-tree containing them, `gradient(g, x, p)` writes the **Euclidean** gradient into `g` (a plain matrix
+On a manifold, or on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree that contains
+manifold leaves, `gradient(g, x, p)` writes the **Euclidean** gradient into `g` (a plain matrix
 of the shape of `x.A` for a manifold, or a `NetworkParameters` of plain arrays with the same keys
 for a tree). The solve core converts it into the Riemannian gradient internally through the geometry
 interface.
@@ -69,7 +70,12 @@ method's default):
   represents tangent vectors as ambient ``N \times n`` matrices and retracts with
   [`cayley_direct!`](@ref), or on `StiefelManifold` with the geodesic of
   [A geodesic step without a section](@ref). `StiefelManifold` supports [`CanonicalMetric`](@ref) and
-  [`EuclideanMetric`](@ref); `GrassmannManifold` supports [`CanonicalMetric`](@ref) only.
+  [`EuclideanMetric`](@ref); `GrassmannManifold` supports [`CanonicalMetric`](@ref) only. There is no
+  `Ambient` representation on a [`SymplecticStiefelManifold`](@ref) or a
+  [`BiorthogonalManifold`](@ref), where it raises an `ArgumentError`.
+
+The columns of the table on the representations and on the section describe the Stiefel and the
+Grassmann manifold. [The symplectic Stiefel and the biorthogonal manifold](@ref) follow below.
 
 | method | default `linesearch` | default `representation` | allowed on manifolds | section invariance |
 |:--|:--|:--|:--|:--|
@@ -96,9 +102,9 @@ A change of an array leaf keeps its moments.
 
 In exact arithmetic, `Lift(; retraction = Cayley())` and
 `Ambient(; metric = CanonicalMetric(), transport = RotationTransport())` produce the same
-`GradientMethod`, `MomentumMethod`, and `ScalarMomentAdam` iterates, independent of the global
-section chosen for `Lift`. The same holds for `Lift(; retraction = Geodesic())` and
-`Ambient(; retraction = Geodesic())` on a `StiefelManifold`.
+`GradientMethod`, `MomentumMethod`, and `ScalarMomentAdam` iterates on the Stiefel and the Grassmann
+manifold, independent of the global section chosen for `Lift`. The same holds for
+`Lift(; retraction = Geodesic())` and `Ambient(; retraction = Geodesic())` on a `StiefelManifold`.
 
 ### A geodesic step without a section
 
@@ -145,12 +151,84 @@ geodesic step are:
 
 [The Geodesic Step without a Section](@ref) derives the point, the transport and the slope.
 
+## The symplectic Stiefel and the biorthogonal manifold
+
+[`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and [`ScalarMomentAdam`](@ref) run
+on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), as the start and as a
+leaf of a tree, with [`GeometricOptimizers.Lift`](@ref) and either retraction. Here the loss is half the
+squared distance to a point of the manifold:
+
+```@example problem
+using Random: Xoshiro
+
+C = rand(Xoshiro(9), SymplecticStiefelManifold{Float64}, 6, 2)
+Y₀ = rand(Xoshiro(109), SymplecticStiefelManifold{Float64}, 6, 2)
+distance = OptimizationProblem((Y, p) -> sum(abs2, Y .- p) / 2)
+Y, status = solve(distance, Y₀, GradientMethod(), C.A)
+status.code, status.f, status.drift
+```
+
+The metrics of these two manifolds are not invariant under the group that acts on them. The metric
+gradient, the derivative of the loss with respect to the coordinates of a lift, and the inner product
+of two lifts are therefore three different things, which
+[Derivative and Step Bound of a Lift](@ref) derives. `gnorm` and `stepnorm` are norms in the metric, and
+they do not depend on the section.
+
+| method | reads | the path depends on the section |
+|:--|:--|:--|
+| [`GradientMethod`](@ref) | the gradient in the metric | no |
+| [`MomentumMethod`](@ref) | the gradient in the metric | no |
+| [`ScalarMomentAdam`](@ref) | the gradient in the metric and its norm | no |
+| [`Adam`](@ref) | the derivative with respect to the coordinates | yes for ``n < N``, through its entrywise moments |
+
+"No" holds in exact arithmetic. With `representation = nothing`, [`ScalarMomentAdam`](@ref) takes the
+representation of each leaf from its type: `Ambient(; transport = RotationTransport())` on a Stiefel or a
+Grassmann leaf and `Lift()` on these two. A representation that is given holds for all leaves.
+
+These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree:
+
+- [`AdamWithEuclideanDecay`](@ref) and [`FactoredStiefelAdam`](@ref);
+- the [Quasi-Newton methods](@ref) [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref);
+- [`Newton`](@ref), which takes vectors only and refuses every manifold;
+- `Ambient`, and `Geodesic(ProjectedSkew())`, whose lift must be skew-symmetric;
+- `reorthonormalize_every > 0`, because there is no projection onto these manifolds;
+- an element type other than `Float16`, `Float32` and `Float64`;
+- a [`SymplecticStiefelManifold`](@ref) on a device, because its section is computed on the host.
+
+**The momentum can ascend.** [`MomentumMethod`](@ref) keeps the coordinates of its momentum ``p`` while
+the section moves. The metric is not invariant, so the norm of ``p`` can change on the way, and nothing
+rescales it. The direction ``-(g + \alpha p)`` can also point uphill. With a searching line search, the
+retry with steepest descent covers this case. A fixed step has no such guard.
+
+**The iterate is never projected.** The drift from the manifold, ``\|U^T \mathbb{J} U - \mathbb{J}\|_F`` or
+``\|\Psi^T \Phi - I\|_F``, grows with rounding. Its scale is ``\varepsilon\kappa^2``, for the machine
+epsilon ``\varepsilon`` and the condition number ``\kappa`` of the point. This is an order of magnitude
+and not a bound, because the rounding of the steps adds up. ``\kappa`` has no bound either, because
+neither manifold is compact. A drift below 1 guarantees
+that the matrix has full rank and a section, because all singular values of ``\mathbb{J}`` and of ``I``
+are 1. A solve uses this bound twice. A finite start with a drift of 1 or more raises an `ArgumentError`,
+and a start with a smaller drift is accepted as it is. A step to a point with a drift of 1 or more is not
+taken, and the solve ends with `NONFINITE`.
+
+**The symplectic metric has a limit of accuracy.** The norm in the metric of
+[`SymplecticStiefelManifold`](@ref) needs the Cholesky factor of ``U^T U``, whose condition number is
+``\kappa^2``. Near ``\kappa = 1/\sqrt{\varepsilon}`` the factorisation can fail, or the square of the norm
+can round to a negative number. The norm of the gradient or of the step is then `NaN`, and the solve ends
+with `NONFINITE` at the last iterate.
+
+**A fixed step can diverge.** The gradient in the metric can grow with the third power of ``\|U\|`` on
+the symplectic Stiefel manifold, so a step size that is small enough at one point is too large at another
+([#189](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/189)). The step bound
+``\alpha\leq1/\rho(\xi)`` keeps the step away from the poles of the Cayley transform. It does not make
+the loss decrease.
+
 ## Quasi-Newton methods
 
 [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) take the direction ``-Q\nabla{}f(x)``, where ``Q``
 approximates the inverse of the Hessian. They build ``Q`` from the gradients of the steps, and a step
-needs no second derivative. They accept the starts of [`GradientMethod`](@ref), and the keywords
-`linesearch` and `representation` of the first-order methods:
+needs no second derivative. They accept the starts of [`GradientMethod`](@ref) that hold no
+[`SymplecticStiefelManifold`](@ref) and no [`BiorthogonalManifold`](@ref), and the keywords `linesearch`
+and `representation` of the first-order methods:
 
 | method | default `linesearch` | `representation` on manifolds | memory for ``d`` intrinsic coordinates |
 |:--|:--|:--|:--|
@@ -609,14 +687,16 @@ its options, its limits and its derivation.
 ## Manifold drift and periodic re-orthonormalisation
 
 `status.drift` reports the distance of the iterate from its manifold constraint: `0` on vector
-spaces, ``\|Y^T Y - I\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref), and the
-maximum across leaves on a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree.
+spaces, ``\|Y^T Y - I\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold`](@ref),
+``\|U^T \mathbb{J} U - \mathbb{J}\|_F`` on [`SymplecticStiefelManifold`](@ref),
+``\|\Psi^T \Phi - I\|_F`` on [`BiorthogonalManifold`](@ref), and the maximum across leaves on a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree.
 
 By default (`reorthonormalize_every = 0`), the solver never silently projects an iterate back onto
 its manifold. Setting `reorthonormalize_every = m` (`m > 0`) in
 [`GeometricOptimizers.OptimizationOptions`](@ref) (or as a keyword to `init`/`solve`) projects every
-manifold leaf with [`GeometricOptimizers._cholesky_qr2`](@ref) on every `m`-th accepted step (and
-re-orthogonalises the `Lift` complement against `Y`), then re-evaluates `(f, g, gnorm)` at the
+Stiefel and Grassmann leaf with [`GeometricOptimizers._cholesky_qr2`](@ref) on every `m`-th accepted
+step (and re-orthogonalises the `Lift` complement against `Y`), then re-evaluates `(f, g, gnorm)` at the
 projected point so `status` holds a consistent triple. If `_cholesky_qr2` fails on a rank-deficient
 or non-finite matrix, the solve stops with `NONFINITE`.
 
@@ -633,7 +713,7 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold, or [`RiemannianTrustRegion`](@ref) refused the 50 trials of a step and the last value is finite |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite |
+| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, or where the norm of the gradient or of the step is not finite |
 | `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or [`ProximalGradient`](@ref) found no step size that lowers it enough, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
@@ -720,6 +800,7 @@ unit step of a [`GeometricOptimizers.GradientRegularization`](@ref).
 ```@autodocs
 Modules = [GeometricOptimizers]
 Pages = ["/optimization/problem.jl", "/optimization/options.jl", "/optimization/geometry.jl",
-    "/optimization/linefunction.jl", "/optimization/gradient.jl", "/optimization/first_order.jl",
-    "/optimization/quasi_newton.jl", "/optimization/newton.jl", "/optimization/solver.jl"]
+    "/optimization/section_geometry.jl", "/optimization/linefunction.jl", "/optimization/gradient.jl",
+    "/optimization/first_order.jl", "/optimization/quasi_newton.jl", "/optimization/newton.jl",
+    "/optimization/solver.jl"]
 ```
