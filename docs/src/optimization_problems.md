@@ -71,7 +71,8 @@ method's default):
   [`cayley_direct!`](@ref), or on `StiefelManifold` with the geodesic of
   [A geodesic step without a section](@ref). `StiefelManifold` supports [`CanonicalMetric`](@ref) and
   [`EuclideanMetric`](@ref); `GrassmannManifold` supports [`CanonicalMetric`](@ref) only. On a
-  [`SymplecticStiefelManifold`](@ref), `CanonicalMetric()` stands for the metric of that manifold, and
+  [`SymplecticStiefelManifold`](@ref), `CanonicalMetric()` stands for the default metric of that
+  manifold, [`CanonicalLikeMetric`](@ref) is its second metric, and
   [A symplectic step without a section](@ref) describes the representation. There is no `Ambient`
   representation on a [`BiorthogonalManifold`](@ref), where it raises an `ArgumentError`.
 
@@ -202,7 +203,8 @@ These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree
 - `Ambient` on a [`BiorthogonalManifold`](@ref), and on a [`SymplecticStiefelManifold`](@ref) with
   [`EuclideanMetric`](@ref), with [`Adam`](@ref), whose entrywise moments need the coordinates of a
   lift, or with [`BFGS`](@ref), [`DFP`](@ref) or [`LBFGS`](@ref);
-- `reorthonormalize_every > 0`, because there is no projection onto these manifolds;
+- `reorthonormalize_every > 0` where the start is or holds a [`BiorthogonalManifold`](@ref), which has
+  no projection;
 - an element type other than `Float16`, `Float32` and `Float64`;
 - a [`SymplecticStiefelManifold`](@ref) on a device with `Lift`, because its section is computed on the
   host.
@@ -213,23 +215,25 @@ the norm of ``p`` can change on the way, and nothing rescales it. The direction 
 also point uphill. With a searching line search, the retry with steepest descent covers this case. A
 fixed step has no such guard.
 
-**The iterate is never projected.** The drift from the manifold, ``\|U^T \mathbb{J} U - \mathbb{J}\|_F`` or
-``\|\Psi^T \Phi - I\|_F``, grows with rounding. Its scale is ``\varepsilon\kappa^2``, for the machine
-epsilon ``\varepsilon`` and the condition number ``\kappa`` of the point. This is an order of magnitude
-and not a bound, because the rounding of the steps adds up. ``\kappa`` has no bound either, because
-neither manifold is compact. A drift below 1 guarantees
+**The iterate is not projected by default.** `reorthonormalize_every` projects it on a
+[`SymplecticStiefelManifold`](@ref), and nothing does on a [`BiorthogonalManifold`](@ref). The drift from
+the manifold, ``\|U^T \mathbb{J} U - \mathbb{J}\|_F`` or ``\|\Psi^T \Phi - I\|_F``, grows with rounding.
+Its scale is ``\varepsilon\kappa^2``, for the machine epsilon ``\varepsilon`` and the condition number
+``\kappa`` of the point. This is an order of magnitude and not a bound, because the rounding of the steps
+adds up. ``\kappa`` has no bound either, because neither manifold is compact. A drift below 1 guarantees
 that the matrix has full rank, because all singular values of ``\mathbb{J}`` and of ``I`` are 1. The
 section of `Lift` and the metric both need full rank. A solve uses this bound twice. A finite start with
 a drift of 1 or more raises an `ArgumentError`, and a start with a smaller drift is accepted as it is. A
 step to a point with a drift of 1 or more is not taken, and the solve ends with `NONFINITE`.
 
-**The symplectic metric has a limit of accuracy.** The norm in the metric of
+**The symplectic metric has a limit of accuracy.** The norm in the default metric of
 [`SymplecticStiefelManifold`](@ref) needs the Cholesky factor of ``U^T U``, whose condition number is
 ``\kappa^2``. Near ``\kappa = 1/\sqrt{\varepsilon}`` the factorisation can fail, or the square of the norm
 can round to a negative number. The norm of the gradient or of the step is then `NaN`, and the solve ends
-with `NONFINITE` at the last iterate.
+with `NONFINITE` at the last iterate. With [`CanonicalLikeMetric`](@ref) the gradient needs the factor
+and the norm does not, and a failed factorisation ends the solve in the same way.
 
-**A fixed step can diverge.** The gradient in the metric can grow with the third power of ``\|U\|`` on
+**A fixed step can diverge.** The gradient in either metric can grow with the third power of ``\|U\|`` on
 the symplectic Stiefel manifold, so a step size that is small enough at one point is too large at another
 ([#189](https://github.com/JuliaGNI/GeometricOptimizers.jl/issues/189)). The step bound
 ``\alpha\leq1/\rho(\xi)`` keeps the step away from the poles of the Cayley transform. It does not make
@@ -270,12 +274,14 @@ W = \begin{bmatrix} U & H \end{bmatrix} \begin{bmatrix} A U^+ - H^+ \\ U^+ \end{
   inner product in general.
 - **`Ambient` and `Lift`.** In exact arithmetic, `Ambient` with `RotationTransport()` and `Lift` with the
   same retraction give the same iterates of the three methods.
-- **`metric`.** [`CanonicalMetric`](@ref)`()` stands for the metric of the manifold, (3.16) of
-  [bendokat2021real](@cite). [`EuclideanMetric`](@ref)`()` raises an `ArgumentError`.
-- **The three rules on the drift, the accuracy of the norm and the step bound** of this section hold
-  unchanged. The drift of 1 is the limit of a start, of an edit of the iterate and of a trial. The norm is
-  `NaN` where the Cholesky factorisation of ``U^T U`` fails. The longest step is ``1/\rho(W)``, with the
-  spectral radius of the lift.
+- **`metric`.** [`CanonicalMetric`](@ref)`()`, the default, stands for the default metric of the
+  manifold, (3.16) of [bendokat2021real](@cite). [`CanonicalLikeMetric`](@ref)`(; ρ = 2)` is described
+  below. [`EuclideanMetric`](@ref)`()` raises an `ArgumentError`. The agreement with `Lift` holds for the
+  default metric, which is the only one of `Lift`.
+- **The three rules on the drift, the accuracy of the metric and the step bound** of this section hold
+  unchanged. The drift of 1 is the limit of a start, of an edit of the iterate and of a trial. The norm of
+  the gradient is `NaN` where the Cholesky factorisation of ``U^T U`` fails. The longest step is
+  ``1/\rho(W)``, with the spectral radius of the lift.
 - **Devices.** The start may be on a device. The products and the `lu!` of the Cayley transform run
   there. The Cholesky factorisation of a ``2n \times 2n`` matrix and the eigenvalues of a
   ``4n \times 4n`` matrix are computed on the host.
@@ -283,6 +289,38 @@ W = \begin{bmatrix} U & H \end{bmatrix} \begin{bmatrix} A U^+ - H^+ \\ U^+ \end{
 `representation = nothing` stands for `Lift()` on this manifold, for every method.
 [The Symplectic Step without a Section](@ref) derives the generator, the curves, the transports, the
 gradient and the slope.
+
+**The canonical-like metric.** [`CanonicalLikeMetric`](@ref)`(; ρ = 2)` is the metric (4.1) and (4.2) of
+[gao2021riemannian](@cite) with an orthonormal ``X_\perp``:
+
+```math
+g_U(\Delta_1, \Delta_2) = \frac{1}{\rho}\mathrm{tr}(A_1^T A_2) + \mathrm{tr}(H_1^T H_2), \qquad
+A_i = U^+ \Delta_i, \quad H_i = \Delta_i - U A_i.
+```
+
+```@example problem
+method = GradientMethod(; representation = Ambient(; metric = CanonicalLikeMetric(; ρ = 2)))
+Y_like, status = solve(distance, Y₀, method, C.A)
+@assert status.code === GeometricOptimizers.SUCCESS # hide
+status.code, status.f, status.drift
+```
+
+- **Methods.** [`GradientMethod`](@ref), [`MomentumMethod`](@ref) and [`ScalarMomentAdam`](@ref) take it
+  with both retractions and with each transport. The metric changes the gradient, the inner product,
+  `gnorm` and `stepnorm`. It does not change the curve of a given direction or the step bound.
+- **The parameter.** `ρ` is that of the paper, and the metric holds ``1/\rho``. It is a real number
+  between 1/100 and 100 in ordinary use. A `ρ` that is not finite and positive in the element type of the
+  iterate raises an `ArgumentError`.
+- **Agreement with the default metric.** For ``\rho = 2``, the default, the two metrics are equal where
+  ``U^T U = I``. At other points they differ in general, and so do the iterates.
+- **Growth.** For a given Euclidean gradient, both Riemannian gradients can grow like ``\|U\|^2``. Their
+  parts ``U^+ \xi`` grow like ``\|U\|^3`` for the default metric and like ``\|U\|`` for this one. For a
+  quadratic loss each power is one higher.
+- **Limits.** The metric exists on a [`SymplecticStiefelManifold`](@ref) only, and only with `Ambient`.
+  A Stiefel, Grassmann or biorthogonal start or leaf with it raises an `ArgumentError`, so a tree that
+  also holds one of these cannot use it.
+
+[The Canonical-Like Metric](@ref) derives the gradient and the growth.
 
 ## Quasi-Newton methods
 
@@ -966,10 +1004,36 @@ spaces, ``\|Y^T Y - I\|_F`` on [`StiefelManifold`](@ref) and [`GrassmannManifold
 By default (`reorthonormalize_every = 0`), the solver never silently projects an iterate back onto
 its manifold. Setting `reorthonormalize_every = m` (`m > 0`) in
 [`GeometricOptimizers.OptimizationOptions`](@ref) (or as a keyword to `init`/`solve`) projects every
-Stiefel and Grassmann leaf with [`GeometricOptimizers._cholesky_qr2`](@ref) on every `m`-th accepted
-step (and re-orthogonalises the `Lift` complement against `Y`), then re-evaluates `(f, g, gnorm)` at the
-projected point so `status` holds a consistent triple. If `_cholesky_qr2` fails on a rank-deficient
-or non-finite matrix, the solve stops with `NONFINITE`.
+manifold leaf on every `m`-th accepted step, then re-evaluates `(f, g, gnorm)` at the projected point so
+`status` holds a consistent triple:
+
+- **A Stiefel or Grassmann leaf** is projected with [`GeometricOptimizers._cholesky_qr2`](@ref), which
+  fails on a rank-deficient or non-finite matrix.
+- **A symplectic Stiefel leaf** is projected with the iteration ``U \leftarrow \frac{1}{2}U(3I - U^+U)`` of
+  [`GeometricOptimizers.resymplectize!`](@ref). It converges quadratically from a drift below 1, which
+  every iterate of a solve has. It fails where rounding errors keep the drift near 1, as at a very large
+  ``\|U\|``. [The Projection onto the Symplectic Stiefel Manifold](@ref) derives the convergence.
+- **A biorthogonal start or leaf** raises an `ArgumentError`, because there is no projection onto that
+  manifold.
+
+With `Lift`, the complement of the section is projected too, after its part along the point is removed.
+If a projection fails, the solve stops with `NONFINITE` at the iterate before the step, and the method
+keeps the moments or secant pairs that it had there. A projection does not change them.
+
+Here a start has a drift of 0.14. Without a projection, the iterates of this solve keep that drift. With
+one, the solve ends on the manifold:
+
+```@example problem
+off = SymplecticStiefelManifold(1.05 * Y₀.A)
+method = GradientMethod(; representation = Ambient())
+_, kept = solve(distance, off, method, C.A)
+_, projected = solve(distance, off, method, C.A; reorthonormalize_every = 10)
+@assert kept.drift > 0.1 && projected.drift < 1e-12 # hide
+kept.drift, projected.drift
+```
+
+[`GeometricOptimizers.resymplectize!`](@ref)`(U)` applies the iteration to a point outside of a solve.
+It raises an `ArgumentError` and leaves `U` unchanged where the drift is 1 or more.
 
 ## The status and its return codes
 

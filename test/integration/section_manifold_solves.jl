@@ -5,10 +5,11 @@ using CommonSolve: CommonSolve
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, AmbientGeometry, EuclideanGeometry, Lift, MAXITERS,
                            NONFINITE, ProjectedSkew, SUCCESS, SectionGeometry,
-                           epoch_number, evaluate!!, export_state, import_state!!,
-                           riemannian_norm, step!!, αmax
+                           epoch_number, evaluate!!, export_state, geometry,
+                           import_state!!, point, reorthonormalize!!, riemannian_norm,
+                           step!!, αmax
 using GeometricOptimizers.GeometricSolvers: Static
-using LinearAlgebra: Diagonal, norm
+using LinearAlgebra: Diagonal, I, norm
 using NeuralNetworkParameters: NetworkParameters, params
 using Test
 
@@ -232,6 +233,16 @@ end
     x, status = solve(EIGENVALUES, far, GradientMethod(; linesearch = Static(1e-2)), T.(M))
     @test status.code === NONFINITE
     @test status.drift < 1 && GeometricOptimizers.check(x) < 1
+    # without a section the path is the same, and the canonical-like metric gives a shorter gradient
+    for (metric, code) in ((CanonicalMetric(), NONFINITE), (CanonicalLikeMetric(), SUCCESS))
+        method = GradientMethod(;
+            linesearch = Static(1e-2), representation = Ambient(; metric))
+        x, status = solve(EIGENVALUES, far, method, T.(M))
+        @test status.code === code
+        # the gradient test of `Float32` allows a relative error of the value of about `gnorm²`
+        tol = T === Float32 ? 1e-4 : 1e-10
+        code === SUCCESS && @test near(status.f, williamson_minimum(M, 4); tol)
+    end
     # the default search finds the minimum and never fails
     x, status = solve(EIGENVALUES, SymplecticStiefelManifold(U), GradientMethod(), T.(M);
         max_iterations = 2000)
@@ -331,6 +342,96 @@ end
     end
 end
 
+@testset "The projection of a symplectic iterate, $(nameof(typeof(rep))), $T" for T in REAL_ELTYPES,
+    rep in (Ambient(), Ambient(; metric = CanonicalLikeMetric(), retraction = Geodesic()),
+        Lift(), Lift(; retraction = Geodesic()))
+
+    rng = Xoshiro(74)
+    for (N, n) in ((8, 2), (10, 4), (4, 4)),
+        make in (GradientMethod, MomentumMethod, ScalarMomentAdam, Adam)
+
+        make === Adam && rep isa Ambient && continue
+        # every method with the default retraction, and one with the geodesic
+        make === MomentumMethod || rep.retraction isa Cayley || continue
+        U = SymplecticStiefelManifold(drifted_matrix(rng, T, N, n, 0.3))
+        C = T.(randn(rng, N, n))
+        method = make(; linesearch = Static(T(1e-3)), representation = rep)
+        for every in (0, 2)
+            s = init(DISTANCE, U, method, C; reorthonormalize_every = every)
+            drifts = [step!!(s).drift for _ in 1:4]
+            if every == 0
+                @test all(d -> abs(d - 0.3) ≤ 1e-2, drifts)
+            else
+                @test abs(drifts[1] - 0.3) ≤ 1e-2
+                @test maximum(drifts[2:4]) ≤ 64 * eps(T)
+                @test frame_defect(s.state.pt) ≤ 64 * eps(T)
+                # the value and the gradient are those of the projected iterate
+                @test s.state.f == distance_loss(s.state.x, C)
+                @test s.state.g == s.state.x.A .- C
+                @test s.state.f_calls == s.state.g_calls == 1 + 4 + 2
+            end
+            @test s.state.iterations == 4 && norm(s.state.x.A - U.A) > 1e-4
+        end
+    end
+end
+
+@testset "The projection of a tree, $(nameof(typeof(rep))), $T" for T in REAL_ELTYPES,
+    rep in (Ambient(), Lift())
+
+    rng = Xoshiro(75)
+    St = StiefelManifold(T(1.1) .* T.(rand(rng, StiefelManifold{Float64}, 6, 2).A))
+    Sp = SymplecticStiefelManifold(drifted_matrix(rng, T, 6, 2, 0.3))
+    W = T.(randn(rng, 2, 3))
+    prob = OptimizationProblem(
+        (x, p) -> (sum(abs2, x.St.A .- p) + sum(abs2, x.l.Sp.A .- p) + sum(abs2, x.W)) / 2;
+        gradient = (g, x, p) -> (g.St .= x.St.A .- p; g.l.Sp .= x.l.Sp.A .- p; g.W .= x.W))
+    C = T.(randn(rng, 6, 2))
+    method = GradientMethod(; linesearch = Static(T(1e-3)), representation = rep)
+    x = NetworkParameters((; St, l = (; Sp), W))
+    s = init(prob, x, method, C; reorthonormalize_every = 2)
+    step!!(s)
+    defect(Y::StiefelManifold) = norm(Y.A' * Y.A - I)
+    defect(Y) = GeometricOptimizers.check(Y)
+    @test defect(s.state.x.St) > 0.2 && defect(s.state.x.l.Sp) > 0.2
+    step!!(s)
+    @test defect(s.state.x.St) ≤ 64 * eps(T) && defect(s.state.x.l.Sp) ≤ 64 * eps(T)
+    @test norm(s.state.x.W - W) > 1e-4
+end
+
+@testset "The part of a section along its point is removed, $T" for T in REAL_ELTYPES
+    rng = Xoshiro(77)
+    U = symplectic_draw(rng, T, 10, 4)
+    geo = geometry(U, Lift())
+    pt = point(geo, U)
+    # a part of this size leaves a rounding error that one pass does not remove
+    pt.λ .+= T(1e4) .* (U.A * T.(randn(rng, 4, 6)))
+    @test reorthonormalize!!(pt, geo) === pt
+    @test frame_defect(pt) ≤ 64 * eps(T) * norm(hcat(pt.Y.A, pt.λ))^2
+end
+
+@testset "A projection that fails restores the iterate, $T" for T in REAL_ELTYPES
+    rng = Xoshiro(76)
+    U, C = symplectic_draw(rng, T, 8, 2), T.(randn(rng, 8, 2))
+    s = init(DISTANCE, U, MomentumMethod(; linesearch = Static(T(1e-3))), C;
+        reorthonormalize_every = 1)
+    step!!(s)
+    kept, moment = copy(s.state.x.A), copy(s.state.method_state.p.v)
+    # a section that is far from symplectic has no projection
+    s.state.pt.λ .*= 2
+    status = step!!(s)
+    @test status.code === NONFINITE && status.iterations == 1
+    @test s.state.x.A == kept && s.state.method_state.p.v == moment && !iszero(moment)
+    # nor has an iterate with a drift of 1 or more
+    for rep in (Ambient(), Lift())
+        geo = geometry(U, rep)
+        pt = point(geo, U)
+        Y = pt isa GlobalSection ? pt.Y : pt
+        Y.A .*= 2
+        A = copy(Y.A)
+        @test reorthonormalize!!(pt, geo) === nothing && Y.A == A
+    end
+end
+
 const PROJECTED = Lift(; retraction = Geodesic(ProjectedSkew()))
 
 @testset "Refusals, $T" for T in REAL_ELTYPES
@@ -340,28 +441,25 @@ const PROJECTED = Lift(; retraction = Geodesic(ProjectedSkew()))
         # the symplectic manifold has an `Ambient` representation, in its own metric only
         representation = Ambient(; metric = EuclideanMetric())
         hint = Y isa BiorthogonalManifold ? "`Lift()`" : "`CanonicalMetric()`"
-        for (method, options, hint) in (
-            (GradientMethod(; representation), (;), hint),
-            (MomentumMethod(; representation), (;), hint),
-            (ScalarMomentAdam(; representation), (;), hint),
-            (AdamWithEuclideanDecay(), (;), "`Adam`"),
-            (FactoredStiefelAdam(), (;), "`ScalarMomentAdam`"),
-            (BFGS(; representation = Ambient()), (;), "`Lift()`"),
-            (DFP(; representation = Ambient()), (;), "`Lift()`"),
-            (LBFGS(; representation = Ambient()), (;), "`Lift()`"),
-            (GradientMethod(), (; reorthonormalize_every = 2),
-            "`reorthonormalize_every = 0`"),
-            (GradientMethod(; representation = PROJECTED), (;), "`Cayley()`"))
+        for (method, hint) in (
+            (GradientMethod(; representation), hint),
+            (MomentumMethod(; representation), hint),
+            (ScalarMomentAdam(; representation), hint),
+            (AdamWithEuclideanDecay(), "`Adam`"),
+            (FactoredStiefelAdam(), "`ScalarMomentAdam`"),
+            (BFGS(; representation = Ambient()), "`Lift()`"),
+            (DFP(; representation = Ambient()), "`Lift()`"),
+            (LBFGS(; representation = Ambient()), "`Lift()`"),
+            (GradientMethod(; representation = PROJECTED), "`Cayley()`"))
             for x in (Y, tree)
                 calls, prob = counted(LINEAR)
                 for entry in (init, solve, CommonSolve.solve)
-                    message = refusal(() -> entry(prob, x, method, G; options...))
+                    message = refusal(() -> entry(prob, x, method, G))
                     @test occursin("`$name`", message)
                     @test occursin(hint, message)
                 end
-                # the training loop has no option `reorthonormalize_every`, and refuses a quasi-Newton
-                # method for every start
-                if isempty(options) && !(method isa Union{BFGS, DFP, LBFGS})
+                # the training loop refuses a quasi-Newton method for every start
+                if !(method isa Union{BFGS, DFP, LBFGS})
                     message = refusal(() -> TrainingOptimizer(prob, x, method, G))
                     @test occursin("`$name`", message)
                     @test occursin(hint, message)
@@ -379,12 +477,14 @@ const PROJECTED = Lift(; retraction = Geodesic(ProjectedSkew()))
             end
             @test calls[] == 0
         end
-        # `Ambient` of the symplectic manifold has no QR step either
-        if Y isa SymplecticStiefelManifold
-            for x in (Y, tree)
+        # the biorthogonal manifold alone has no projection, also beside a symplectic leaf
+        if Y isa BiorthogonalManifold
+            both = NetworkParameters((; Sp = first(symplectic_fixture(T)), l = (; Y)))
+            for x in (Y, tree, both), entry in (init, solve, CommonSolve.solve)
+
                 calls, prob = counted(LINEAR)
-                message = refusal(() -> init(prob, x,
-                    GradientMethod(; representation = Ambient()), G; reorthonormalize_every = 2))
+                message = refusal(() -> entry(
+                    prob, x, GradientMethod(), G; reorthonormalize_every = 2))
                 @test occursin("`$name`", message)
                 @test occursin("`reorthonormalize_every = 0`", message)
                 @test calls[] == 0

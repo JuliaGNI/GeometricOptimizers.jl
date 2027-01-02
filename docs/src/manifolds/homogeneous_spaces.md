@@ -314,7 +314,7 @@ Main.proof(raw"In a first step we identify charts on the Grassmann manifold to m
 
 [`StiefelManifold`](@ref), [`GrassmannManifold`](@ref), [`StiefelProjection`](@ref),
 [`metric`](@ref), [`rgrad`](@ref), [`Ω`](@ref),
-[`StiefelMetric`](@ref), [`CanonicalMetric`](@ref), [`EuclideanMetric`](@ref),
+[`StiefelMetric`](@ref), [`CanonicalMetric`](@ref), [`EuclideanMetric`](@ref), [`CanonicalLikeMetric`](@ref),
 [`cayley_direct`](@ref), [`cayley_direct!`](@ref), [`DirectCayleyWorkspace`](@ref),
 [`AbstractVectorTransport`](@ref), [`ProjectionTransport`](@ref),
 [`RotationTransport`](@ref), [`DifferentiatedCayleyTransport`](@ref), [`transport`](@ref) and [`transport!`](@ref). Their docstrings are on the [reference page](@ref GeometricOptimizers), where every docstring in the package is rendered once; the names above link to them.

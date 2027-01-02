@@ -849,9 +849,12 @@ if Metal.functional()
         transports = (RotationTransport(), ProjectionTransport())
         retraction isa Cayley &&
             (transports = (transports..., DifferentiatedCayleyTransport()))
-        for transport in transports, x in (U, NetworkParameters((; Y = U, W)))
+        # the canonical-like metric reads no transport, so one covers it
+        representations = (
+            (Ambient(; retraction, transport) for transport in transports)...,
+            Ambient(; retraction, metric = CanonicalLikeMetric(; ρ = 5)))
+        for representation in representations, x in (U, NetworkParameters((; Y = U, W)))
 
-            representation = Ambient(; retraction, transport)
             # the first method has the default search, which evaluates the slope at trials
             for method in (GradientMethod(; representation),
                 GradientMethod(; linesearch, representation),
@@ -872,6 +875,37 @@ if Metal.functional()
                 @test norm(reference - U.A) > 1e-4
             end
         end
+    end
+
+    # The projection of a symplectic iterate from a drift of about 0.28.
+    @testset "A symplectic point is projected on Metal, $N × $n" for (N, n) in (
+        (8, 2), (4, 4))
+        T = Float32
+        allowscalar(false)
+        rng = Random.Xoshiro(704)
+        A = T(1.1) .*
+            T.(rand(rng, SymplecticStiefelManifold{Float64}, N, n).A) .*
+            T(n == 2 ? 1 : 0.97)
+        C = T.(randn(rng, N, n))
+        prob = OptimizationProblem((Y, C) -> sum(abs2, Y.A .- C) / 2;
+            gradient = (g, Y, C) -> (g .= Y.A .- C; nothing))
+        linesearch = GeometricOptimizers.GeometricSolvers.Static(T(1e-3))
+        method = MomentumMethod(;
+            α = T(0.5), linesearch, representation = Ambient())
+        host = init(
+            prob, SymplecticStiefelManifold(A), method, C; reorthonormalize_every = 2)
+        dev = init(prob, SymplecticStiefelManifold(MtlArray(A)), method, MtlArray(C);
+            reorthonormalize_every = 2)
+        for k in 1:4
+            a, b = GeometricOptimizers.step!!(host), GeometricOptimizers.step!!(dev)
+            @test a.code === b.code
+            # the round-off of the drift has the scale of the squared norm of the point
+            scale = 64 * eps(T) * max(1, norm(host.state.x.A)^2)
+            k == 1 ? (@test b.drift > 0.1) : (@test b.drift ≤ scale)
+        end
+        @test dev.state.x.A isa MtlMatrix{T}
+        @test norm(Array(dev.state.x.A) - host.state.x.A) ≤
+              1024 * eps(T) * norm(host.state.x.A)^2
     end
 
     # The training loop on a tree with every leaf kind and one method per leaf, and its saved state.

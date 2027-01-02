@@ -2,8 +2,8 @@
 # and `BiorthogonalManifold`. `symplectic_points.jl` is included before it.
 
 using GeometricOptimizers
-using GeometricOptimizers: evaluate!!, direction!!
-using LinearAlgebra: Diagonal, I, dot, eigvals, norm, qr, tr
+using GeometricOptimizers: evaluate!!, direction!!, _gram_factor
+using LinearAlgebra: Diagonal, I, dot, eigvals, issuccess, norm, qr, tr
 using NeuralNetworkParameters: NetworkParameters
 using Random: Xoshiro
 
@@ -33,6 +33,36 @@ function dense_generator(U, Δ)
     hcat(u, H) * vcat(A * dense_adjoint(u) - dense_adjoint(H), dense_adjoint(u))
 end
 
+# The drift `‖A⁺A - I‖` of a matrix, in `Float64`.
+dense_drift(A) = norm(dense_adjoint(A) * Float64.(A) - I)
+# A seeded matrix with the drift `d < 1`, next to a point with a condition number of at most 4.
+function drifted_matrix(rng, T, N, n, d)
+    A, E = conditioned_point(rng, Float64, N, n).A, randn(rng, N, n)
+    lower, upper = 0.0, 10.0
+    for _ in 1:60
+        middle = (lower + upper) / 2
+        dense_drift(A + middle * E) < d ? (lower = middle) : (upper = middle)
+    end
+    T.(A + lower * E)
+end
+
+# The defect of the frame `[U λ]` in the basis of a symplectic section.
+function frame_defect(pt)
+    S = hcat(pt.Y.A, pt.λ)
+    N, n = size(pt.Y.A)
+    norm(S' * poisson(eltype(S), N) * S - adapted_poisson(eltype(S), N, n))
+end
+frame_defect(pt::SymplecticStiefelManifold) = GeometricOptimizers.check(pt)
+
+# The canonical-like metric with the matrix of (4.2) and Proposition 4.1 (I) of Gao, Son, Absil and
+# Stykel, doi:10.1137/20M1348522, in `Float64`.
+function dense_canonical_like(U, Δ₁, Δ₂, ρ)
+    u = Float64.(U)
+    J₁, J₂ = poisson(Float64, size(u, 1)), poisson(Float64, size(u, 2))
+    B = J₁ * u * u' * J₁' / ρ - (J₁ * u * J₂ * u' * J₁' - J₁)^2
+    tr(Float64.(Δ₁)' * B * Float64.(Δ₂))
+end
+
 # Seeded points of a stored size, drawn in `Float64` and rounded.
 function symplectic_draw(rng, T, N, n)
     SymplecticStiefelManifold(T.(conditioned_point(rng, Float64, N, n).A))
@@ -60,6 +90,13 @@ function ill_conditioned_points(::Type{T}) where {T}
     stretch(κ) = [sqrt(κ) 0; 0 1 / sqrt(κ)]
     [SymplecticStiefelManifold(T.(rotation(θ) * stretch(κ) * rotation(φ)))
      for κ in (κ₀, 1.5κ₀) for θ in 0.05:0.1:1.55 for φ in 0.05:0.1:1.55]
+end
+
+# Those of them where the factor of `UᵀU` fails, and of these the ones where a solve with the failed
+# factor is finite. It is finite where the last pivot is negative, and not where the pivot is zero.
+function failed_factor_points(::Type{T}) where {T}
+    failed = filter(U -> !issuccess(_gram_factor(U)), ill_conditioned_points(T))
+    (failed, filter(U -> all(isfinite, _gram_factor(U) \ Matrix(U.A')), failed))
 end
 
 # Put the completion `λ` into the point of a solver, as the state holds it after `init`.

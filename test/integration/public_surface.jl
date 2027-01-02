@@ -214,6 +214,16 @@ end
     end
 end
 
+@testset "the canonical-like metric and `resymplectize!`" begin
+    documented = keys(Base.Docs.meta(GeometricOptimizers))
+    @test Base.isexported(GeometricOptimizers, :CanonicalLikeMetric)
+    @test Base.ispublic(GeometricOptimizers, :resymplectize!)
+    @test !Base.isexported(GeometricOptimizers, :resymplectize!)
+    for s in (:CanonicalLikeMetric, :resymplectize!)
+        @test Base.Docs.Binding(GeometricOptimizers, s) in documented
+    end
+end
+
 # The exponential algorithms a caller passes to `Geodesic`, and the result of `solve!` with its status.
 @testset "the exponential algorithms and the solve result are public and not exported" begin
     for s in (:ScaledSquaring, :NativePade, :AugmentedPade, :ProjectedSkew, :TaylorSeries,

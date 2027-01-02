@@ -12,9 +12,10 @@ with ``\mathbb{J}`` the canonical Poisson tensor. Compare [`StiefelManifold`](@r
 constraint is ``Y^TY = \mathbb{I}``: the two agree in form and differ in which bilinear form the
 columns preserve.
 
-The metric and the Riemannian gradient are (3.16) and (3.17) of [bendokat2021real](@cite). The
-canonical-like metric of [gao2021riemannian](@cite) is a different metric: it agrees with this one
-at the base point for ``\rho = 2``, and for no ``\rho`` at a general point.
+The default metric and its Riemannian gradient are (3.16) and (3.17) of [bendokat2021real](@cite). The
+canonical-like metric of [gao2021riemannian](@cite), [`CanonicalLikeMetric`](@ref), is a different
+metric: it agrees with this one at the base point for ``\rho = 2``, and for no ``\rho`` at a general
+point.
 `scripts/symplectic_metric_attribution.jl` checks both statements. `rand` builds a point through
 the symplectic SR decomposition [`sr!`](@ref), which is the construction
 [gao2024optimization](@cite) uses for its retraction.
@@ -31,7 +32,7 @@ to the right-invariant Riemannian metric ``g`` of its (2.2), under a condition t
 The optimizers step this type through the first of the two, the one subspace of the Lie algebra
 that is horizontal at every point: [`SymplecticLieAlgHorMatrix`](@ref) implements it, and
 [`global_rep`](@ref) maps a tangent vector into it. [`GradientMethod`](@ref) and
-[`MomentumMethod`](@ref) follow the Riemannian gradient of the metric (3.16);
+[`MomentumMethod`](@ref) follow the Riemannian gradient of the metric (3.16) by default;
 the line search, [`Adam`](@ref), [`BFGS`](@ref) and [`DFP`](@ref) pair the derivative of
 the loss with respect to the stored entries of a lift, and the quasi-Newton methods start from the
 Riemannian gradient. [`GeometricOptimizers.gradient_rep!`](@ref)
@@ -238,6 +239,214 @@ function metric(U::SymplecticStiefelManifold{T}, Δ₁::AbstractMatrix,
     # already in hand. Measured bitwise equal on `Float64` and on `ComplexF64`.
     X = J' * U
     LinearAlgebra.tr(P * (Δ₁' * Δ₂ - (T(1) / 2) * (Δ₁' * X) * P * (X' * Δ₂)))
+end
+
+@doc raw"""
+    CanonicalLikeMetric(; ρ = 2)
+
+The canonical-like metric of the symplectic Stiefel manifold, (4.1) and (4.2) of
+[gao2021riemannian](@cite) with an orthonormal ``X_\perp``:
+
+```math
+g_U(\Delta_1, \Delta_2) = \frac{1}{\rho}\mathrm{tr}(A_1^TA_2) + \mathrm{tr}(H_1^TH_2), \qquad
+A_i = U^+\Delta_i, \quad H_i = \Delta_i - UA_i, \quad M^+ = \mathbb{J}^TM^T\mathbb{J}.
+```
+
+It is the last argument of [`rgrad`](@ref) and [`metric`](@ref) at a
+[`SymplecticStiefelManifold`](@ref), and the `metric` of [`GeometricOptimizers.Ambient`](@ref) there.
+The metric that the same calls use without it is (3.16) of [bendokat2021real](@cite). For ``\rho = 2``
+the two agree at a point with ``U^TU = \mathbb{I}``, and for no ``\rho`` at a general point.
+[The Canonical-Like Metric](@ref) derives the gradient and compares the growth of the two gradients
+with ``U``.
+
+`ρ` is the parameter of the paper, a real number between 1/100 and 100 in ordinary use. A `ρ` that is
+not finite and positive in the element type of the point raises an `ArgumentError`. This is no
+[`StiefelMetric`](@ref), and a [`StiefelManifold`](@ref) or [`GrassmannManifold`](@ref) does not
+take it.
+
+# Examples
+
+```jldoctest
+using GeometricOptimizers
+
+U = SymplecticStiefelManifold([1.0 2; 0 1; 0 1; 0 0])
+∇L = [1.0 0; 0 1; 2 1; 1 -1]
+rgrad(U, ∇L, CanonicalLikeMetric()) ≈ [16 1.5; 8 2; 8 1; 1 -0.5]
+
+# output
+
+true
+```
+"""
+struct CanonicalLikeMetric{T <: Real}
+    ρ::T
+    function CanonicalLikeMetric(; ρ::Real = 2)
+        isfinite(ρ) && ρ > 0 || throw(ArgumentError(
+            "`ρ` of `CanonicalLikeMetric` is finite and positive in the element type of the " *
+            "point, got $ρ"))
+        new{typeof(ρ)}(ρ)
+    end
+end
+
+function Base.show(io::IO, m::CanonicalLikeMetric)
+    print(
+        io, CanonicalLikeMetric, "(; ρ = ", repr(m.ρ), ")")
+end
+
+# The metric `m` at `U` with its parameter in the element type `T` of a result. The constructor checks the
+# parameter in the element type of `U` first, which can be a smaller one.
+function _metric_in(::Type{T}, U::SymplecticStiefelManifold, m::CanonicalLikeMetric) where {T}
+    CanonicalLikeMetric(; ρ = float(eltype(U))(m.ρ))
+    CanonicalLikeMetric(; ρ = T(m.ρ))
+end
+
+function _check_point_size(U::SymplecticStiefelManifold, X::AbstractMatrix)
+    size(X) == size(U.A) || throw(DimensionMismatch(
+        "a matrix of size $(size(X)) at a point of size $(size(U.A))"))
+    nothing
+end
+
+@doc raw"""
+    rgrad(U::SymplecticStiefelManifold, ∇L::AbstractMatrix, m::CanonicalLikeMetric)
+
+The Riemannian gradient in the [`CanonicalLikeMetric`](@ref) `m`, (4.10a) of
+[gao2021riemannian](@cite):
+
+```math
+\mathrm{grad}\,L(U) = \rho\,U\,\frac{S - S^+}{2} + \nabla{}L - Y(U^TU)^{-1}Y^T\nabla{}L, \qquad
+S = U^T\nabla{}L, \quad Y = \mathbb{J}_{2N}U.
+```
+
+Every entry is `NaN` where the Cholesky factorisation of ``U^TU`` fails, which happens near the
+condition number `1/√eps(T)` of `U`. A `∇L` of another size than `U` raises a `DimensionMismatch`.
+"""
+function rgrad(U::SymplecticStiefelManifold, ∇L::AbstractMatrix, m::CanonicalLikeMetric)
+    _check_point_size(U, ∇L)
+    T = float(promote_type(eltype(U), eltype(∇L)))
+    n = size(U, 2)
+    _canonical_like_gradient!(similar(U.A, T), similar(U.A, T), similar(U.A, T, n, n),
+        similar(U.A, T, n, n), U, ∇L, _metric_in(T, U, m))
+end
+
+# The gradient above into `ξ`, with the scratch matrices `X` of the size of `U` and `S` and `A` of the
+# size of `UᵀU`. The sign of `Y` cancels, so `X = 𝕁ᵀU` takes its place.
+function _canonical_like_gradient!(
+        ξ::AbstractMatrix{T}, X, S, A, U::SymplecticStiefelManifold, ∇L,
+        m::CanonicalLikeMetric) where {T}
+    C = _gram_factor(U)
+    issuccess(C) || return fill!(ξ, T(NaN))
+    mul!(S, U.A', ∇L)
+    _symplectic_adjoint!(A, S)
+    A .= (S .- A) ./ 2
+    _poisson_tmul!(X, U.A)
+    copyto!(S, C \ Array(mul!(S, X', ∇L)))
+    copyto!(ξ, ∇L)
+    mul!(ξ, X, S, -one(T), one(T))
+    mul!(ξ, U.A, A, m.ρ, one(T))
+end
+
+# The two parts `A = U⁺Δ` and `H = Δ - UA` of a tangent vector.
+function _tangent_parts(U::SymplecticStiefelManifold, Δ::AbstractMatrix)
+    A = _symplectic_dual!(similar(U.A), U.A)' * Δ
+    (A, Δ - U.A * A)
+end
+
+@doc raw"""
+    metric(U::SymplecticStiefelManifold, Δ₁::AbstractMatrix, Δ₂::AbstractMatrix, m::CanonicalLikeMetric)
+
+The dot product of `Δ₁` and `Δ₂` at `U` in the [`CanonicalLikeMetric`](@ref) `m`. It solves no system.
+A `Δ₁` or `Δ₂` of another size than `U` raises a `DimensionMismatch`.
+"""
+function metric(U::SymplecticStiefelManifold, Δ₁::AbstractMatrix, Δ₂::AbstractMatrix,
+        m::CanonicalLikeMetric)
+    _check_point_size(U, Δ₁)
+    _check_point_size(U, Δ₂)
+    T = float(promote_type(eltype(U), eltype(Δ₁), eltype(Δ₂)))
+    (; ρ) = _metric_in(T, U, m)
+    A₁, H₁ = _tangent_parts(U, Δ₁)
+    A₂, H₂ = Δ₁ === Δ₂ ? (A₁, H₁) : _tangent_parts(U, Δ₂)
+    dot(A₁, A₂) / ρ + dot(H₁, H₂)
+end
+
+# The norm of `Δ` in the canonical-like metric, from two norms, so that no square overflows.
+function _metric_norm(U::SymplecticStiefelManifold, Δ::AbstractMatrix, m::CanonicalLikeMetric)
+    A, H = _tangent_parts(U, Δ)
+    hypot(norm(A) / sqrt(m.ρ), norm(H))
+end
+
+@doc raw"""
+    resymplectize!(U::SymplecticStiefelManifold)
+
+Move the matrix of `U` onto the symplectic Stiefel manifold in place, and return `U`. The iteration is
+
+```math
+U \leftarrow \frac{1}{2}U(3\mathbb{I} - U^+U), \qquad U^+ = \mathbb{J}_{2n}^TU^T\mathbb{J}_{2N},
+```
+
+which ends where the rounding error stops the decrease of the drift ``d = \|U^+U - \mathbb{I}\|_F``. An
+iteration changes ``d`` to at most ``\frac{3}{4}d^2 + \frac{1}{4}d^3``, which is below ``d`` for
+``d < 1``. The drift left is of the order of ``\varepsilon\|U\|^2``, for the machine epsilon
+``\varepsilon``. The result spans the columns of `U`, and for a symplectic ``R`` the result for ``UR`` is
+the result for ``U`` times ``R``. [The Projection onto the Symplectic Stiefel Manifold](@ref) derives
+these statements.
+
+`U` does not change, and an `ArgumentError` is raised, where the drift is 1 or more or not finite, or
+where rounding errors keep it near 1, as at a very large ``\|U\|``. An element type that is no
+`AbstractFloat` raises one too.
+
+[`GeometricOptimizers.OptimizationOptions`](@ref) applies the iteration during a solve with
+`reorthonormalize_every`.
+
+# Examples
+
+```jldoctest
+using GeometricOptimizers
+using GeometricOptimizers: check, resymplectize!
+
+U = SymplecticStiefelManifold(1.1 * [1 2; 0 1; 0 1; 0 0])
+resymplectize!(U)
+U.A ≈ [1 2; 0 1; 0 1; 0 0], check(U) < 1e-14
+
+# output
+
+(true, true)
+```
+"""
+function resymplectize!(U::SymplecticStiefelManifold{T}) where {T}
+    T <: AbstractFloat || throw(ArgumentError(
+        "`resymplectize!` needs a floating-point element type, got $T"))
+    V = _symplectic_iteration(U.A)
+    V === nothing && throw(ArgumentError(
+        "`resymplectize!` needs a drift below 1 and a point that is not too ill-conditioned " *
+        "for its element type, got the drift $(check(U))"))
+    copyto!(U.A, V)
+    U
+end
+
+# The iteration above from a copy of `A`, or `nothing` where it has no result. The first drift is not
+# always at most 1/2, and there the decrease is slow: the comparison with half of the last drift would
+# end the iteration too early. From `d = 1 - δ` the distance `δ` grows by a factor of about 9/4, so the
+# bound on the iterations stops only a drift that rounding errors keep above 1/2.
+function _symplectic_iteration(A::AbstractMatrix{T}; max_iterations = 100) where {T}
+    V = copyto!(similar(A), A)
+    W, D = similar(V), similar(V)
+    E = similar(V, size(V, 2), size(V, 2))
+    d = _symplectic_defect!(E, D, V)
+    for _ in 1:max_iterations
+        d < 1 || return nothing
+        copyto!(W, V)
+        mul!(V, W, E, -one(T) / 2, one(T))
+        last_d, d = d, _symplectic_defect!(E, D, V)
+        last_d ≤ 1 / 2 && d ≥ last_d / 2 && return d < 1 ? V : nothing
+    end
+    nothing
+end
+
+# `V⁺V - 𝕀` into `E`, and its norm. `D` has the size of `V`.
+function _symplectic_defect!(E, D, V::AbstractMatrix{T}) where {T}
+    mul!(E, _symplectic_dual!(D, V)', V)
+    view(E, LinearAlgebra.diagind(E)) .-= one(T)
+    T(norm(E))
 end
 
 @doc raw"""

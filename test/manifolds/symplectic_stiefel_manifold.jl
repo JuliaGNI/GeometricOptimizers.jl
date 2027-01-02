@@ -1,7 +1,8 @@
 using Test
 using LinearAlgebra
 using GeometricOptimizers
-using GeometricOptimizers: _poisson_tensor, _similar, check
+using GeometricOptimizers: _poisson_tensor, _similar, _symplectic_iteration, check,
+                           resymplectize!
 using KernelAbstractions: Backend, CPU
 import Random
 
@@ -303,4 +304,197 @@ end
     @test_throws ArgumentError rand(_StandInGPU(), SymplecticStiefelManifold, 6, 4)
     @test_throws ArgumentError rand(
         Random.default_rng(), _StandInGPU(), SymplecticStiefelManifold{Float64}, 6, 4)
+end
+
+include("../helpers/section_fixtures.jl")
+
+@testset "The canonical-like metric in closed form, $T" for T in REAL_ELTYPES
+    U, G = tall_symplectic_fixture(T)
+    ξ = rgrad(U, G, CanonicalLikeMetric())
+    @test ξ isa Matrix{T} && near(ξ, [16 3/2; 8 2; 8 1; 1 -1/2])
+    for (ρ, square) in ((2, 73 / 2), (5, 86))
+        m = CanonicalLikeMetric(; ρ)
+        ξ = rgrad(U, G, m)
+        @test metric(U, ξ, ξ, m) isa T && near(metric(U, ξ, ξ, m), square)
+        @test near(metric(U, ξ, copy(ξ), m), square)
+    end
+    # a point of the group has no second term
+    U, G = symplectic_fixture(T)
+    ξ = rgrad(U, G, CanonicalLikeMetric())
+    @test near(ξ, [12 2; 6 0]) && near(metric(U, ξ, ξ, CanonicalLikeMetric()), 20)
+end
+
+@testset "The canonical-like metric and its gradient, $T" for T in REAL_ELTYPES
+    rng = Random.Xoshiro(71)
+    for (N, n) in ((10, 4), (8, 2), (4, 4)), ρ in (1 // 100, 2, 100)
+
+        m = CanonicalLikeMetric(; ρ)
+        U = symplectic_draw(rng, T, N, n)
+        tangent() = (Δ = rgrad(U, T.(randn(rng, N, n))); Δ ./ norm(Δ))
+        Δ₁, Δ₂ = tangent(), tangent()
+        # the first term has the factor `1/ρ`
+        scale = max(1, 1 / ρ) * norm(U.A)^2
+        @test abs(metric(U, Δ₁, Δ₂, m) - dense_canonical_like(U.A, Δ₁, Δ₂, ρ)) ≤
+              64 * eps(T) * scale
+        # the gradient represents the derivative at every scale
+        for σ in T.((3.0e-8, 1, 3.0e8))
+            G = σ .* T.(randn(rng, N, n))
+            ξ = rgrad(U, G, m)
+            @test all(1:20) do _
+                Δ = tangent()
+                abs(metric(U, ξ, Δ, m) - dot(G, Δ)) ≤ 256 * eps(T) * norm(G)
+            end
+        end
+    end
+end
+
+@testset "The two metrics at an orthosymplectic point, $T" for T in REAL_ELTYPES
+    rng = Random.Xoshiro(72)
+    U = SymplecticStiefelManifold(T.(orthosymplectic_point(rng, Float64, 10, 4).A))
+    G = T.(randn(rng, 10, 4))
+    @test near(rgrad(U, G, CanonicalLikeMetric()), rgrad(U, G))
+    Δ₁, Δ₂ = (rgrad(U, T.(randn(rng, 10, 4))) for _ in 1:2)
+    for (a, b) in ((Δ₁, Δ₁), (Δ₁, Δ₂))
+        @test abs(metric(U, a, b, CanonicalLikeMetric()) - metric(U, a, b)) ≤
+              64 * eps(T) * norm(a) * norm(b)
+    end
+end
+
+@testset "The second part of the canonical-like gradient, $T" for T in REAL_ELTYPES
+    rng = Random.Xoshiro(73)
+    S = orthosymplectic_point(rng, Float64, 10, 4).A
+    U = SymplecticStiefelManifold(T.(S * Diagonal([4, 4, 1 / 4, 1 / 4])))
+    @test near(cond(U.A), 16; tol = 256 * eps(T))
+    for _ in 1:20
+        G = T.(randn(rng, 10, 4))
+        ξ = Float64.(rgrad(U, G, CanonicalLikeMetric()))
+        H = ξ - U.A * (dense_adjoint(U.A) * ξ)
+        @test norm(H) ≤ (1 + 64 * eps(T)) * norm(G)
+    end
+end
+
+@testset "The parameter and the arguments of the canonical-like metric, $T" for T in REAL_ELTYPES
+    U, G = tall_symplectic_fixture(T)
+    for ρ in (0, -1, NaN, Inf, zero(T), T(NaN))
+        @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" CanonicalLikeMetric(;
+            ρ)
+    end
+    # a `ρ` outside the range of the element type of the point
+    for ρ in (big(10.0)^400, big(10.0)^-400)
+        m = CanonicalLikeMetric(; ρ)
+        @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" rgrad(U, G, m)
+        @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" metric(U, G, G, m)
+    end
+    # the element type of the point decides on `ρ`, and the promoted one holds it
+    for S in REAL_ELTYPES
+        ξ = S.(G)
+        for ρ in (1e300, 1e-50)
+            m = CanonicalLikeMetric(; ρ)
+            if T === Float32
+                @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" rgrad(U, ξ, m)
+                @test_throws r"^ArgumentError: `ρ` of `CanonicalLikeMetric`" metric(U, ξ, ξ, m)
+            else
+                @test all(isfinite, rgrad(U, ξ, m)) && isfinite(metric(U, ξ, ξ, m))
+            end
+        end
+        W, third = promote_type(S, T), CanonicalLikeMetric(; ρ = 1 // 3)
+        # `U⁺G = [-4 -1; 2 1]` and `G - UU⁺G = [1 -1; -2 0; 0 0; 1 -1]`
+        for (a, b) in ((ξ, ξ), (G, ξ), (ξ, G))
+            value = metric(U, a, b, third)
+            @test typeof(value) === promote_type(T, eltype(a), eltype(b))
+            @test near(value, 3 * 22 + 8)
+        end
+        # only the term `ρUP` depends on `ρ`, with the Hamiltonian part `P = [-1/2 0; 4 1/2]` of `UᵀG`
+        d = rgrad(U, ξ, third) - rgrad(U, ξ, CanonicalLikeMetric(; ρ = 1))
+        @test d isa Matrix{W} && near(d, -2 / 3 * U.A * [-1/2 0; 4 1/2])
+    end
+    for m in (CanonicalLikeMetric(), CanonicalLikeMetric(; ρ = T(1 / 2)))
+        @test isbits(m) && !(m isa StiefelMetric)
+        @test_throws r"^DimensionMismatch: a matrix of size \(2, 2\)" rgrad(U, G[1:2, :], m)
+        @test_throws r"^DimensionMismatch: a matrix of size \(4, 1\)" metric(U, G[:, 1:1], G, m)
+        @test_throws r"^DimensionMismatch: a matrix of size \(4, 1\)" metric(U, G, G[:, 1:1], m)
+        @test Core.eval(@__MODULE__, Meta.parse(repr(m))) === m
+    end
+    @test repr(CanonicalLikeMetric(); context = :module => @__MODULE__) ==
+          "CanonicalLikeMetric(; ρ = 2)"
+    @test_throws r"^TypeError: in keyword argument metric, expected .*StiefelMetric" FactoredStiefelAdam(;
+        metric = CanonicalLikeMetric())
+    # a point of integers, and a view
+    V = SymplecticStiefelManifold(Int[1 2; 0 1; 0 1; 0 0])
+    @test near(rgrad(V, Int.(G), CanonicalLikeMetric()), [16 3/2; 8 2; 8 1; 1 -1/2])
+    V = SymplecticStiefelManifold(view(hcat(U.A, U.A), :, 1:2))
+    @test rgrad(V, G, CanonicalLikeMetric()) == rgrad(U, G, CanonicalLikeMetric())
+    # the Cholesky factorisation fails where `UᵀU` rounds to a singular matrix
+    a = T === Float32 ? T(2)^13 : T(2)^27
+    U, G = SymplecticStiefelManifold(T[a 1; 0 1/a]), symplectic_fixture(T)[2]
+    @test all(isnan, rgrad(U, G, CanonicalLikeMetric()))
+    # there the failed factor gives `NaN` too, and at the points of `finite` it does not
+    failed, finite = failed_factor_points(T)
+    @test !isempty(finite)
+    @test all(V -> all(isnan, rgrad(V, G, CanonicalLikeMetric())), failed)
+end
+
+@testset "`resymplectize!` of a scaled point, $T" for T in REAL_ELTYPES
+    A = tall_symplectic_fixture(T)[1].A
+    for square in (3 / 10, 5 / 4, 17 / 10)
+        U = SymplecticStiefelManifold(T(sqrt(square)) .* A)
+        @test resymplectize!(U) === U
+        @test U.A isa Matrix{T} && near(U.A, A)
+    end
+    # an exact point does not change
+    U = SymplecticStiefelManifold(copy(A))
+    @test resymplectize!(U).A == A
+    B = hcat(A, A)
+    resymplectize!(SymplecticStiefelManifold(view(rmul!(B, T(9 / 10)), :, 1:2)))
+    @test near(B, hcat(A, T(9 / 10) .* A))
+    for dims in ((4, 0), (0, 0))
+        @test size(resymplectize!(SymplecticStiefelManifold(zeros(T, dims...)))) == dims
+    end
+end
+
+@testset "`resymplectize!` from the drift $d, $T" for T in REAL_ELTYPES,
+    d in (1e-6, 0.1, 0.5, 0.9, 0.99)
+
+    rng = Random.Xoshiro(74)
+    for (N, n) in ((10, 4), (16, 6), (32, 16), (8, 8)), _ in 1:50
+
+        A = drifted_matrix(rng, T, N, n, d)
+        kept = copy(A)
+        V = _symplectic_iteration(A; max_iterations = 10)
+        @test V isa Matrix{T} && A == kept
+        @test dense_drift(V) ≤ 8 * eps(T) * opnorm(V)^2
+        @test resymplectize!(SymplecticStiefelManifold(A)).A == V
+    end
+end
+
+@testset "`resymplectize!` commutes with the group, $T" for T in REAL_ELTYPES
+    rng = Random.Xoshiro(75)
+    A = symplectic_draw(rng, Float64, 10, 4).A + 0.02 * randn(rng, 10, 4)
+    R, L = symplectic_draw(rng, Float64, 4, 4).A, symplectic_draw(rng, Float64, 10, 10).A
+    projected(B) = resymplectize!(SymplecticStiefelManifold(T.(B))).A
+    @test dense_drift(A) > 1e-2
+    @test near(projected(A * R), projected(A) * R)
+    @test near(projected(L * A), L * projected(A))
+end
+
+@testset "`resymplectize!` refuses, $T" for T in REAL_ELTYPES
+    E = T[1 0; 0 0; 0 1; 0 0]
+    half = T[1/2 0 0 0; 0 1/2 0 0; 0 0 1 0; 0 0 0 1]
+    for A in (sqrt(T(9 / 5)) .* E, zero(E), half, T(NaN) .* E, E .+ T[Inf 0; 0 0; 0 0; 0 0])
+        U = SymplecticStiefelManifold(copy(A))
+        @test_throws r"^ArgumentError: `resymplectize!` needs a drift below 1" resymplectize!(U)
+        @test isequal(U.A, A)
+    end
+    U = SymplecticStiefelManifold([1 2; 0 1])
+    @test_throws r"^ArgumentError: `resymplectize!` needs a floating-point" resymplectize!(U)
+    # the iteration ends also where it does not settle
+    @test _symplectic_iteration(sqrt(T(3 / 10)) .* E; max_iterations = 2) === nothing
+    # at this norm, rounding errors can raise the drift to 1 or more in the last iteration
+    rng, s = Random.Xoshiro(76), 5 / sqrt(eps(T))
+    for _ in 1:200
+        A = T.(symplectic_draw(rng, Float64, 6, 2).A * Diagonal([s, 1 / s]))
+        V = _symplectic_iteration(A)
+        # `check` rounds in another order than the iteration
+        @test V === nothing || check(SymplecticStiefelManifold(V)) < 1.1
+    end
 end

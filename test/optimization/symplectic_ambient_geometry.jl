@@ -417,11 +417,12 @@ end
 end
 
 @testset "Empty points and points of the group, $T" for T in REAL_ELTYPES
-    for R in RETRACTIONS
+    for R in RETRACTIONS, metric in (CanonicalMetric(), CanonicalLikeMetric())
+
         for dims in ((4, 0), (0, 0))
             E = zeros(T, dims...)
             U = SymplecticStiefelManifold(E)
-            geo = geometry(U, Ambient(; retraction = R))
+            geo = geometry(U, Ambient(; retraction = R, metric))
             pt = point(geo, U)
             ξ = zero_vector(geo, pt)
             @test slope(geo, pt, ξ, zero(T), pt, E) === zero(T)
@@ -430,7 +431,7 @@ end
                 @test sl isa T && isnan(sl)
             end
         end
-        for method in methods_with(Ambient(; retraction = R), T)
+        for method in methods_with(Ambient(; retraction = R, metric), T)
             for dims in ((4, 0), (0, 0))
                 E = zeros(T, dims...)
                 x, status = solve(DISTANCE, SymplecticStiefelManifold(E), method, E)
@@ -446,12 +447,13 @@ end
 # One step allocates small matrices for the host and no `2N × 2N` array, which would grow the bytes by
 # the factor 4 from one size to the next.
 @testset "The bytes of the state and of a step grow with `N`, $T" for T in REAL_ELTYPES
-    for R in RETRACTIONS
+    for R in RETRACTIONS, metric in (CanonicalMetric(), CanonicalLikeMetric())
+
         sizes = map((400, 800)) do N
             U = symplectic_draw(Xoshiro(1), T, N, 4)
             s = init(DISTANCE, U,
                 MomentumMethod(; α = T(1 / 2), linesearch = Static(T(1e-3)),
-                    representation = Ambient(; retraction = R)), zeros(T, N, 4))
+                    representation = Ambient(; retraction = R, metric)), zeros(T, N, 4))
             (Base.summarysize(s.state), min_allocated(step!!, s))
         end
         @test sizes[2][1] ≤ 2.2 * sizes[1][1]
@@ -463,8 +465,8 @@ end
 
 @testset "A step is inferred, $T" for T in REAL_ELTYPES
     U, G = tall_symplectic_fixture(T)
-    for R in RETRACTIONS, method in methods_with(Ambient(; retraction = R), T)
-
+    for R in RETRACTIONS, metric in (CanonicalMetric(), CanonicalLikeMetric()),
+        method in methods_with(Ambient(; retraction = R, metric), T)
         s = init(LINEAR, U, method, G)
         @test (@inferred step!!(s)).f isa T
         @test isbits(method)
@@ -493,9 +495,13 @@ end
     geo, pt, ξ = at(U, G)
     @test ξ isa Matrix{Float16} && near(ξ, [4 10; -2 -8])
     @test near(riemannian_norm(geo, pt, ξ), sqrt(20)) && αmax(geo, pt, ξ) isa Float16
-    method = GradientMethod(; linesearch = Static(1 / 50), representation = Ambient())
-    _, status = solve(LINEAR, U, method, G; max_iterations = 2)
-    @test status.f isa Float16 && status.code === MAXITERS
+    for metric in (CanonicalMetric(), CanonicalLikeMetric())
+        representation = Ambient(; metric)
+        method = GradientMethod(; linesearch = Static(1 / 50), representation)
+        _, status = solve(
+            LINEAR, U, method, G; max_iterations = 2, reorthonormalize_every = 2)
+        @test status.f isa Float16 && status.code === MAXITERS
+    end
 end
 
 @testset "A tree and its training loop, $(nameof(typeof(R))), $T" for T in REAL_ELTYPES,
@@ -525,6 +531,139 @@ end
         by_lift = make(Lift(; retraction = R))
         run!(by_lift, 1:20)
         @test near(whole.solver.state.x.Sp.A, by_lift.solver.state.x.Sp.A)
+    end
+end
+
+@testset "The canonical-like metric in closed form, $T" for T in REAL_ELTYPES
+    U, G = tall_symplectic_fixture(T)
+    for (ρ, square) in ((2, 73 / 2), (5, 86))
+        geo, pt, ξ = at(U, G; metric = CanonicalLikeMetric(; ρ))
+        @test geo.metric === CanonicalLikeMetric(; ρ = T(ρ))
+        @test ξ isa Matrix{T} && near(ξ, rgrad(U, G, CanonicalLikeMetric(; ρ)))
+        @test ρ == 5 || near(ξ, [16 3/2; 8 2; 8 1; 1 -1/2])
+        @test inner(geo, pt, ξ, ξ) isa T && near(inner(geo, pt, ξ, ξ), square)
+        @test near(inner(geo, pt, ξ, copy(ξ)), square)
+        @test riemannian_norm(geo, pt, ξ) isa T
+        @test near(riemannian_norm(geo, pt, ξ), sqrt(square))
+        @test riemannian_norm(geo, pt, zero(ξ)) === zero(T)
+        @test keeps_inner(geo) === false
+        # the norm does not square its argument
+        for σ in T.((1.0e-30, 3.0e-8, 3.0e8, 1.0e30))
+            ξσ = gradient_rep!!(zero_vector(geo, pt), geo, pt, σ .* G)
+            @test near(riemannian_norm(geo, pt, ξσ) / σ, sqrt(square))
+        end
+        for entry in T.((NaN, Inf))
+            η = copy(ξ)
+            η[1] = entry
+            @test !isfinite(riemannian_norm(geo, pt, η))
+        end
+        # the step, the step bound and the slope do not read the metric
+        canonical = geometry(U, Ambient())
+        α = T(1 / 32)
+        y, step = moved(geo, pt, ξ, α)
+        z, other = moved(canonical, pt, ξ, α)
+        @test y.A == z.A
+        @test slope(geo, pt, ξ, α, y, G) == slope(canonical, pt, ξ, α, y, G)
+        @test αmax(geo, pt, ξ) == αmax(canonical, pt, ξ)
+        @test transport!!(copy(ξ), geo, pt, step, y) ==
+              transport!!(copy(ξ), canonical, pt, other, z)
+    end
+end
+
+@testset "The rotation changes the canonical-like inner product, $T" for T in REAL_ELTYPES
+    rng = Xoshiro(48)
+    U = symplectic_draw(rng, T, 10, 4)
+    geo, pt, ξ = at(U, T.(randn(rng, 10, 4)); metric = CanonicalLikeMetric())
+    ξ ./= norm(ξ)
+    y, step = moved(geo, pt, ξ, one(T))
+    η = transport!!(copy(ξ), geo, pt, step, y)
+    first_term(x, Δ) = T(norm(dense_adjoint(x.A) * Δ))
+    @test near(first_term(y, η), first_term(pt, ξ))
+    @test abs(inner(geo, y, η, η) - inner(geo, pt, ξ, ξ)) > 1e-3
+end
+
+@testset "A factorisation that fails gives the gradient `NaN`, $T" for T in REAL_ELTYPES
+    a = T === Float32 ? T(2)^13 : T(2)^27
+    U = SymplecticStiefelManifold(T[a 1; 0 1 / a])
+    G = symplectic_fixture(T)[2]
+    geo, pt, _ = at(U, G; metric = CanonicalLikeMetric())
+    @test drift(geo, pt) == 0
+    # a solve with the failed factor is not finite at `U`, and finite at the points of `finite`
+    _, finite = failed_factor_points(T)
+    @test !isempty(finite)
+    for V in (U, finite...)
+        @test all(isnan, last(at(V, G; metric = CanonicalLikeMetric())))
+        for method in methods_with(Ambient(; metric = CanonicalLikeMetric()), T)
+            x, status = solve(LINEAR, V, method, G)
+            @test status.code === NONFINITE && status.iterations == 0 && x.A == V.A
+        end
+    end
+end
+
+@testset "The canonical-like metric with every method, $T" for T in REAL_ELTYPES
+    rng = Xoshiro(44)
+    U = symplectic_draw(rng, T, 8, 2)
+    M = spd_matrix(rng, 8)
+    M = T.(M ./ opnorm(M))
+    # each retraction and each transport once: the metric enters neither
+    pairs = ((Cayley(), RotationTransport()), (Geodesic(), ProjectionTransport()),
+        (Cayley(), DifferentiatedCayleyTransport()))
+    for (R, transport) in pairs, ρ in (1 / 2, 2)
+
+        metric = CanonicalLikeMetric(; ρ)
+        other = methods_with(Ambient(; retraction = R, transport), T)
+        for (method, canonical) in zip(methods_with(Ambient(; retraction = R, transport, metric), T), other)
+            x, status = solve(EIGENVALUES, U, method, M; max_iterations = 30)
+            @test x isa SymplecticStiefelManifold{T, Matrix{T}}
+            @test status.code === MAXITERS && status.iterations == 30
+            @test status.f < eigenvalue_loss(U, M) && status.drift ≤ 256 * eps(T)
+            @test status.f_calls == status.g_calls == 31
+            z, _ = solve(EIGENVALUES, U, canonical, M; max_iterations = 30)
+            @test norm(x.A - z.A) > 1e-3
+        end
+    end
+    # a leaf of a tree in the training loop
+    x, p = tree_start(T)
+    method = MomentumMethod(;
+        α = T(1 / 2), representation = Ambient(; metric = CanonicalLikeMetric()))
+    alone = TrainingOptimizer(DISTANCE, x.Sp, method, p.Sp; step_size = T(1 / 100))
+    only_sp = NetworkParameters((; x.Sp, x.w))
+    q = (; p.Sp, p.w)
+    opt = TrainingOptimizer(TREE, only_sp, method, q; step_size = T(1 / 100))
+    foreach(_ -> (step!!(opt, q); step!!(alone, p.Sp)), 1:10)
+    @test near(opt.solver.state.x.Sp.A, alone.solver.state.x.A)
+    @test norm(alone.solver.state.x.A - x.Sp.A) > 1e-2
+end
+
+@testset "The manifolds without the canonical-like metric, $T" for T in REAL_ELTYPES
+    rep = Ambient(; metric = CanonicalLikeMetric())
+    @test isbits(rep)
+    @test occursin("(; metric = CanonicalLikeMetric(; ρ = 2), ",
+        repr(rep; context = :module => @__MODULE__))
+    @test Core.eval(@__MODULE__, Meta.parse(repr(rep))) === rep
+    rng = Xoshiro(49)
+    Y = T.(rand(rng, StiefelManifold{Float64}, 6, 2).A)
+    Bi = biorthogonal_draw(rng, T, 3, 4)
+    for x in (StiefelManifold(Y), GrassmannManifold(Y), Bi)
+        C = zeros(T, size(x))
+        name = "`$(nameof(typeof(x)))`"
+        for make in (GradientMethod, MomentumMethod, ScalarMomentAdam)
+            @test occursin(name, refusal(() -> init(
+                DISTANCE, x, make(;
+                    representation = rep), C)))
+        end
+        method = GradientMethod(; representation = rep)
+        tree = NetworkParameters((; Sp = first(symplectic_fixture(T)), l = (; x)))
+        for entry in (init, solve, TrainingOptimizer)
+            @test occursin(name, refusal(() -> entry(DISTANCE, x, method, C)))
+            @test occursin(name, refusal(() -> entry(DISTANCE, tree, method, C)))
+        end
+    end
+    # a `ρ` that the element type of the point does not hold
+    for ρ in (big(10.0)^400, big(10.0)^-400)
+        rep = Ambient(; metric = CanonicalLikeMetric(; ρ))
+        @test occursin("`ρ` of `CanonicalLikeMetric`",
+            refusal(() -> geometry(first(symplectic_fixture(T)), rep)))
     end
 end
 

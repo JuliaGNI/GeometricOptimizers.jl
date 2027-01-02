@@ -122,7 +122,8 @@ const TESTS = [
         "Biorthogonal Optimizers      " => "integration/biorthogonal_optimizer_tests.jl",
         "Core: section manifolds      " => "integration/section_manifold_solves.jl",
         "Core: section oracles        " => "integration/section_manifold_oracles.jl",
-        "Core: section QN oracles     " => "integration/section_quasi_newton_oracles.jl"
+        "Core: section QN oracles     " => "integration/section_quasi_newton_oracles.jl",
+        "Core: section QN projection  " => "integration/section_quasi_newton_projection.jl"
     ],
     "verification" => [
         "Optimizer Convergence        " => "verification/svd_optim.jl",
