@@ -359,6 +359,6 @@ end
 
 function _training_status(state, code)
     OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,
-        state.linesearch_failures, state.f, state.gnorm, state.stepnorm,
+        state.hvp_calls, state.linesearch_failures, state.f, state.gnorm, state.stepnorm,
         drift(state.geo, state.pt))
 end

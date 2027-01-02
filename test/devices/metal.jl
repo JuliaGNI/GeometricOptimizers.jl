@@ -192,6 +192,25 @@ if Metal.functional()
         @test norm(Array(x) - 1 ./ d) ≤ sqrt(eps(T)) * norm(d .* x₀ .- 1)
     end
 
+    @testset "RiemannianTrustRegion runs on Metal and matches the host, $name" for (name, hvp) in (
+        ("with hvp", (Hv, x, v, d) -> (Hv .= d .* v .+ 3 .* x .^ 2 .* v; nothing)),
+        ("without hvp", nothing))
+        T = Float32
+        allowscalar(false)
+        prob = OptimizationProblem(
+            (x, d) -> sum(d .* x .^ 2) / 2 + sum(x .^ 4) / 4 - sum(x);
+            gradient = (g, x, d) -> (g .= d .* x .+ x .^ 3 .- 1; nothing), hvp)
+        x₀, d = T[1, -2, 3], T[1, 4, 10]
+        x, status = solve(prob, x₀, RiemannianTrustRegion(), d)
+        y, device_status = solve(
+            prob, MtlArray(x₀), RiemannianTrustRegion(), MtlArray(d))
+        @test y isa MtlVector{T}
+        @test status.code === device_status.code === GeometricOptimizers.SUCCESS
+        @test device_status.hvp_calls > 0
+        # the smallest curvature is 1, so each error is at most the norm of its gradient
+        @test norm(Array(y) - x) ≤ 2 * sqrt(eps(T)) * norm(d .* x₀ .+ x₀ .^ 3 .- 1)
+    end
+
     @testset "ParameterLeastSquaresProblem runs on Metal under allowscalar(false)" begin
         T = Float32
         allowscalar(false)
@@ -559,6 +578,9 @@ if Metal.functional()
             ("MomentumMethod Ambient",
                 MomentumMethod(; α = T(0.5), linesearch = ls,
                     representation = Ambient(; transport = RotationTransport()))),
+            ("MomentumMethod Ambient Geodesic",
+                MomentumMethod(; α = T(0.5), linesearch = ls,
+                    representation = Ambient(; retraction = Geodesic()))),
             ("Adam Lift", Adam(; linesearch = ls, representation = Lift())),
             ("ScalarMomentAdam default Ambient", ScalarMomentAdam(; linesearch = ls)),
             ("ScalarMomentAdam ambient_norm",

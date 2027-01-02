@@ -97,7 +97,7 @@ Main.theorem(raw"Consider a continuous function ``f:\mathcal{M}\to\mathcal{N}`` 
 ```
 
 ```@eval
-Main.proof(raw"Consider an open cover of ``f(K)``: ``\{U_i\}_{i\in\mathcal{I}}``. Then ``\{f^{-1}\{U_i\}\}_{i\in\mathcal{I}}`` is an open cover of ``K`` and hence reducible to a finite cover ``\{f^{-1}\{U_i\}\}_{i\in\{i_1,\ldots,i_n\}}``. But then ``\{{U_i\}_{i\in\{i_1,\ldots,i_n}}`` also covers ``f(K)``.")
+Main.proof(raw"Consider an open cover of ``f(K)``: ``\{U_i\}_{i\in\mathcal{I}}``. Then ``\{f^{-1}(U_i)\}_{i\in\mathcal{I}}`` is an open cover of ``K`` and hence reducible to a finite cover ``\{f^{-1}(U_i)\}_{i\in\{i_1,\ldots,i_n\}}``. But then ``\{U_i\}_{i\in\{i_1,\ldots,i_n\}}`` also covers ``f(K)``.")
 ```
 
 Moreover compactness is a property that is *inherited* by closed subspaces:
@@ -117,7 +117,7 @@ Main.theorem(raw"A compact subset of a Hausdorff space is closed.")
 ```
 
 ```@eval
-Main.proof(raw"Consider a compact subset ``K``. If ``K`` is not closed, then there has to be a point ``y\not\in{}K`` s.t. every open set containing ``y`` intersects ``K``. Because the surrounding space is Hausdorff we can now find the following two collections of open sets: ``\{(U_z, U_{z,y}: U_z\cap{}U_{z,y}=\{\})\}_{z\in{}K}``. The open cover ``\{U_z\}_{z\in{}K}`` is then reducible to a finite cover ``\{U_z\}_{z\in\{z_1, \ldots, z_n\}}``. The intersection ``\cap_{z\in{z_1, \ldots, z_n}}U_{z,y}`` is then an open set that contains ``y`` but has no intersection with ``K``. A contraction.")
+Main.proof(raw"Consider a compact subset ``K``. If ``K`` is not closed, then there has to be a point ``y\not\in{}K`` s.t. every open set containing ``y`` intersects ``K``. Because the surrounding space is Hausdorff we can now find the following two collections of open sets: ``\{(U_z, U_{z,y})\}_{z\in{}K}`` with ``z\in{}U_z``, ``y\in{}U_{z,y}`` and ``U_z\cap{}U_{z,y}=\{\}``. The open cover ``\{U_z\}_{z\in{}K}`` is then reducible to a finite cover ``\{U_z\}_{z\in\{z_1, \ldots, z_n\}}``. The intersection ``\cap_{z\in\{z_1, \ldots, z_n\}}U_{z,y}`` is then an open set that contains ``y`` but has no intersection with ``K``. A contradiction.")
 ```
 
 This last theorem we will use in proofing the [inverse function theorem](@ref "The Inverse Function Theorem"):
