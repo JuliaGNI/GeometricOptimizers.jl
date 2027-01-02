@@ -153,11 +153,11 @@ end
 
 # `⟨G, v⟩` with the velocity `v` of the step, and no solve with the metric. `v` is `exp(αW)WU` or the
 # derivative of the Cayley transform. Both take `WU` from the factors of `W`: at a point with a drift it is
-# not `ξ`, also for `α = 0`. An `x`, `ξ` or `α` that is not finite gives no step factor.
+# not `ξ`, also for `α = 0`. An `x` or `ξ` that is not finite gives no step factor.
 function slope(geo::SymplecticAmbientGeometry{T}, x::SymplecticStiefelManifold,
         ξ::AbstractMatrix, α, y::SymplecticStiefelManifold, G) where {T}
     check_gradient(geo, y, G)
-    (all(isfinite, G) && all(isfinite, y.A)) || return T(NaN)
+    (isfinite(α) && all(isfinite, G) && all(isfinite, y.A)) || return T(NaN)
     (; slope_ws, vel) = geo
     geo.slope_scaled .= T(α) .* ξ
     F = _checked_step_factor!(

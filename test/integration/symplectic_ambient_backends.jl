@@ -53,7 +53,7 @@ end
         # the tree calls the same kernels, so one transport covers it
         cases = ((DISTANCE, x.Sp, p.Sp), (TREE, x, p))
         for (prob, start, q) in (transport isa RotationTransport ? cases : cases[1:1])
-            point(s) = s.state.x isa Manifold ? s.state.x.A : s.state.x.Sp.A
+            state_matrix(s) = s.state.x isa Manifold ? s.state.x.A : s.state.x.Sp.A
             host = init(prob, start, method, q)
             device = init(prob, on_device(start), method, on_device(q))
             for _ in 1:5
@@ -61,9 +61,9 @@ end
                 @test a.code === b.code && near(b.gnorm, a.gnorm) &&
                       near(b.stepnorm, a.stepnorm)
             end
-            @test point(device) isa JLArray{T, 2}
-            @test near(Array(point(device)), point(host))
-            @test norm(point(host) - x.Sp.A) > 1e-3
+            @test state_matrix(device) isa JLArray{T, 2}
+            @test near(Array(state_matrix(device)), state_matrix(host))
+            @test norm(state_matrix(host) - x.Sp.A) > 1e-3
         end
     end
 end
