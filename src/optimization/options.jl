@@ -74,11 +74,13 @@ The stop tests and periodic manifold maintenance of a solve in the element type 
 - `max_stalls`: the solve ends with `STALLED` after this many consecutive iterations that change `f` by
   at most `4 eps(T) |f|` and do not lower the smallest gradient norm of the solve.
 - `reorthonormalize_every`: when `0` (default), manifold iterates are never silently projected back
-  onto their manifold; when `m > 0`, every `m`-th accepted step projects manifold leaves with
-  [`GeometricOptimizers._cholesky_qr2`](@ref) (and re-orthogonalises the [`GlobalSection`](@ref)
-  complement in [`GeometricOptimizers.Lift`](@ref)) and re-evaluates `(f, g, gnorm)` at the
-  projected point. `m > 0` raises an `ArgumentError` in a solve on a
-  [`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref), which have no projection.
+  onto their manifold; when `m > 0`, every `m`-th accepted step projects manifold leaves and
+  re-evaluates `(f, g, gnorm)` at the projected point. The projection is
+  [`GeometricOptimizers._cholesky_qr2`](@ref) on a [`StiefelManifold`](@ref) and a
+  [`GrassmannManifold`](@ref), and the iteration of [`GeometricOptimizers.resymplectize!`](@ref) on a
+  [`SymplecticStiefelManifold`](@ref). In [`GeometricOptimizers.Lift`](@ref) it includes the complement
+  of the [`GlobalSection`](@ref). `m > 0` raises an `ArgumentError` in a solve on a
+  [`BiorthogonalManifold`](@ref), which has no projection.
 
 A negative or `NaN` tolerance, a negative `max_iterations`, a `max_stalls` below 1, and a negative
 or `Bool` `reorthonormalize_every` raise an `ArgumentError`.

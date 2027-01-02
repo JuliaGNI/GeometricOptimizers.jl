@@ -131,7 +131,10 @@ export BiorthogonalManifold
 export rgrad, metric, Ω
 # The metric a Stiefel gradient and dot product are taken in, as the last argument of both.
 export StiefelMetric, CanonicalMetric, EuclideanMetric
+# The second metric of the symplectic Stiefel manifold, as the last argument of both too.
+export CanonicalLikeMetric
 public check
+public resymplectize!
 # `orthonormal_columns` is public for the same reason, and for one more: a downstream layer that
 # initialises a manifold weight has to orthonormalise it, and `LinearAlgebra.qr!` cannot do that
 # on a device. This is the only entry point here that can. `_cholesky_qr2` behind it stays

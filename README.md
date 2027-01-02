@@ -22,8 +22,8 @@ builds on this package; an optional extension integrates with
 
 - **Matrix manifolds and Riemannian geometry:** `StiefelManifold`, `GrassmannManifold`,
   `SymplecticStiefelManifold`, and `BiorthogonalManifold` with `rgrad`, `metric` (`CanonicalMetric`,
-  `EuclideanMetric`), `Ω`, `orthonormal_columns`, and symplectic factorizations (`sr`, `sr!`,
-  `symplectic_gram_schmidt`, `symplectic_gram_schmidt!`).
+  `EuclideanMetric`, `CanonicalLikeMetric`), `Ω`, `orthonormal_columns`, and symplectic
+  factorizations (`sr`, `sr!`, `symplectic_gram_schmidt`, `symplectic_gram_schmidt!`).
 - **Structured matrices and horizontal Lie-algebra lifts:** `SymmetricMatrix`, `SkewSymMatrix`,
   `StrictlyLowerTriangular`, `StrictlyUpperTriangular`, `StiefelProjection`, and
   `AbstractLieAlgHorMatrix` subtypes (`StiefelLieAlgHorMatrix`, `GrassmannLieAlgHorMatrix`,

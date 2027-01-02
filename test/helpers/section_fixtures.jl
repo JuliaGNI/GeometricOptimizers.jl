@@ -32,6 +32,28 @@ function dense_generator(U, Δ)
     hcat(u, H) * vcat(A * dense_adjoint(u) - dense_adjoint(H), dense_adjoint(u))
 end
 
+# The drift `‖A⁺A - I‖` of a matrix, in `Float64`.
+dense_drift(A) = norm(dense_adjoint(A) * Float64.(A) - I)
+# A seeded matrix with the drift `d < 1`, next to a point with a condition number of at most 4.
+function drifted_matrix(rng, T, N, n, d)
+    A, E = conditioned_point(rng, Float64, N, n).A, randn(rng, N, n)
+    lower, upper = 0.0, 10.0
+    for _ in 1:60
+        middle = (lower + upper) / 2
+        dense_drift(A + middle * E) < d ? (lower = middle) : (upper = middle)
+    end
+    T.(A + lower * E)
+end
+
+# The canonical-like metric with the matrix of (4.2) and Proposition 4.1 (I) of Gao, Son, Absil and
+# Stykel, doi:10.1137/20M1348522, in `Float64`.
+function dense_canonical_like(U, Δ₁, Δ₂, ρ)
+    u = Float64.(U)
+    J₁, J₂ = poisson(Float64, size(u, 1)), poisson(Float64, size(u, 2))
+    B = J₁ * u * u' * J₁' / ρ - (J₁ * u * J₂ * u' * J₁' - J₁)^2
+    tr(Float64.(Δ₁)' * B * Float64.(Δ₂))
+end
+
 # Seeded points of a stored size, drawn in `Float64` and rounded.
 function symplectic_draw(rng, T, N, n)
     SymplecticStiefelManifold(T.(conditioned_point(rng, Float64, N, n).A))

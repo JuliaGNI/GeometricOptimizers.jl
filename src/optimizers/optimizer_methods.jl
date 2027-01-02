@@ -465,8 +465,9 @@ tangent vector ``\lambda(Y)BE`` is the same whatever section ``\lambda(Y)`` is u
 [`MomentumMethod`](@ref) holds the same gradient, as does [`Adam`](@ref) everywhere but on a
 [`BiorthogonalManifold`](@ref) and a [`SymplecticStiefelManifold`](@ref), and [`BFGS`](@ref) and
 [`DFP`](@ref) start from its direction. On a [`SymplecticStiefelManifold`](@ref) it is the descent of
-the metric [`metric(::SymplecticStiefelManifold, ::AbstractMatrix, ::AbstractMatrix)`](@ref), and the
-path of `GradientMethod` does not depend on the section; see
+the metric [`metric(::SymplecticStiefelManifold, ::AbstractMatrix, ::AbstractMatrix)`](@ref), or of a
+[`CanonicalLikeMetric`](@ref) that [`GeometricOptimizers.Ambient`](@ref) holds, and the path of
+`GradientMethod` does not depend on the section; see
 [`GeometricOptimizers.gradient_rep!`](@ref). On a [`BiorthogonalManifold`](@ref) it is the descent of
 the metric the pairs inherit from ``\mathbb{R}^{N\times2n}``, whose path does not depend on the
 section either.

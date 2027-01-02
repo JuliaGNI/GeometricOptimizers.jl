@@ -65,6 +65,10 @@ function _similar_tangent(v::LiftVector{T, VT, <:GrassmannLieAlgHorMatrix}) wher
     buf = similar(v.v)
     LiftVector(buf, GrassmannLieAlgHorMatrix(reshape(buf, v.D.N - v.D.n, v.D.n), v.D.N, v.D.n))
 end
+function _similar_tangent(v::LiftVector{T, VT, <:SymplecticLieAlgHorMatrix}) where {T, VT}
+    buf = similar(v.v)
+    LiftVector(buf, SymplecticLieAlgHorMatrix(buf, v.D.N, v.D.n))
+end
 function _similar_tangent(v::NamedTuple{K}) where {K}
     _tree_map(_similar_tangent, Val(K), v)
 end

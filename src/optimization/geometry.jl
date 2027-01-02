@@ -60,22 +60,23 @@ retraction, and [`DifferentiatedCayleyTransport`](@ref) with `Cayley()` only. Th
 On [`StiefelManifold`](@ref), `metric` may be [`CanonicalMetric`](@ref) or
 [`EuclideanMetric`](@ref). The curve of `Geodesic()` is the geodesic of the canonical metric, and for
 the Euclidean metric it is a retraction only. On [`GrassmannManifold`](@ref), only
-[`CanonicalMetric`](@ref) and `Cayley()` are supported. On [`SymplecticStiefelManifold`](@ref), only
-`CanonicalMetric()` is supported, which stands for the [`metric`](@ref) of that manifold. The curve of
-`Geodesic()` is a retraction for it, and no transport preserves it in general. A
+[`CanonicalMetric`](@ref) and `Cayley()` are supported. On [`SymplecticStiefelManifold`](@ref), `metric`
+may be `CanonicalMetric()`, which stands for the [`metric`](@ref) of that manifold without a fourth
+argument, or [`CanonicalLikeMetric`](@ref)`(; ρ)`, which no other manifold takes. The curve of
+`Geodesic()` is a retraction for both, and no transport preserves either in general. A
 [`BiorthogonalManifold`](@ref) has no `Ambient` representation.
 """
 struct Ambient{
-    M <: StiefelMetric, TR <: AbstractVectorTransport, R <: AbstractRetraction} <:
-       Representation
+    M <: Union{StiefelMetric, CanonicalLikeMetric}, TR <: AbstractVectorTransport,
+    R <: AbstractRetraction} <: Representation
     metric::M
     transport::TR
     retraction::R
     function Ambient(; metric = CanonicalMetric(), transport = RotationTransport(),
             retraction = Cayley())
-        metric isa StiefelMetric || throw(ArgumentError(
-            "`Ambient` takes a `StiefelMetric` (`CanonicalMetric()` or `EuclideanMetric()`), " *
-            "not a $(typeof(metric))"))
+        metric isa Union{StiefelMetric, CanonicalLikeMetric} || throw(ArgumentError(
+            "`Ambient` takes a `StiefelMetric` (`CanonicalMetric()` or `EuclideanMetric()`) or " *
+            "a `CanonicalLikeMetric`, not a $(typeof(metric))"))
         transport isa AbstractVectorTransport || throw(ArgumentError(
             "`Ambient` takes an `AbstractVectorTransport` (`RotationTransport()`, " *
             "`ProjectionTransport()` or `DifferentiatedCayleyTransport()`), not a " *
@@ -248,7 +249,7 @@ and `slope_ws` and `slope_scratch` to [`GeometricOptimizers.slope`](@ref). On a
 struct AmbientGeometry{
     MT <: AmbientManifold,
     T <: AbstractFloat,
-    M <: StiefelMetric,
+    M <: Union{StiefelMetric, CanonicalLikeMetric},
     TR <: AbstractVectorTransport,
     AT <: AbstractMatrix{T},
     R <: AbstractRetraction,
@@ -392,6 +393,11 @@ function geometry(Y::MT,
         throw(ArgumentError(
             "`Ambient` on `GrassmannManifold` supports `CanonicalMetric()` only, not " *
             "$(rep.metric)"))
+    end
+    if Y isa StiefelManifold && !(rep.metric isa StiefelMetric)
+        throw(ArgumentError(
+            "`Ambient` on `StiefelManifold` supports `CanonicalMetric()` and " *
+            "`EuclideanMetric()`, not $(rep.metric)"))
     end
     if Y isa GrassmannManifold && !(rep.retraction isa Cayley)
         throw(ArgumentError(
@@ -960,11 +966,13 @@ intermediate squaring underflow or overflow. Returns `zero(T)` on a zero vector,
 off-manifold canonical-metric radicands to `zero(T)`, and returns `NaN`/`Inf` on a non-finite
 input.
 
-On a [`SymplecticStiefelManifold`](@ref) the norm is also `NaN` where the Cholesky factorisation of
-``U^T U`` fails, and where ``\\langle\\xi, \\xi\\rangle_x`` of a nonzero `ξ` is not positive after
-rounding. Both happen at points whose condition number is near `1/√eps(T)` or larger. A solve ends with
+On a [`SymplecticStiefelManifold`](@ref) with its default metric, the norm is also `NaN` where the
+Cholesky factorisation of ``U^T U`` fails, and where ``\\langle\\xi, \\xi\\rangle_x`` of a nonzero `ξ`
+is not positive after rounding. Both happen at points whose condition number is near `1/√eps(T)` or larger. A solve ends with
 [`GeometricOptimizers.NONFINITE`](@ref) at such a norm of the gradient or of the step. This holds in
-[`GeometricOptimizers.Lift`](@ref) and in [`GeometricOptimizers.Ambient`](@ref).
+[`GeometricOptimizers.Lift`](@ref) and in [`GeometricOptimizers.Ambient`](@ref). The norm in a
+[`CanonicalLikeMetric`](@ref) needs no factorisation. The gradient in it does, and is `NaN` where that
+fails.
 """
 riemannian_norm(::EuclideanGeometry{T}, x::AbstractArray, ξ) where {T} = T(norm(ξ))
 riemannian_norm(::LiftGeometry{MT, T}, x, ξ::LiftVector) where {MT, T} = T(norm(ξ.v))
@@ -1315,11 +1323,12 @@ end
 """
     reorthonormalize!!(pt, geo)
 
-Project manifold leaves of internal point `pt` back onto their manifolds using
-[`GeometricOptimizers._cholesky_qr2`](@ref) (and re-orthogonalise the [`GlobalSection`](@ref)
-complement `λ` against `Y` in [`GeometricOptimizers.Lift`](@ref)). Returns `pt` on success, or
-`nothing` without mutating `pt` if `_cholesky_qr2` fails on any leaf. There is no method for a
-[`SymplecticStiefelManifold`](@ref) or a [`BiorthogonalManifold`](@ref), and a solve refuses
+Project manifold leaves of internal point `pt` back onto their manifolds: a Stiefel or Grassmann leaf
+with [`GeometricOptimizers._cholesky_qr2`](@ref), and a [`SymplecticStiefelManifold`](@ref) leaf with
+the iteration of [`GeometricOptimizers.resymplectize!`](@ref). In [`GeometricOptimizers.Lift`](@ref),
+the complement `λ` of the [`GlobalSection`](@ref) is projected too, after its part along `Y` is
+removed. Returns `pt` on success, or `nothing` without mutating `pt` where the projection of any leaf
+fails. There is no method for a [`BiorthogonalManifold`](@ref), and a solve refuses
 `reorthonormalize_every > 0` there.
 """
 reorthonormalize!!(pt::AbstractArray, ::EuclideanGeometry) = pt
@@ -1366,14 +1375,13 @@ function _reorthonormalize_plan(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) w
 end
 
 _apply_reorthonormalize!!(pt, ::EuclideanGeometry, ::Nothing) = pt
-function _apply_reorthonormalize!!(pt::GlobalSection, ::LiftGeometry, plan::Tuple)
+function _apply_reorthonormalize!!(pt::GlobalSection, ::AbstractLiftGeometry, plan::Tuple)
     Q, λ2 = plan
     copyto!(pt.Y.A, Q)
     isempty(pt.λ) || copyto!(pt.λ, λ2)
     pt
 end
-function _apply_reorthonormalize!!(pt::Union{StiefelManifold, GrassmannManifold},
-        ::AmbientGeometry, plan::AbstractMatrix)
+function _apply_reorthonormalize!!(pt::AmbientManifold, ::AmbientGeometry, plan::AbstractMatrix)
     copyto!(pt.A, plan)
     pt
 end
@@ -1384,7 +1392,8 @@ function _apply_reorthonormalize!!(pt, geo::TreeGeometry{<:Any, <:NamedTuple{K}}
     pt
 end
 
-function reorthonormalize!!(pt, geo::Union{LiftGeometry, AmbientGeometry, TreeGeometry})
+function reorthonormalize!!(
+        pt, geo::Union{AbstractLiftGeometry, AmbientGeometry, TreeGeometry})
     plan = _reorthonormalize_plan(geo, pt)
     plan === nothing && return nothing
     _apply_reorthonormalize!!(pt, geo, plan)

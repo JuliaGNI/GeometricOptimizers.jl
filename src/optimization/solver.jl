@@ -47,10 +47,9 @@ function init(
     core = core_method(T, method)
     _check_method_start(core, x₀)
     opts = _solve_options(T, options; kwargs...)
-    name = _section_manifold_name(x₀)
-    if name !== nothing && opts.reorthonormalize_every > 0
-        throw(ArgumentError(
-            "`$name` has no re-orthonormalisation; use `reorthonormalize_every = 0`"))
+    if opts.reorthonormalize_every > 0 && _has_biorthogonal_leaf(x₀)
+        throw(ArgumentError("`BiorthogonalManifold` has no re-orthonormalisation; use " *
+                            "`reorthonormalize_every = 0`"))
     end
     geo = geometry(x₀, _method_representation(core))
     pt = point(geo, x₀, rng)
@@ -59,6 +58,12 @@ function init(
     OptimizationSolver(
         prob, core, opts, OptimizationState(geo, pt, prepare_gradient(prob, x, p), ms), p, rng)
 end
+
+# Whether a start is or holds a `BiorthogonalManifold`.
+_has_biorthogonal_leaf(_) = false
+_has_biorthogonal_leaf(::BiorthogonalManifold) = true
+_has_biorthogonal_leaf(x::NetworkParameters) = _has_biorthogonal_leaf(params(x))
+_has_biorthogonal_leaf(x::NamedTuple) = any(_has_biorthogonal_leaf, values(x))
 
 """
     solve(prob::OptimizationProblem, x₀, method, p = nothing;

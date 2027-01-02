@@ -49,10 +49,11 @@ end
 
 function geometry(Y::SymplecticStiefelManifold{T}, rep::Ambient) where {T}
     _check_section_eltype(Y)
-    rep.metric isa CanonicalMetric || throw(ArgumentError(
-        "`Ambient` on `SymplecticStiefelManifold` supports `CanonicalMetric()` only, which stands " *
-        "for the metric of the manifold, not $(rep.metric)"))
-    _ambient_geometry(Y, rep)
+    rep.metric isa Union{CanonicalMetric, CanonicalLikeMetric} || throw(ArgumentError(
+        "`Ambient` on `SymplecticStiefelManifold` supports `CanonicalMetric()`, which stands for " *
+        "the default metric of the manifold, and `CanonicalLikeMetric(; ρ)`, not $(rep.metric)"))
+    metric = rep.metric isa CanonicalLikeMetric ? _metric_in(T, rep.metric) : rep.metric
+    _ambient_geometry(Y, Ambient(; metric, rep.transport, rep.retraction))
 end
 
 ## Points
@@ -95,13 +96,19 @@ function _finite_point(geo::SymplecticAmbientGeometry, pt::SymplecticStiefelMani
     all(isfinite, pt.A) && drift(geo, pt) < 1
 end
 
+function _reorthonormalize_plan(::SymplecticAmbientGeometry, pt::SymplecticStiefelManifold)
+    _symplectic_iteration(pt.A)
+end
+
 ## Gradient and inner product
 
-# `G(UᵀU) + X(GᵀX)` with `X = 𝕁ᵀU`, the gradient in the metric.
+# The gradient in the metric of `geo`, which for the default one is `G(UᵀU) + X(GᵀX)` with `X = 𝕁ᵀU`.
 function gradient_rep!!(ξ::AbstractMatrix, geo::SymplecticAmbientGeometry{T},
         x::SymplecticStiefelManifold, G) where {T}
     check_gradient(geo, x, G)
     (; Y_out, YᵀX, A) = geo.slope_ws
+    geo.metric isa CanonicalLikeMetric &&
+        return _canonical_like_gradient!(ξ, Y_out, YᵀX, A, x, G, geo.metric)
     mul!(ξ, G, mul!(YᵀX, x.A', x.A))
     X = _poisson_tmul!(Y_out, x.A)
     mul!(ξ, X, mul!(A, G', X), one(T), one(T))
@@ -109,17 +116,20 @@ function gradient_rep!!(ξ::AbstractMatrix, geo::SymplecticAmbientGeometry{T},
 end
 
 function inner(
-        ::SymplecticAmbientGeometry{T}, x::SymplecticStiefelManifold, ξ::AbstractMatrix,
+        geo::SymplecticAmbientGeometry{T}, x::SymplecticStiefelManifold, ξ::AbstractMatrix,
         η::AbstractMatrix) where {T}
+    geo.metric isa CanonicalLikeMetric && return T(metric(x, ξ, η, geo.metric))
     T(_metric_inner(x, ξ, η))
 end
 
-function riemannian_norm(geo::SymplecticAmbientGeometry, x::SymplecticStiefelManifold,
-        ξ::AbstractMatrix)
+function riemannian_norm(geo::SymplecticAmbientGeometry{T}, x::SymplecticStiefelManifold,
+        ξ::AbstractMatrix) where {T}
+    geo.metric isa CanonicalLikeMetric && return T(_metric_norm(x, ξ, geo.metric))
     _metric_norm!(x, copyto!(geo.vel, ξ))
 end
 
-# The group element of a step is symplectic and not orthogonal, and the metric is not invariant under it.
+# The group element of a step is symplectic and not orthogonal, and neither metric is invariant under it:
+# it keeps `U⁺ξ`, the first part of the canonical-like metric, and not the second.
 keeps_inner(::SymplecticAmbientGeometry) = false
 
 ## Retraction, transport, slope and step bound

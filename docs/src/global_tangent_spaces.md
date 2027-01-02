@@ -458,9 +458,9 @@ The cost of either is ``O(Nn^2 + n^3)``, and the largest matrix has the size ``2
 - [`ProjectionTransport`](@ref) is ``\Xi - \frac{1}{2}U_+(S + S^+)`` with ``S = U_+^+\Xi``. Then ``U_+^+`` times the result is ``\frac{1}{2}(S - S^+)``, which is Hamiltonian. A vector that is tangent at ``U_+`` has ``S + S^+ = \mathbb{O}`` and does not change.
 - [`DifferentiatedCayleyTransport`](@ref) is the differential of ``\Delta\mapsto\mathrm{Cay}(W(\Delta))U`` at the step ``\alpha\Delta`` along ``\Xi``, ``(\mathbb{I} - \frac{\alpha}{2}W(\Delta))^{-1}W(\Xi)(\mathbb{I} - \frac{\alpha}{2}W(\Delta))^{-1}U``. It goes with the Cayley transform only.
 
-In general none of them preserves the inner product. The metric is a function of ``U^TU``, ``\Delta_1^T\Delta_2`` and ``U^T\mathbb{J}\Delta``, and ``g`` is symplectic and in general not orthogonal, so the first two change under it.
+In general none of them preserves the inner product. The metric is a function of ``U^TU``, ``\Delta_1^T\Delta_2`` and ``U^T\mathbb{J}\Delta``, and ``g`` is symplectic and in general not orthogonal, so the first two change under it. [The Canonical-Like Metric](@ref) has the same property: ``g`` keeps its first term, and not its second.
 
-**The gradient.** The Riemannian gradient (3.17) of [bendokat2021real](@cite) is
+**The gradient.** The Riemannian gradient of the default metric, (3.17) of [bendokat2021real](@cite) is
 
 ```math
 \mathrm{grad}_UL = G(U^TU) + \mathbb{J}_{2N}UG^T\mathbb{J}_{2N}U = G(U^TU) + X_U(G^TX_U), \qquad X_U = \mathbb{J}_{2N}^TU.
@@ -478,6 +478,86 @@ The second form needs the ``2n\times2n`` matrices ``U^TU`` and ``G^TX_U`` and no
 At a point of the manifold ``WU = \Delta``. An iterate has a drift, and ``W`` of the code is then a generator whose product ``WU`` differs from ``\Delta``. The code takes the product ``WU`` and not ``\Delta``, so the slope is the derivative of the curve that the step follows, also for ``\alpha = 0``.
 
 **The step bound.** ``W`` is similar to the lift, so ``\rho(W) = \rho(\xi)``, and the bound of the previous section holds unchanged. The nonzero eigenvalues of ``W`` are those of ``X``.
+
+## The Canonical-Like Metric
+
+The [`SymplecticStiefelManifold`](@ref) has a second metric, [`CanonicalLikeMetric`](@ref), from [gao2021riemannian](@cite). It is an option of [`GeometricOptimizers.Ambient`](@ref), of [`metric`](@ref) and of [`rgrad`](@ref). The default there is the metric (3.16) of [bendokat2021real](@cite). This section gives the formula, derives its gradient, and compares the size of the two gradients. The metric enters the gradient, the inner product and the norm. The generator, the curves, the transports, the slope and the step bound of the previous section do not read it.
+
+**The formula.** Split a tangent vector as above, ``\Delta_i = UA_i + H_i`` with ``A_i = U^+\Delta_i`` and ``U^+H_i = \mathbb{O}``. For a parameter ``\rho > 0``,
+
+```math
+g_U(\Delta_1, \Delta_2) = \frac{1}{\rho}\mathrm{tr}(A_1^TA_2) + \mathrm{tr}(H_1^TH_2).
+```
+
+This is (4.1) and (4.2) of [gao2021riemannian](@cite). Their metric has a free matrix ``X_\perp``, which spans the kernel of ``U^T``, and the formula here is the one for orthonormal columns of ``X_\perp``. ``g_U`` is positive definite, because ``A = \mathbb{O}`` and ``H = \mathbb{O}`` give ``\Delta = \mathbb{O}``.
+
+**The convention for ``\rho``.** ``\rho`` is the parameter of the paper, and the metric holds ``1/\rho``. A larger ``\rho`` makes the first term smaller and the part ``UA`` of the gradient larger.
+
+**Where the two metrics agree.** Let ``U^TU = \mathbb{I}``. Then ``\mathbb{J}_{2N}U = U\mathbb{J}_{2n}``, because both sides have the squared norm ``2n`` and their inner product is ``\mathrm{tr}(U^T\mathbb{J}_{2N}^TU\mathbb{J}_{2n}) = 2n``. So ``U^+ = U^T``, and with ``X_U = \mathbb{J}_{2N}^TU = U\mathbb{J}_{2n}^T`` the metric (3.16) is
+
+```math
+\mathrm{tr}(\Delta_1^T\Delta_2) - \tfrac{1}{2}\mathrm{tr}(\Delta_1^TX_UX_U^T\Delta_2) = \mathrm{tr}(\Delta_1^T\Delta_2) - \tfrac{1}{2}\mathrm{tr}(\Delta_1^TUU^T\Delta_2) = \tfrac{1}{2}\mathrm{tr}(A_1^TA_2) + \mathrm{tr}(H_1^TH_2).
+```
+
+This is the canonical-like metric for ``\rho = 2``, which is the default of `CanonicalLikeMetric`. At a point with ``U^TU \neq \mathbb{I}`` the two differ in general.
+
+**The gradient.** The gradient is the tangent vector ``\Gamma`` with ``g_U(\Gamma, \Delta) = \mathrm{tr}(G^T\Delta)`` for every tangent ``\Delta = UA + H``, where ``G`` is the Euclidean gradient. The right-hand side is ``\mathrm{tr}(S^TA) + \mathrm{tr}(G^TH)`` with ``S = U^TG``, and each term gives one part of ``\Gamma``:
+
+- ``\mathrm{tr}((S^+)^TA) = \mathrm{tr}(S^TA^+)``, and ``A^+ = -A``. So only the Hamiltonian part ``\frac{1}{2}(S - S^+)`` of ``S`` contributes to the first term. It is a Hamiltonian matrix itself, and ``U^+\Gamma = \rho\,\frac{1}{2}(S - S^+)``.
+- ``U^+H = \mathbb{O}`` is the same condition as ``Y^TH = \mathbb{O}`` with ``Y = \mathbb{J}_{2N}U``. So only the orthogonal projection of ``G`` onto the kernel of ``Y^T`` contributes to the second term. The Gram matrix of ``Y`` is ``Y^TY = U^TU``, and the projection is ``G - Y(U^TU)^{-1}Y^TG``.
+
+Together,
+
+```math
+\mathrm{grad}_UL = \rho\,U\,\frac{S - S^+}{2} + G - Y(U^TU)^{-1}Y^TG, \qquad S = U^TG, \quad Y = \mathbb{J}_{2N}U,
+```
+
+which is (4.10a) of [gao2021riemannian](@cite). The code solves with the Cholesky factor of ``U^TU`` and takes ``\mathbb{J}_{2N}^TU`` for ``Y``, whose sign cancels.
+
+**Rounding.** The two metrics place the inverse of ``U^TU`` at different positions. For (3.16) it is in the metric, and the gradient solves no system. For the canonical-like metric it is in the gradient, and the metric solves no system: the squared norm is a sum of two squares and never negative. Where the factorisation fails, every entry of the gradient is `NaN`. For both metrics this happens near the condition number ``1/\sqrt{\varepsilon}`` of ``U``, and a solve ends there with `NONFINITE`.
+
+**The growth of the gradients.** ``U^+`` has the spectral norm of ``U``, and an orthogonal projection does not increase a norm. So the formulas of the two gradients give these bounds:
+
+| | (3.16) | canonical-like |
+|:--|:--|:--|
+| ``\|\mathrm{grad}_UL\|_F`` | ``2\|U\|_2^2\|G\|_F`` | ``(1 + \rho\|U\|_2^2)\|G\|_F`` |
+| ``\|U^+\mathrm{grad}_UL\|_F`` | ``2\|U\|_2^3\|G\|_F`` | ``\rho\|U\|_2\|G\|_F`` |
+| ``\|H\|_F`` of the gradient | ``2(1 + \|U\|_2^2)\|U\|_2^2\|G\|_F`` | ``\|G\|_F`` |
+
+Along the points ``U\,\mathrm{diag}(s\mathbb{I}_n, s^{-1}\mathbb{I}_n)`` with ``U^TU = \mathbb{I}`` and a generic fixed ``G``, the first two rows grow with exactly these powers of ``s``: both gradients like ``s^2``, and ``U^+\mathrm{grad}_UL`` like ``s^3`` for (3.16) and like ``s`` for the canonical-like metric. For a quadratic loss, ``G`` is linear in ``U``, and each power is one higher. A fixed step that is small enough at one point can therefore be too large at another for both metrics. The powers do not tell how many iterations a solve needs. That depends on the loss, the start and the line search.
+
+## The Projection onto the Symplectic Stiefel Manifold
+
+[`GeometricOptimizers.resymplectize!`](@ref) moves a matrix ``U`` that has left the manifold by rounding back onto it, and `reorthonormalize_every` applies the same iteration during a solve:
+
+```math
+U_{k+1} = \frac{1}{2}U_k(3\mathbb{I} - U_k^+U_k).
+```
+
+**Convergence.** Let ``E_k = U_k^+U_k - \mathbb{I}``. Then ``E_k^+ = E_k`` and ``U_{k+1} = U_k(\mathbb{I} - \frac{1}{2}E_k)``, and all factors commute:
+
+```math
+U_{k+1}^+U_{k+1} = \left(\mathbb{I} - \tfrac{1}{2}E_k\right)(\mathbb{I} + E_k)\left(\mathbb{I} - \tfrac{1}{2}E_k\right) = \mathbb{I} - \tfrac{3}{4}E_k^2 + \tfrac{1}{4}E_k^3.
+```
+
+The norm ``d_k = \|E_k\|_F`` is the drift ``\|U_k^T\mathbb{J}U_k - \mathbb{J}\|_F``, because ``\mathbb{J}_{2n}`` is orthogonal. It satisfies
+
+```math
+d_{k+1} \leq \tfrac{3}{4}d_k^2 + \tfrac{1}{4}d_k^3 = d_k\cdot\tfrac{1}{4}d_k(3 + d_k).
+```
+
+For ``d_0 < 1`` the factor ``\frac{1}{4}d_k(3 + d_k)`` is below 1 and decreases with ``d_k``. So ``d_k`` decreases to 0, and the convergence is quadratic. A solve requires ``d < 1`` at every iterate for another reason, the full rank of ``U``, so the iteration converges from every iterate of a solve in exact arithmetic.
+
+**The limit.** Every ``U_k`` is ``U_0`` times a polynomial in ``E_0``, and the limit is ``U_0(\mathbb{I} + E_0)^{-1/2}`` with the principal square root. To see this, replace ``E_0`` by ``tE_0`` for ``0\leq{}t\leq1``. The product ``\prod_k(\mathbb{I} - \frac{1}{2}E_k)`` converges uniformly in ``t``, and its square is ``(\mathbb{I} + tE_0)^{-1}``. It is ``\mathbb{I}`` for ``t = 0``, and no eigenvalue of ``\mathbb{I} + tE_0`` is a real number ``\leq0``, so it stays the principal root up to ``t = 1``. Two statements follow:
+
+- The limit spans the columns of ``U_0``.
+- For a symplectic ``R``, ``(U_0R)^+U_0R = R^{-1}(U_0^+U_0)R``, and the limit for ``U_0R`` is the limit for ``U_0`` times ``R``. The result does not depend on the symplectic basis of the span. A Gram–Schmidt process, which treats the columns one after the other, does not have this property.
+
+The limit is in general not the nearest point of the manifold in the Frobenius norm.
+
+**The end of the iteration.** Rounding leaves a drift of the order of ``\varepsilon\|U\|^2``, and the code stops when an iteration does not halve the drift any more. This test is valid only for ``d_k\leq\frac{1}{2}``, where the bound gives ``d_{k+1}\leq\frac{7}{16}d_k``. Near ``d_k = 1`` the decrease is slow: with ``d_k = 1 - \delta`` the bound is ``1 - \frac{9}{4}\delta`` to first order. The iteration therefore goes on without the test while ``d_k > \frac{1}{2}``. It fails where ``d_k\geq1`` or ``d_k`` is not finite.
+
+**The section.** In `Lift`, the frame ``[U\ \ \lambda]`` is symplectic where ``U^+U = \mathbb{I}``, ``\lambda^+\lambda = \mathbb{I}`` and ``U^+\lambda = \mathbb{O}``. After the iteration for ``U``, the code replaces ``\lambda`` by ``\lambda - U(U^+\lambda)``, which gives the third condition, and repeats this once against rounding. It then applies the iteration to ``\lambda``. Each step multiplies ``\lambda`` by a matrix from the right, so ``U^+\lambda = \mathbb{O}`` stays. A projection that fails for ``U`` or for ``\lambda`` changes neither.
 
 ## Library functions
 

@@ -3,7 +3,7 @@
 # Cholesky factorisation, so that one has to be taken on the host.
 
 using GeometricOptimizers
-using GeometricOptimizers: Ambient, geometry, point, riemannian_norm, step!!
+using GeometricOptimizers: Ambient, geometry, point, resymplectize!, riemannian_norm, step!!
 using GPUArraysCore: allowscalar
 using JLArrays: JLArray
 using LinearAlgebra: norm
@@ -55,4 +55,32 @@ end
             @test norm(point(host) - x.Sp.A) > 1e-3
         end
     end
+end
+
+@testset "The canonical-like metric and the projection on a `JLArray`, $T" for T in REAL_ELTYPES
+    _, p = tree_start(T)
+    U = SymplecticStiefelManifold(drifted_matrix(Xoshiro(46), T, 8, 2, 0.3))
+    V = on_device(U)
+    G = p.Sp
+    m = CanonicalLikeMetric(; ρ = 5)
+    ξ = rgrad(U, G, m)
+    η = rgrad(V, JLArray(G), m)
+    @test η isa JLArray{T, 2} && near(Array(η), ξ)
+    @test metric(V, η, η, m) isa T && near(metric(V, η, η, m), metric(U, ξ, ξ, m))
+    @test near(metric(V, η, copy(η), m), metric(U, ξ, ξ, m))
+    for R in RETRACTIONS, every in (0, 2),
+        method in methods_with(Ambient(; retraction = R, metric = m), T)
+        host = init(DISTANCE, U, method, G; reorthonormalize_every = every)
+        device = init(DISTANCE, V, method, JLArray(G); reorthonormalize_every = every)
+        for _ in 1:4
+            a, b = step!!(host), step!!(device)
+            @test a.code === b.code && near(b.gnorm, a.gnorm) &&
+                  near(b.stepnorm, a.stepnorm)
+        end
+        @test device.state.x.A isa JLArray{T, 2}
+        @test near(Array(device.state.x.A), host.state.x.A)
+        @test dense_drift(Array(device.state.x.A)) < 1e-4 || every == 0
+    end
+    @test resymplectize!(V) === V && V.A isa JLArray{T, 2}
+    @test near(Array(V.A), resymplectize!(U).A) && dense_drift(U.A) ≤ 64 * eps(T)
 end

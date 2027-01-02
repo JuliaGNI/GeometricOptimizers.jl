@@ -176,6 +176,19 @@ function _finite_point(geo::SectionGeometry, pt::GlobalSection)
     all(isfinite, pt.λ) && drift(geo, pt) < 1
 end
 
+# The projection of `U` and of its section. `U⁺λ = 0` holds for the section of a point, and the second
+# pass removes the rounding error of the first.
+function _reorthonormalize_plan(
+        ::SectionGeometry{<:SymplecticStiefelManifold}, pt::GlobalSection)
+    U = _symplectic_iteration(pt.Y.A)
+    U === nothing && return nothing
+    Û = _symplectic_dual!(similar(U), U)
+    λ₁ = pt.λ - U * (Û' * pt.λ)
+    λ₂ = _symplectic_iteration(λ₁ - U * (Û' * λ₁))
+    λ₂ === nothing && return nothing
+    (U, λ₂)
+end
+
 ## Gradient, derivative and inner product
 
 function gradient_rep!!(ξ::LiftVector, geo::SectionGeometry{MT, T}, x::GlobalSection, G) where {
