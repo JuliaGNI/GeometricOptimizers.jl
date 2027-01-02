@@ -4,10 +4,13 @@ CurrentModule = GeometricOptimizers
 
 # The Trust Region
 
-[`RiemannianTrustRegion`](@ref) solves an [`OptimizationProblem`](@ref) on a plain `AbstractArray`, on the
-host or on a device. It reads the Hessian through products ``\nabla^2 f(x) v`` alone and assembles no
-matrix. The first half of this page says how to use it. [The mathematics of a step](@ref) derives each
-formula that it evaluates, and states the conditions of convergence.
+[`RiemannianTrustRegion`](@ref) solves an [`OptimizationProblem`](@ref) on a plain `AbstractArray`, a
+[`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) or a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them, on the host or on a device. It reads the
+Hessian through products ``\nabla^2 f(x) v`` alone and assembles no matrix. The first part of this page says
+how to use it. [The mathematics of a step](@ref) derives each formula that it evaluates, and states the
+conditions of convergence. [The mathematics on a manifold](@ref) derives the Riemannian Hessian from the
+product that the caller gives.
 
 ## Use
 
@@ -81,21 +84,92 @@ julia> isapprox(x, [0, 1]; atol = 1e-6)
 true
 ```
 
+### Manifolds and parameter trees
+
+At a point of a [`StiefelManifold`](@ref) or a [`GrassmannManifold`](@ref), `hvp(Hv, x, v, p)` writes the
+derivative of the *Euclidean* gradient at `x` along `v`, the same derivative as on a plain matrix. `x` is the
+manifold point, `v` is a tangent matrix of the shape of `x.A`, and `Hv` is a plain matrix of that shape. The
+method adds the term for the curvature of the manifold itself, so an `hvp` without that term is the right one.
+
+This example minimises ``f(Y) = -\mathrm{tr}(Y^T A Y N)``. The columns of the solution are eigenvectors of
+``A`` for its three largest eigenvalues, and the minimum value is ``-(3 \cdot 6 + 2 \cdot 5 + 4)``:
+
+```jldoctest trustregion
+julia> A, N = Diagonal(1.0:6.0), Diagonal([3.0, 2.0, 1.0]);
+
+julia> trace = OptimizationProblem((Y, p) -> -tr(Y.A' * A * Y.A * N);
+           gradient = (g, Y, p) -> (g .= -2 .* (A * Y.A * N)),
+           hvp = (Hv, Y, v, p) -> (Hv .= -2 .* (A * v * N)));
+
+julia> Y₀ = StiefelManifold(Matrix(qr([i == j ? 2.0 : 1 / (i + j) for i in 1:6, j in 1:3]).Q)[:, 1:3]);
+
+julia> GeometricOptimizers.check_hvp(trace, Y₀).passed
+true
+
+julia> Y, status = solve(trace, Y₀, RiemannianTrustRegion());
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+
+julia> Y isa StiefelManifold
+true
+
+julia> isapprox(status.f, -32; rtol = 1e-12)
+true
+```
+
+In a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree, `v` and `Hv` are trees of plain arrays with
+the keys of `x`. Each leaf of `Hv` is the derivative of the gradient of that leaf along all leaves of `v`, so
+an `hvp` that leaves out the coupling between two leaves is wrong. The tree has one radius, and one inner
+iteration runs over all leaves.
+
+```jldoctest trustregion
+julia> B = [1 / (i + j) for i in 1:6, j in 1:2];
+
+julia> factor = OptimizationProblem((x, p) -> sum(abs2, x.Y.A * x.W - B) / 2;
+           gradient = (g, x, p) -> (R = x.Y.A * x.W - B; g.Y .= R * x.W'; g.W .= x.Y.A' * R),
+           hvp = (Hv, x, v, p) -> begin
+               R, dR = x.Y.A * x.W - B, v.Y * x.W + x.Y.A * v.W
+               Hv.Y .= dR * x.W' .+ R * v.W'
+               Hv.W .= x.Y.A' * dR .+ v.Y' * R
+           end);
+
+julia> using NeuralNetworkParameters: NetworkParameters
+
+julia> x₀ = NetworkParameters((Y = Y₀, W = [1.0 0.0; 0.0 1.0; 0.5 0.5]));
+
+julia> x, status = solve(factor, x₀, RiemannianTrustRegion());
+
+julia> status.code
+SUCCESS::ReturnCode = 0x00
+
+julia> norm(x.Y.A * x.W - B) < 1e-6
+true
+```
+
+The option `representation` selects how the method stores a tangent vector.
+[`GeometricOptimizers.Lift`](@ref), the default, holds its coordinates in a frame, and
+[`GeometricOptimizers.Ambient`](@ref) holds the matrix. With [`CanonicalMetric`](@ref) and [`Cayley`](@ref)
+both give the same iterates up to rounding. `Ambient(; metric = EuclideanMetric())` takes another metric on a
+Stiefel point, and with it other iterates. The method moves no tangent vector from one point to another, so it
+does not read the `transport` of `Ambient`.
+
 ### The options
 
 | keyword | default | meaning |
 |:--|:--|:--|
 | `radius` | `1` | the radius ``\Delta`` at the start of a solve, positive and finite |
 | `max_radius` | `Inf` | the upper bound of ``\Delta``, at least `radius` |
-| `inner_iterations` | `nothing` | the largest number of products of one inner iteration, at least 1; with `nothing`, the number of entries of `x`, which bounds any other value too |
+| `inner_iterations` | `nothing` | the largest number of products of one inner iteration, at least 1; with `nothing`, the number of entries of `x`, over all leaves of a tree, which bounds any other value too |
+| `representation` | `nothing` | [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref) for a manifold point; with `nothing`, `Lift()` |
 
-The radius is a length in the space of `x`. A solve adapts it, but a default of 1 suits unknowns of the
-scale 1. Where the unknowns have the scale ``10^6``, the radius doubles about twenty times before the steps
-have that length, and where they have the scale ``10^{-6}`` the first trials can be refused. Set `radius` to
-the distance that the first step may go. A problem whose unknowns have different scales needs a change of
-variables, because the ball has the same radius in every direction. With `g_abstol = 0`, the default, a
-positive factor on the objective changes neither the steps nor the tests, up to rounding, unless values
-overflow or underflow.
+The radius is a length in the space of `x`, and on a manifold the length of a tangent vector in the metric of
+the representation. A solve adapts it, but a default of 1 suits unknowns of the scale 1. Where the unknowns
+have the scale ``10^6``, the radius doubles about twenty times before the steps have that length, and where
+they have the scale ``10^{-6}`` the first trials can be refused. Set `radius` to the distance that the first
+step may go. A problem whose unknowns have different scales needs a change of variables, because the ball has
+the same radius in every direction. With `g_abstol = 0`, the default, a positive factor on the objective
+changes neither the steps nor the tests, up to rounding, unless values overflow or underflow.
 
 ### The cost of a step
 
@@ -103,9 +177,9 @@ A solve of ``k`` steps without a refused trial evaluates ``k + 1`` values and ``
 refused trial adds one value, and one gradient where [the slopes](@ref "The ratio at the round-off floor")
 decide or where `value_and_gradient` gives the value. A trial point that overflows is refused and adds
 neither. To these come the products, which [`GeometricOptimizers.OptimizationStatus`](@ref) counts in
-`hvp_calls`: one inner iteration takes at most `length(x)` of them, and a trial after a refused one takes its
-own. A product by a difference also counts in `g_calls`, and in `f_calls` where `value_and_gradient` is the
-only gradient.
+`hvp_calls`: one inner iteration takes at most as many of them as `x` has entries, and a trial after a refused
+one takes its own. A product by a difference also counts in `g_calls`, and in `f_calls` where
+`value_and_gradient` is the only gradient.
 
 All products of one step have the same `x`. An `hvp` can therefore keep what depends on `x` alone, such as a
 factorisation. The last gradient that the solve evaluated can be one at a refused trial, so a cache that the
@@ -113,13 +187,21 @@ gradient fills compares the values of `x` before it is used again.
 
 ### Limits
 
-- The start is a plain `AbstractArray`. A [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
-  [`NeuralNetworkParameters.NetworkParameters`](@extref) tree raise an `ArgumentError`. An
-  [`Optimizer`](@ref) and the training loop of an `OptimizationProblem`, as [The Training Step](@ref)
+- An [`Optimizer`](@ref) and the training loop of an `OptimizationProblem`, as [The Training Step](@ref)
   describes it, refuse the method.
 - The product must be symmetric, ``u^T \nabla^2 f(x) v = v^T \nabla^2 f(x) u``. The method does not test it.
-  [`GeometricOptimizers.check_hvp`](@ref)`(prob, x, p; hvp = prob.hvp)` tests the product of the problem and
-  its symmetry at `x` before a solve, as [Checking Derivatives and Retractions](@ref) describes.
+  [`GeometricOptimizers.check_hvp`](@ref)`(prob, x, p)` tests the product of the problem and its symmetry at
+  `x` before a solve, as [Checking Derivatives and Retractions](@ref) describes.
+- A manifold gives no bound of the radius. The retractions of the package are defined for a step of every
+  length, and a step that is too long fails the test of the ratio. The theorem of convergence needs a finite
+  `max_radius`, as [Global convergence](@ref) says.
+- `Ambient(; metric = EuclideanMetric())` has a retraction of first order.
+  [The order of the retraction](@ref) says what follows for the model.
+- Without `hvp`, the step ``h`` of the difference grows with the norm over all leaves of a tree. A large array
+  leaf makes it too long for a manifold leaf, and the products there lose their accuracy. Such a tree needs an
+  `hvp`, or a change of variables that gives the array leaf the scale 1.
+- [`Cayley`](@ref) and `Ambient` need an LU factorisation on the device of the point.
+  `Lift(; retraction = Geodesic())` needs none.
 - The inner iteration has no preconditioner.
 - The method ignores the keyword `hessian` of the problem.
 - A solve ends at a stationary point, which can be a saddle point: a start with ``\nabla f(x_0) = 0``
@@ -380,6 +462,181 @@ residual test. Then
 which is local quadratic convergence. With the tolerance ``\|g\| / 10`` alone it would be linear. Products by
 differences add an error of the order ``\sqrt{\varepsilon} \, \|\eta\|`` to ``H \eta``, and with it a term of
 the order ``\sqrt{\varepsilon} \, \|g\|`` on the right.
+
+## The mathematics on a manifold
+
+At a point ``Y`` of a manifold the step minimises the model in the tangent space,
+
+```math
+m(\Xi) = \langle \mathrm{grad} f(Y), \Xi \rangle_Y
+    + \frac{1}{2} \langle \mathrm{Hess} f(Y)[\Xi], \Xi \rangle_Y ,
+\qquad \|\Xi\|_Y \leq \Delta ,
+```
+
+and moves to the retraction ``R_Y(\Xi)``. All formulas of [The mathematics of a step](@ref) hold with the
+metric ``\langle \cdot, \cdot \rangle_Y`` in place of ``\cdot^T \cdot`` and with ``R_Y(\Xi)`` in place of
+``x + \eta``. What is left is the product ``\mathrm{Hess} f(Y)[\Xi]``.
+
+Write ``G`` for the Euclidean gradient at ``Y`` and ``D`` for its derivative along ``\Xi``, which `hvp`
+writes. Both are ``N \times n`` matrices, and ``\langle A, B \rangle = \mathrm{tr}(A^T B)``.
+
+### From the Euclidean to the Riemannian Hessian
+
+The Riemannian Hessian is the symmetric bilinear form whose quadratic form is the second derivative of ``f``
+along the geodesic ``\gamma`` with ``\gamma(0) = Y`` and ``\gamma'(0) = \Xi``
+[absil2008optimization](@cite):
+
+```math
+\langle \mathrm{Hess} f(Y)[\Xi], \Xi \rangle_Y = \frac{\mathrm{d}^2}{\mathrm{d}t^2} f(\gamma(t)) \Big|_{t = 0}
+    = \langle D, \Xi \rangle + \langle G, \gamma''(0) \rangle .
+```
+
+The second term is the one that the caller does not write. It is not small: for a linear ``f`` the product
+``D`` is 0, and the whole Hessian comes from it. The accelerations ``\gamma''(0)`` are derived in
+[The second derivative of the geodesic](@ref). Each is a quadratic form in ``\Xi``. Its symmetric bilinear
+form, with a second tangent matrix ``H``, gives the matrix ``Z`` with
+
+```math
+\langle \mathrm{Hess} f(Y)[\Xi], H \rangle_Y = \langle Z, H \rangle \qquad \text{for every tangent matrix } H .
+```
+
+The Riemannian gradient is defined by the same equation with ``G`` in place of ``Z``. The map from ``G`` to
+``\mathrm{grad} f(Y)`` therefore also maps ``Z`` to ``\mathrm{Hess} f(Y)[\Xi]``, and it removes the normal part
+of ``Z``.
+
+**The Stiefel manifold with the canonical metric.** With ``P = \mathbb{I} - \frac{1}{2} Y Y^T`` and
+``W_\Xi = P \Xi Y^T - Y \Xi^T P`` the acceleration is ``\gamma''(0) = W_\Xi \Xi``, and its bilinear form is
+``\frac{1}{2} (W_\Xi H + W_H \Xi)``. The two halves are
+
+```math
+\langle G, W_\Xi H \rangle = \langle W_\Xi^T G, H \rangle , \qquad
+\langle G, W_H \Xi \rangle = \langle G, P H Y^T \Xi \rangle - \langle G, Y H^T P \Xi \rangle
+    = \langle P (G \Xi^T - \Xi G^T) Y, H \rangle ,
+```
+
+and together
+
+```math
+Z = D + \frac{1}{2} \left( W_\Xi^T G + P (G \Xi^T - \Xi G^T) Y \right) .
+```
+
+The code forms no ``N \times N`` matrix. With the ``n \times n`` matrices ``S = Y^T \Xi = -S^T`` and
+``M = Y^T G``,
+
+```math
+W_\Xi^T G = Y (\Xi^T G + S M) - \Xi M , \qquad
+P (G \Xi^T - \Xi G^T) Y = -G S - \Xi M^T + \frac{1}{2} Y (M S + S M^T) .
+```
+
+**The Stiefel manifold with the Euclidean metric, and the Grassmann manifold.** The acceleration is
+``-Y \Xi^T \Xi`` with the bilinear form ``-\frac{1}{2} Y (\Xi^T H + H^T \Xi)``. Its product with ``G`` is
+``-\langle \mathrm{sym}(Y^T G), \Xi^T H \rangle`` with ``\mathrm{sym}(M) = \frac{1}{2} (M + M^T)``, so
+
+```math
+Z = D - \Xi \, \mathrm{sym}(Y^T G) .
+```
+
+On the Grassmann manifold ``f`` depends on the span of ``Y`` alone. In exact arithmetic ``Y^T G`` is then
+symmetric, and ``\mathrm{sym}`` changes nothing.
+
+**An array leaf** has ``\gamma''(0) = 0`` and ``Z = D``. **A tree** is the product of its leaves. Its metric is
+the sum of the metrics of the leaves, its geodesic runs along a geodesic in each leaf, and so the correction
+acts leaf by leaf. The coupling between the leaves is in ``D`` alone.
+
+In `Ambient` the computed gradient and the computed products have a normal part of the size of their rounding
+error. The inner iteration makes the residual shorter, but not its normal part. Near a stationary point the
+unit direction would then be a normal matrix in large part. The code therefore projects each residual onto the
+tangent space, and the direction that `hvp` receives is tangent up to rounding.
+
+### Why not a difference of Riemannian gradients
+
+A product can also come from a difference of two Riemannian gradients, one of which is transported back to
+``Y``. In the coordinates of [`GeometricOptimizers.Lift`](@ref) this transport is the identity, and the
+difference costs the same. It is not symmetric on the Stiefel manifold, and the method does not use it.
+
+To see this, let ``Q = (Y \; \lambda)`` be the orthogonal matrix of the section, ``E`` the first ``n`` columns
+of the identity, and ``F(Q) = f(QE)``. A tangent vector has the coordinates
+
+```math
+\hat\xi = \begin{pmatrix} A & -B^T \\ B & 0 \end{pmatrix} , \qquad A^T = -A , \qquad \Xi = Q \hat\xi E ,
+```
+
+and the coordinate along ``\hat\eta`` of the gradient at ``Q \exp(s \hat\xi)`` is the derivative of ``F``
+along ``Q \exp(s \hat\xi) \exp(t \hat\eta)`` at ``t = 0``. The derivative of the transported gradients is
+therefore the bilinear form
+
+```math
+N(\xi, \eta) = \frac{\partial^2}{\partial s \, \partial t} F\left(Q \exp(s \hat\xi) \exp(t \hat\eta)\right)
+    \Big|_{s = t = 0} ,
+\qquad
+N(\xi, \eta) - N(\eta, \xi) = \left\langle G, Q [\hat\xi, \hat\eta] E \right\rangle .
+```
+
+For ``\eta = \xi`` the curve is the geodesic, so the symmetric part of ``N`` is the Hessian. The commutator of
+``(A_1, B_1)`` and ``(A_2, B_2)`` has the first ``n`` columns
+
+```math
+[\hat\xi, \hat\eta] E =
+\begin{pmatrix} A_1 A_2 - A_2 A_1 - B_1^T B_2 + B_2^T B_1 \\ B_1 A_2 - B_2 A_1 \end{pmatrix} .
+```
+
+- On the Stiefel manifold ``Q [\hat\xi, \hat\eta] E`` is a tangent matrix that is in general not 0 for
+  ``n > 1``. The difference of ``N(\xi, \eta)`` and ``N(\eta, \xi)`` is then the slope of ``f`` along it. It is
+  0 at a stationary point, and elsewhere it has the size of the gradient. Conjugate gradients need a symmetric
+  product.
+- On the Grassmann manifold ``A_1 = A_2 = 0``, and only ``Y (B_2^T B_1 - B_1^T B_2)`` is left. ``f`` is
+  constant along it, because it does not change the span. There the difference is symmetric.
+
+The form ``Z`` above is symmetric on both manifolds for every ``G``, where ``D`` is the derivative of a
+gradient.
+
+### The product by a difference
+
+Without `hvp` the method takes
+
+```math
+D \approx \frac{G(R_Y(h \Xi)) - G(Y)}{h} , \qquad \|\Xi\|_Y = 1 , \qquad
+h = \sqrt{\varepsilon} \, (1 + \|Y\|) ,
+```
+
+and then the same correction. ``R_Y(h \Xi) = Y + h \Xi + O(h^2)``, so the error in ``h`` is of the order of
+that in [The error of the difference](@ref), with a constant that also holds the second derivative of the
+retraction. ``\|Y\|`` is the Frobenius norm, over all leaves of a tree. On a manifold point it is
+``\sqrt{n}``.
+
+### The order of the retraction
+
+The model is compared with ``f \circ R_Y``. Where ``R_Y`` agrees with the geodesic to second order, as
+[`Cayley`](@ref) and [`Geodesic`](@ref) do for the canonical metric, the model is the Taylor polynomial of
+degree 2 of ``f \circ R_Y`` at 0.
+
+`Ambient(; metric = EuclideanMetric())` also retracts with the Cayley transform, which differs from the
+geodesic of that metric by ``\frac{1}{2} (\mathbb{I} - Y Y^T) \Xi Y^T \Xi`` at second order. This is a tangent
+matrix, so the error of the model at second order is a product with the gradient, at most
+``c \, \|\mathrm{grad} f(Y)\| \, \|\Xi\|^2`` with a constant ``c``. The model is exact to second order only at a
+stationary point. The argument of [Local convergence](@ref) still holds: the error adds a term of the order
+``\|\Xi\|`` to ``|\rho - 1|`` and one of the order ``\|\mathrm{grad} f(Y)\| \, \|\Xi\|`` to the next gradient,
+so the local rate is unchanged.
+
+### The iterates do not depend on the section
+
+`Lift` completes ``Y`` with a section ``\lambda``, which is not unique. Another one is ``\lambda O`` with an
+orthogonal matrix ``O``. It changes the coordinates ``(A, B)`` of a tangent matrix into ``(A, O^T B)``, which
+keeps ``\Xi`` and all inner products. Every quantity of the inner iteration is an inner product or a linear
+combination of tangent vectors, so the step is the same matrix ``\Xi`` in both frames, and ``R_Y(\Xi)`` is the
+same point. The iterates are therefore the same in exact arithmetic for every `rng` of the solve. With the
+canonical metric and the Cayley transform, `Ambient` computes the same matrices without a section.
+
+### Convergence on a manifold
+
+[Global convergence](@ref) carries over with a bound ``\beta`` on the Riemannian Hessian and on the second
+derivative of ``f \circ R_Y`` in the ball of radius ``\Delta_{\max}`` of every tangent space. Both are needed
+with `Ambient(; metric = EuclideanMetric())`, where the two can differ at ``\Xi = 0``. The Stiefel manifold
+and the Grassmann manifold are compact, so for a twice continuously differentiable ``f`` a finite
+`max_radius` gives such a bound. In a tree with array leaves those leaves also need the condition on the
+sublevel set. The theorems of Absil, Baker and Gallivan [absil2007trust](@cite) are stated on a Riemannian
+manifold and assume a finite bound of the radius too. The default `max_radius = Inf` does not meet this
+condition.
 
 ## Reference
 

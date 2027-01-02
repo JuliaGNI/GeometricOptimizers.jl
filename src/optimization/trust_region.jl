@@ -2,26 +2,40 @@
 # inside a ball, accepted by the ratio of the actual to the predicted decrease of the objective.
 
 @doc raw"""
-    RiemannianTrustRegion(; radius = 1, max_radius = Inf, inner_iterations = nothing)
+    RiemannianTrustRegion(; radius = 1, max_radius = Inf, inner_iterations = nothing,
+        representation = nothing)
 
 The trust-region method with truncated conjugate gradients [steihaug1983conjugate, absil2007trust](@cite)
-for a solve of an [`OptimizationProblem`](@ref) on a plain `AbstractArray`, on the host or on a device.
+for a solve of an [`OptimizationProblem`](@ref) on a plain `AbstractArray`, a [`StiefelManifold`](@ref), a
+[`GrassmannManifold`](@ref) or a [`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them, on the
+host or on a device.
 
 Each step minimises the quadratic model ``m(\eta) = \nabla{}f(x)^T\eta + \frac12\eta^T\nabla^2f(x)\eta``
 approximately over ``\|\eta\| \leq \Delta`` and moves to ``x + \eta`` where the objective decreases by more
-than a tenth of ``-m(\eta)``. Otherwise it shortens ``\Delta`` and tries again. The manual page
-[The Trust Region](@ref) has the derivations and the conditions of convergence.
+than a tenth of ``-m(\eta)``. Otherwise it shortens ``\Delta`` and tries again. On a manifold ``\eta`` is a
+tangent vector, the products are those of the metric with the Riemannian gradient and Hessian, and the step
+moves to the retraction of ``\eta``. A tree has one ``\Delta`` and one inner iteration for all its leaves.
+The manual page [The Trust Region](@ref) has the derivations and the conditions of convergence.
 
 # Options
 
 - `radius`: the radius ``\Delta`` at the start of a solve, positive and finite, also in the element type of
   the iterate. It is a length in the space of `x`, so a problem whose unknowns are far from the scale 1 needs
   another one than the default.
-- `max_radius`: the upper bound of ``\Delta``, at least `radius`. It can be `Inf`.
+- `max_radius`: the upper bound of ``\Delta``, at least `radius`. It can be `Inf`. The theorems of
+  convergence need a finite one, also on a manifold.
 - `inner_iterations`: the cap on the products of one inner iteration, at least 1. With `nothing` the cap is
-  the number of entries of `x`, which also bounds a larger value.
+  the number of entries of `x`, over all leaves of a tree, which also bounds a larger value.
+- `representation`: [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), the form of
+  a tangent vector on a manifold. `nothing` is `Lift()`. The `transport` of `Ambient` is not read. With
+  `Ambient(; metric = EuclideanMetric())` the retraction is of first order, and the model is exact to second
+  order only at a stationary point.
 
 Any other value, and a `Bool`, raises an `ArgumentError`.
+
+The iterates do not depend on the section that `Lift` completes a manifold point with, and so not on the
+`rng` of the solve, up to rounding. With the canonical metric and [`Cayley`](@ref), `Lift` and `Ambient` give
+the same iterates.
 
 # The Hessian-vector product
 
@@ -30,6 +44,10 @@ The method reads the Hessian through products alone. They come from the keyword 
 ``(\nabla{}f(x + hd) - \nabla{}f(x))/h`` with ``\|d\| = 1`` and ``h = \sqrt\varepsilon(1 + \|x\|)``. A
 difference costs one gradient, and one value more where `value_and_gradient` is the only gradient. The
 keyword `hessian` is ignored, and no Hessian is assembled.
+
+On a manifold `hvp` writes the derivative of the *Euclidean* gradient along a tangent matrix, and a
+difference runs along the retraction. The method adds the curvature term of the metric to both, so `hvp` does
+not hold it. ``\|x\|`` is the Frobenius norm over all leaves.
 
 The method assumes that the product is symmetric, ``u^T\nabla^2f(x)v = v^T\nabla^2f(x)u``, and does not test
 it. [`GeometricOptimizers.check_hvp`](@ref) tests an `hvp` and its symmetry.
@@ -48,17 +66,17 @@ value or evaluated gradient at the last one is not finite, and with [`GeometricO
 where they are. Only ``\Delta`` passes from one step to the next:
 [`GeometricOptimizers.step!!`](@ref)`(solver, p)` keeps it, and a new solve starts from `radius`.
 
-A [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
-[`NeuralNetworkParameters.NetworkParameters`](@extref) tree raise an `ArgumentError`, and so do an
-[`Optimizer`](@ref) and the training loop [`TrainingOptimizer`](@ref)`(prob, x₀, method, p)` with this method.
+An [`Optimizer`](@ref) and the training loop [`TrainingOptimizer`](@ref)`(prob, x₀, method, p)` raise an
+`ArgumentError` with this method.
 """
-struct RiemannianTrustRegion{T <: AbstractFloat, I <: Union{Nothing, Int}} <:
-       OptimizerMethod
+struct RiemannianTrustRegion{T <: AbstractFloat, I <: Union{Nothing, Int},
+    R <: Union{Nothing, Representation}} <: OptimizerMethod
     radius::T
     max_radius::T
     inner_iterations::I
-    function RiemannianTrustRegion{T}(
-            radius, max_radius, inner_iterations) where {T <: AbstractFloat}
+    representation::R
+    function RiemannianTrustRegion{T}(radius, max_radius, inner_iterations,
+            representation = nothing) where {T <: AbstractFloat}
         isconcretetype(T) || throw(ArgumentError(
             "the element type of `RiemannianTrustRegion` is a concrete `AbstractFloat`, not $T"))
         for (name, value) in (("radius", radius), ("max_radius", max_radius))
@@ -78,16 +96,17 @@ struct RiemannianTrustRegion{T <: AbstractFloat, I <: Union{Nothing, Int}} <:
             throw(ArgumentError(
                 "`inner_iterations` of a `RiemannianTrustRegion` is `nothing` or an integer of at " *
                 "least 1, got $(repr(inner_iterations))"))
+        _check_core_representation(representation)
         cap = inner_iterations === nothing ? nothing :
               Int(min(inner_iterations, typemax(Int)))
-        new{T, typeof(cap)}(Δ, Δmax, cap)
+        new{T, typeof(cap), typeof(representation)}(Δ, Δmax, cap, representation)
     end
 end
 function RiemannianTrustRegion(;
-        radius = 1, max_radius = Inf, inner_iterations = nothing)
+        radius = 1, max_radius = Inf, inner_iterations = nothing, representation = nothing)
     T = radius isa Real && max_radius isa Real ?
         typeof(float(one(promote_type(typeof(radius), typeof(max_radius))))) : Float64
-    RiemannianTrustRegion{T}(radius, max_radius, inner_iterations)
+    RiemannianTrustRegion{T}(radius, max_radius, inner_iterations, representation)
 end
 
 function change_precision(::Type, ::RiemannianTrustRegion)
@@ -97,37 +116,158 @@ function change_precision(::Type, ::RiemannianTrustRegion)
 end
 
 function core_method(::Type{T}, method::RiemannianTrustRegion) where {T}
-    RiemannianTrustRegion{T}(method.radius, method.max_radius, method.inner_iterations)
+    RiemannianTrustRegion{T}(method.radius, method.max_radius, method.inner_iterations,
+        _method_representation(method))
 end
 
-function _check_method_start(::RiemannianTrustRegion, x₀)
-    x₀ isa AbstractArray && !(x₀ isa Manifold) || throw(ArgumentError(
-        "`RiemannianTrustRegion` optimizes a plain `AbstractArray`, not a " *
-        "$(nameof(typeof(x₀)))"))
-    nothing
+function _method_representation(method::RiemannianTrustRegion)
+    _representation(method.representation)
+end
+
+# The curvature term of the product is that of the Stiefel and the Grassmann manifold.
+function _check_section_method(::RiemannianTrustRegion, name)
+    throw(ArgumentError(
+        "`RiemannianTrustRegion` does not run on `$name`; use `GradientMethod`, `MomentumMethod`, " *
+        "`Adam` or `ScalarMomentAdam`"))
 end
 
 """
     TrustRegionState
 
 The state of [`RiemannianTrustRegion`](@ref) on the solve core. Only `radius` passes from one step to the
-next. The residual `r` of the inner iteration, its unit direction `d` and the product `Hd` are scratch.
+next; the other fields are scratch. They are the residual `r` of the inner iteration, its unit direction `d`
+and the product `Hd` in the representation of the method, the direction `Ξ` and the product `D` as plain
+arrays, and the matrices `small` of the curvature term. `Ξ` and `D` are `nothing` on a plain array, whose
+representation is the array itself.
 """
-mutable struct TrustRegionState{T <: AbstractFloat, V}
+mutable struct TrustRegionState{T <: AbstractFloat, V, A, S}
     radius::T
     const r::V
     const d::V
     const Hd::V
+    const Ξ::A
+    const D::A
+    const small::S
 end
 
-function init_method_state(
-        method::RiemannianTrustRegion, geo::EuclideanGeometry, pt)
-    TrustRegionState(method.radius, (zero_vector(geo, pt) for _ in 1:3)...)
+function init_method_state(method::RiemannianTrustRegion, geo, pt)
+    r, d, Hd = (zero_vector(geo, pt) for _ in 1:3)
+    x = _point_view(geo, pt)
+    TrustRegionState(method.radius, r, d, Hd, _ambient_scratch(geo, x),
+        _ambient_scratch(geo, x), _curvature_scratch(geo))
 end
+
+_ambient_scratch(::EuclideanGeometry, x) = nothing
+_ambient_scratch(geo, x) = _euclidean_gradient(geo, x)
 
 function reset_method!!(state, method::RiemannianTrustRegion)
     state.method_state.radius = method.radius
     state
+end
+
+# A saved state holds the radius alone: no step reads the scratch of an earlier one.
+function _alloc_method_state_like(ms::TrustRegionState)
+    TrustRegionState(ms.radius, ms.r, ms.d, ms.Hd, ms.Ξ, ms.D, ms.small)
+end
+function _copy_method_state!!(dest::TrustRegionState, src::TrustRegionState)
+    dest.radius = src.radius
+    dest
+end
+
+## The Hessian-vector product
+
+# Write the tangent vector `ξ` at `pt` as a plain array into `Ξ`, leaf by leaf.
+_to_ambient!!(Ξ, ::Union{EuclideanGeometry, AmbientGeometry}, pt, ξ) = copyto!(Ξ, ξ)
+function _to_ambient!!(Ξ, geo::LiftGeometry{MT, T}, pt, ξ) where {MT, T}
+    if MT <: StiefelManifold
+        mul!(Ξ, pt.Y.A, _dense_skew!(geo.S, ξ.D.A, geo.ws.unit))
+    else
+        fill!(Ξ, zero(T))
+    end
+    isempty(ξ.D.B) || mul!(Ξ, pt.λ, ξ.D.B, one(T), one(T))
+    Ξ
+end
+function _to_ambient!!(Ξ, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt, ξ) where {K}
+    _tree_foreach(
+        _to_ambient!!, Val(K), _check_tree_container(Val(K), Ξ), geo.leaves, pt, ξ)
+    Ξ
+end
+
+# `D = (g₊ − g)/h` at each leaf.
+_difference!!(D, geo, g₊, g, h) = (D .= (g₊ .- g) ./ h)
+function _difference!!(D, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, g₊, g, h) where {K}
+    _tree_foreach((Dᵢ, gᵢ, aᵢ, bᵢ) -> _difference!!(Dᵢ, gᵢ, aᵢ, bᵢ, h), Val(K),
+        _check_tree_container(Val(K), D), geo.leaves, _check_tree_container(Val(K), g₊),
+        _check_tree_container(Val(K), g))
+    D
+end
+
+# Three `n × n` matrices for each manifold leaf.
+_curvature_scratch(::EuclideanGeometry) = nothing
+function _curvature_scratch(geo::Union{LiftGeometry, AmbientGeometry})
+    (similar(geo.S), similar(geo.S), similar(geo.S))
+end
+function _curvature_scratch(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
+    _tree_map(_curvature_scratch, Val(K), geo.leaves)
+end
+
+@doc raw"""
+    add_curvature!!(D, geo, x, Ξ, G, small)
+
+Add the curvature term of the metric of `geo` to `D`, the derivative of the Euclidean gradient along the
+tangent matrix `Ξ` at `x`. `gradient_rep!!` maps the sum to the product of the Riemannian Hessian with `Ξ`.
+`G` is the Euclidean gradient at `x`, and `small` comes from `_curvature_scratch`.
+
+With ``P = I - YY^T/2`` the term is ``\frac12(W^TG + P(G\Xi^T - \Xi{}G^T)Y)``, ``W = P\Xi{}Y^T - Y\Xi^TP``,
+for the canonical metric of a Stiefel point, and ``-\Xi\,\mathrm{sym}(Y^TG)`` for the Euclidean metric and on
+the Grassmann manifold. Only ``n \times n`` matrices occur. An array leaf has no term.
+"""
+add_curvature!!(D, ::EuclideanGeometry, x, Ξ, G, small) = D
+function add_curvature!!(
+        D, geo::Union{LiftGeometry{MT, T}, AmbientGeometry{MT, T}}, Y, Ξ, G,
+        small) where {MT, T}
+    YᵀΞ, YᵀG, S = small
+    mul!(YᵀG, Y.A', G)
+    half = one(T) / 2
+    if MT <: GrassmannManifold || _metric(geo) isa EuclideanMetric
+        S .= YᵀG .+ YᵀG'
+        mul!(D, Ξ, S, -half, one(T))
+        return D
+    end
+    mul!(YᵀΞ, Y.A', Ξ)
+    # `(WᵀG + PK)/2` with `K = −G YᵀΞ − Ξ GᵀY` and `PK = K − Y(YᵀK)/2`:
+    # `Y(ΞᵀG + YᵀΞ YᵀG + (YᵀG YᵀΞ + YᵀΞ GᵀY)/2)/2 − Ξ(YᵀG + GᵀY)/2 − G(YᵀΞ)/2`.
+    mul!(S, Ξ', G)
+    mul!(S, YᵀΞ, YᵀG, one(T), one(T))
+    mul!(S, YᵀG, YᵀΞ, half, one(T))
+    mul!(S, YᵀΞ, YᵀG', half, one(T))
+    mul!(D, Y.A, S, half, one(T))
+    S .= YᵀG .+ YᵀG'
+    mul!(D, Ξ, S, -half, one(T))
+    mul!(D, G, YᵀΞ, -half, one(T))
+end
+function add_curvature!!(
+        D, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x, Ξ, G, small) where {K}
+    _tree_foreach(add_curvature!!, Val(K), _check_tree_container(Val(K), D), geo.leaves,
+        _check_tree_container(Val(K), x), _check_tree_container(Val(K), Ξ),
+        _check_tree_container(Val(K), G), small)
+    D
+end
+
+# The Frobenius norm and the number of entries of a point or of a tree of arrays, over all leaves.
+_frobenius_norm(geo, x) = _geo_eltype(geo)(norm(_storage(x)))
+function _frobenius_norm(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
+    _tree_fold((a, b) -> T(hypot(a, b)), zero(T), _frobenius_norm, Val(K), geo.leaves,
+        _check_tree_container(Val(K), x))
+end
+_entries(geo, x) = length(x)
+function _entries(geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x) where {K}
+    _tree_fold(+, 0, _entries, Val(K), geo.leaves, _check_tree_container(Val(K), x))
+end
+
+# The step of the difference of two gradients along a direction of norm 1.
+function _difference_step(state)
+    sqrt(eps(typeof(state.f))) * (1 + _frobenius_norm(state.geo, state.x))
 end
 
 # The step needs products of the Hessian, and with them the problem and the parameters, which only
@@ -137,22 +277,29 @@ direction!!(state, ::RiemannianTrustRegion) = state
 """
     product_at!!(Hv, state, prob, v, p)
 
-Write the product of the Hessian at the iterate of `state` with the vector `v` of norm 1 into `Hv`: by the
-`hvp` of `prob`, or by a difference of gradients where it has none. The difference overwrites the trial point
-and the gradient of a trial, so `clear_trials!!(state)` follows before the next trial.
+Write the product of the Riemannian Hessian at the iterate of `state` with the tangent vector `v` of norm 1
+into `Hv`, and return `Hv`. The derivative of the Euclidean gradient along `v` comes from the `hvp` of
+`prob`, or from a difference of gradients along the retraction where it has none, and
+[`GeometricOptimizers.add_curvature!!`](@ref) completes it. The difference overwrites the trial point and the
+gradient of a trial, so `clear_trials!!(state)` follows before the next trial.
 """
 function product_at!!(Hv, state, prob, v, p)
     state.hvp_calls += 1
+    (; geo, pt, x, g) = state
+    (; Ξ, D, small) = state.method_state
+    # on a plain array `v` and `Hv` are the arrays of the problem
+    D = D === nothing ? Hv : D
+    Ξ = Ξ === nothing ? v : _to_ambient!!(Ξ, geo, pt, v)
     if prob.hvp === nothing
-        h = sqrt(eps(typeof(state.f))) * (1 + norm(state.x))
-        retract!!(state.y, state.geo, state.pt, v, h)
-        g = state.last.g
-        gradient_at!!(g, state, prob, state.y_x, p)
-        Hv .= (g .- state.g) ./ h
+        h = _difference_step(state)
+        retract!!(state.y, geo, pt, v, h)
+        g₊ = state.last.g
+        gradient_at!!(g₊, state, prob, state.y_x, p)
+        _difference!!(D, geo, g₊, g, h)
     else
-        prob.hvp(Hv, state.x, v, p)
+        prob.hvp(D, x, Ξ, p)
     end
-    Hv
+    gradient_rep!!(Hv, geo, pt, add_curvature!!(D, geo, x, Ξ, g, small))
 end
 
 # The trials of one step. Each refusal divides the radius by at least 4, so the last one is below the
@@ -225,6 +372,18 @@ function _trust_region_step!!(state, method, prob, p)
     code
 end
 
+# Remove the normal part of the matrix `ξ` at each `Ambient` leaf. The gradient and the products hold one of
+# the size of their rounding error. The inner iteration shortens the residual and not its normal part, which
+# would then grow to the size of the unit direction. The coordinates of `Lift` have no normal part.
+_project_tangent!!(ξ, ::Union{EuclideanGeometry, LiftGeometry}, pt) = ξ
+function _project_tangent!!(ξ, geo::AmbientGeometry, pt)
+    _transport!(ξ, pt, pt, ξ, ξ, ProjectionTransport(), geo.ws)
+end
+function _project_tangent!!(ξ, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, pt) where {K}
+    _tree_foreach(_project_tangent!!, Val(K), ξ, geo.leaves, pt)
+    ξ
+end
+
 # Conjugate gradients on the model from `ξ = 0`, which stop at the residual `target` or at the boundary of
 # the trust region. They write the step into `state.ξ` and its residual `g + Hξ` into `r`, and return whether
 # all products were finite, the length of the step and whether it ends on the boundary. The direction `d` is
@@ -238,10 +397,13 @@ function _truncated_cg!!(state, method, prob, p)
     target = gnorm * min(one(gnorm) / 10, state.measure / state.reference)
     _zero_tangent!!(ξ, geo)
     gradient_rep!!(r, geo, pt, state.g)
-    d .= .-r ./ gnorm
+    _project_tangent!!(r, geo, pt)
+    copy!!(d, geo, r)
+    # a division, because the inverse of a subnormal norm overflows
+    _neg_div_tangent!!(d, geo, gnorm)
     rnorm = dnorm = gnorm
     steplength = zero(gnorm)
-    for _ in 1:min(something(method.inner_iterations, typemax(Int)), length(state.x))
+    for _ in 1:min(something(method.inner_iterations, typemax(Int)), _entries(geo, state.x))
         product_at!!(Hd, state, prob, d, p)
         κ = inner(geo, pt, d, Hd)
         isfinite(κ) || return (false, steplength, false)
@@ -255,12 +417,13 @@ function _truncated_cg!!(state, method, prob, p)
         end
         axpby!!(ξ, geo, α, d, one(α))
         axpby!!(r, geo, α, Hd, one(α))
+        _project_tangent!!(r, geo, pt)
         steplength = riemannian_norm(geo, pt, ξ)
         rnorm₊ = riemannian_norm(geo, pt, r)
         rnorm₊ ≤ target && break
         axpby!!(d, geo, -one(α), r, (rnorm₊ / rnorm)^2 * dnorm)
         dnorm = riemannian_norm(geo, pt, d)
-        d ./= dnorm
+        _neg_div_tangent!!(d, geo, -dnorm)
         rnorm = rnorm₊
     end
     (true, steplength, false)

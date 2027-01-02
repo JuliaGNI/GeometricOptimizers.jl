@@ -193,6 +193,7 @@ These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree
 
 - [`AdamWithEuclideanDecay`](@ref) and [`FactoredStiefelAdam`](@ref);
 - [`Newton`](@ref), which takes vectors only and refuses every manifold;
+- [`RiemannianTrustRegion`](@ref), whose curvature term is that of the other two manifolds;
 - `Ambient`, and `Geodesic(ProjectedSkew())`, whose lift must be skew-symmetric;
 - `reorthonormalize_every > 0`, because there is no projection onto these manifolds;
 - an element type other than `Float16`, `Float32` and `Float64`;
@@ -889,11 +890,12 @@ SUCCESS::ReturnCode = 0x00
 
 ## The trust-region method
 
-[`RiemannianTrustRegion`](@ref)`(; radius = 1, max_radius = Inf, inner_iterations = nothing)` minimises a
-quadratic model inside a ball by conjugate gradients, and accepts a step by the ratio of the decrease of `f`
-to that of the model. It takes a plain `AbstractArray` of any shape, also on a device, holds no line search,
-and needs products of the Hessian with a vector in place of the matrix. [The Trust Region](@ref) has its
-options, its limits and its derivation.
+[`RiemannianTrustRegion`](@ref) minimises a quadratic model inside a ball by conjugate gradients, and accepts
+a step by the ratio of the decrease of `f` to that of the model. It takes a plain `AbstractArray` of any
+shape, a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them, also on a device. It holds no line
+search, and needs products of the Hessian with a vector in place of the matrix. [The Trust Region](@ref) has
+its options, its limits and its derivation.
 
 ## Manifold drift and periodic re-orthonormalisation
 

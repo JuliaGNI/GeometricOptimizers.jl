@@ -21,11 +21,15 @@ functions and an automatic-differentiation backend, and no array, parameter or c
   read, so `hessian` writes each entry there, also a zero: `H` holds other values before the call.
   Without `hessian`, `Newton` takes the Hessian of `AutoForwardDiff()`. A backend of `ADTypes` raises an
   `ArgumentError`. A method that needs no Hessian ignores `hessian`.
-- `hvp(Hv, x, v, p)` writes the product of the Hessian at `x` with `v` into `Hv`, for
-  [`RiemannianTrustRegion`](@ref). `Hv` and `v` are arrays like `x`, and `Hv` holds other values before
-  the call. Its return value is not read. Without `hvp`, the method takes differences of the gradient. A
-  backend of `ADTypes` raises an `ArgumentError`. Every other method ignores `hvp`.
-  [`GeometricOptimizers.check_hvp`](@ref) tests such a product.
+- `hvp(Hv, x, v, p)` writes the derivative of the Euclidean gradient at `x` along `v` into `Hv`, for
+  [`RiemannianTrustRegion`](@ref). On an array this is the product of the Hessian with `v`. `Hv` and `v`
+  have the form of the gradient `g`: arrays like `x`, plain matrices on a [`StiefelManifold`](@ref) or
+  [`GrassmannManifold`](@ref), where `v` is a tangent matrix, and trees of plain arrays on a
+  [`NeuralNetworkParameters.NetworkParameters`](@extref) tree. The method adds the curvature term of a
+  manifold, so `hvp` does not. `Hv` holds other values before the call, and the return value is not read.
+  Without `hvp`, the method takes differences of the gradient. A backend of `ADTypes` raises an
+  `ArgumentError`. Every other method ignores `hvp`. [`GeometricOptimizers.check_hvp`](@ref) tests such a
+  product.
 
 With neither `gradient` nor `value_and_gradient` the gradient comes from `AutoForwardDiff()`, which
 supports starts on the host: arrays, and points of a [`StiefelManifold`](@ref), a
