@@ -309,6 +309,10 @@ export ParameterLeastSquaresProblem, HeldOutStopping
 public OptimizationOptions, OptimizationStatus, OptimizationSolver, step!!
 public ParameterLeastSquaresSolver, reset!
 public ReturnCode, SUCCESS, STALLED, MAXITERS, NONFINITE, LINESEARCH_FAILED
+# The proximal gradient method, its nonsmooth terms, and the functions that a term of a caller extends.
+export ProximalGradient
+public ProximalTerm, RowNormSum, AbsoluteSum
+public term_value, prox!, prox_jacobian!, is_rotation_invariant
 include("optimization/problem.jl")
 include("optimization/options.jl")
 include("optimization/linefunction.jl")
@@ -317,6 +321,7 @@ include("optimization/first_order.jl")
 include("optimization/quasi_newton.jl")
 include("optimization/newton.jl")
 include("optimization/solver.jl")
+include("optimization/proximal_gradient.jl")
 include("optimization/heldout.jl")
 include("optimization/least_squares.jl")
 

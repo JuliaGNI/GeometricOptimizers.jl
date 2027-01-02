@@ -73,6 +73,7 @@ const TESTS = [
         "Core: quasi-Newton methods   " => "optimization/quasi_newton.jl",
         "Core: Newton                 " => "optimization/newton.jl",
         "Core: solver                 " => "optimization/solver.jl",
+        "Core: proximal gradient      " => "optimization/proximal_gradient.jl",
         "Core: known issues           " => "optimization/known_issues.jl",
         "Core: held-out stopping      " => "optimization/heldout.jl",
         "Core: schedules              " => "optimization/schedules.jl",
