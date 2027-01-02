@@ -223,22 +223,21 @@ function add_curvature!!(
     mul!(YᵀG, Y.A', G)
     half = one(T) / 2
     if MT <: GrassmannManifold || _metric(geo) isa EuclideanMetric
-        mul!(D, Ξ, YᵀG, -half, one(T))
-        mul!(D, Ξ, YᵀG', -half, one(T))
+        S .= YᵀG .+ YᵀG'
+        mul!(D, Ξ, S, -half, one(T))
         return D
     end
     mul!(YᵀΞ, Y.A', Ξ)
-    # `WᵀG/2 = (Y(ΞᵀG + YᵀΞ YᵀG) − Ξ YᵀG)/2`
+    # `(WᵀG + PK)/2` with `K = −G YᵀΞ − Ξ GᵀY` and `PK = K − Y(YᵀK)/2`:
+    # `Y(ΞᵀG + YᵀΞ YᵀG + (YᵀG YᵀΞ + YᵀΞ GᵀY)/2)/2 − Ξ(YᵀG + GᵀY)/2 − G(YᵀΞ)/2`.
     mul!(S, Ξ', G)
     mul!(S, YᵀΞ, YᵀG, one(T), one(T))
+    mul!(S, YᵀG, YᵀΞ, half, one(T))
+    mul!(S, YᵀΞ, YᵀG', half, one(T))
     mul!(D, Y.A, S, half, one(T))
-    mul!(D, Ξ, YᵀG, -half, one(T))
-    # `PK/2` with `K = (GΞᵀ − ΞGᵀ)Y = −G YᵀΞ − Ξ GᵀY` and `PK = K − Y(YᵀK)/2`
+    S .= YᵀG .+ YᵀG'
+    mul!(D, Ξ, S, -half, one(T))
     mul!(D, G, YᵀΞ, -half, one(T))
-    mul!(D, Ξ, YᵀG', -half, one(T))
-    mul!(S, YᵀG, YᵀΞ)
-    mul!(S, YᵀΞ, YᵀG', one(T), one(T))
-    mul!(D, Y.A, S, half / 2, one(T))
 end
 function add_curvature!!(
         D, geo::TreeGeometry{<:Any, <:NamedTuple{K}}, x, Ξ, G, small) where {K}
