@@ -42,9 +42,10 @@ of `x`.
 
 With `SUCCESS`, `STALLED`, `MAXITERS` or `NONFINITE`. Where a product of a step or the gradient at an accepted
 trial is not finite, the solve ends with [`GeometricOptimizers.NONFINITE`](@ref); a solve whose start meets
-the gradient test takes no step and ends with [`GeometricOptimizers.SUCCESS`](@ref). A step whose 50 trials
-are all refused ends the solve with `NONFINITE` where the value at the last one is not finite, and with
-[`GeometricOptimizers.STALLED`](@ref) where it is. Only ``\Delta`` passes from one step to the next:
+the gradient test takes no step and ends with [`GeometricOptimizers.SUCCESS`](@ref). A step whose trials are
+all refused (at most 50, or fewer where the radius underflows to 0) ends the solve with `NONFINITE` where the
+value or evaluated gradient at the last one is not finite, and with [`GeometricOptimizers.STALLED`](@ref)
+where they are. Only ``\Delta`` passes from one step to the next:
 [`GeometricOptimizers.step!!`](@ref)`(solver, p)` keeps it, and a new solve starts from `radius`.
 
 A [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
@@ -163,8 +164,9 @@ const TRUST_REGION_TRIALS = 50
 
 Take one step of the trust region: minimise the model inside the radius, compare the decrease of the
 objective with that of the model, and repeat with a shorter radius where the trial is refused. Returns
-`NONFINITE` where a product or the gradient at an accepted trial is not finite, and after 50 refused trials
-`NONFINITE` or `STALLED`. A step that returns one of these codes leaves the radius as it was. Where a function
+`NONFINITE` where a product or the gradient at an accepted trial is not finite, and when all trials are refused
+(at most 50, or fewer where the radius underflows to 0) `NONFINITE` or `STALLED`. A step that returns one of
+these codes leaves the radius as it was. Where a function
 of the problem throws, the iterate stays, and the radius keeps the changes of the trials before the throw,
 until a new solve.
 
@@ -190,6 +192,7 @@ function _trust_region_step!!(state, method, prob, p)
     line = ObjectiveLine(state, prob, p)
     code = STALLED
     for _ in 1:TRUST_REGION_TRIALS
+        ms.radius > 0 || break
         finite, steplength, on_boundary = _truncated_cg!!(state, method, prob, p)
         finite || return NONFINITE
         clear_trials!!(state)
@@ -199,22 +202,25 @@ function _trust_region_step!!(state, method, prob, p)
         φ′₀ = slope(geo, pt, state.ξ, zero(f), pt, g)
         # `−⟨g + r, ξ⟩/2` with the residual `r = g + Hξ`
         predicted = -(φ′₀ + inner(geo, pt, ms.r, state.ξ)) / 2
-        actual = if !isfinite(f₊)
+        finite_trial = isfinite(f₊)
+        actual = if !finite_trial
             oftype(f, NaN)
         elseif abs(f₊ - f) ≤ 4 * eps(typeof(f)) * abs(f)
-            -(φ′₀ + GeometricSolvers.φ′(line, α)) / 2
+            φ′₁ = GeometricSolvers.φ′(line, α)
+            finite_trial = isfinite(φ′₁)
+            -(φ′₀ + φ′₁) / 2
         else
             f - f₊
         end
-        ρ = actual / predicted
+        ρ = predicted > 0 ? actual / predicted : oftype(f, NaN)
         # `NaN` shortens the radius and refuses the trial
         if !(ρ ≥ 1 // 4)
             ms.radius = steplength / 4
         elseif ρ > 3 // 4 && on_boundary
-            ms.radius = min(2 * ms.radius, method.max_radius)
+            ms.radius = min(2 * ms.radius, method.max_radius, floatmax(typeof(ms.radius)))
         end
         ρ > 1 // 10 && return take_step!!(state, method, prob, p, α, f₊)
-        code = isfinite(f₊) ? STALLED : NONFINITE
+        code = finite_trial ? STALLED : NONFINITE
     end
     code
 end
@@ -230,8 +236,7 @@ function _truncated_cg!!(state, method, prob, p)
     target = gnorm * min(one(gnorm) / 10, state.measure / state.reference)
     _zero_tangent!!(ξ, geo)
     gradient_rep!!(r, geo, pt, state.g)
-    copy!!(d, geo, r)
-    scale!!(d, geo, -inv(gnorm))
+    d .= .-r ./ gnorm
     rnorm = dnorm = gnorm
     steplength = zero(gnorm)
     for _ in 1:min(something(method.inner_iterations, typemax(Int)), length(state.x))
@@ -253,7 +258,7 @@ function _truncated_cg!!(state, method, prob, p)
         rnorm₊ ≤ target && break
         axpby!!(d, geo, -one(α), r, (rnorm₊ / rnorm)^2 * dnorm)
         dnorm = riemannian_norm(geo, pt, d)
-        scale!!(d, geo, inv(dnorm))
+        d ./= dnorm
         rnorm = rnorm₊
     end
     (true, steplength, false)
