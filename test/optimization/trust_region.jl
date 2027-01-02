@@ -957,6 +957,32 @@ end
     @test status.g_calls ≤ status.f_calls
 end
 
+@testset "Subnormal gradients on manifolds and a tree, $T" for T in REAL_ELTYPES
+    # the inverse of the norms of the gradient and of the later directions overflows at the scale `s`, and the
+    # first step is that of the scale 1
+    A = Diagonal(T[1, 2, 4])
+    sphere = OptimizationProblem((Y, s) -> s * sum(Y.A .* (A * Y.A)) / 2;
+        gradient = (g, Y, s) -> (g .= s .* (A * Y.A); nothing),
+        hvp = (Hv, Y, v, s) -> (Hv .= s .* (A * v); nothing))
+    tree = OptimizationProblem((x, s) -> s * (x.a[1]^2 / 2 + 2 * x.b[1]^2);
+        gradient = (g, x, s) -> (g.a .= s .* x.a; g.b .= 4 * s .* x.b; nothing),
+        hvp = (Hv, x, v, s) -> (Hv.a .= s .* v.a; Hv.b .= 4 * s .* v.b; nothing))
+    Y = reshape(normalize(T[4, 1, 1]), 3, 1)
+    flat(x) = x.A
+    flat(x::NetworkParameters) = [x.a; x.b]
+    cases = Any[(sphere, M(Y), representation) for M in (StiefelManifold, GrassmannManifold)
+                for representation in (Lift(), Ambient())]
+    push!(cases, (tree, NetworkParameters((a = T[1], b = T[1])), Lift()))
+    for (prob, x₀, representation) in cases
+        x, x₁ = map((floatmin(T) / 16, one(T))) do s
+            solver, status = steps(prob, x₀, TR(; radius = 10, representation), s)
+            @test status.iterations == 1 && status.hvp_calls == 2
+            flat(solver.state.x)
+        end
+        @test x isa Array{T} && norm(x - x₁) ≤ sqrt(eps(T))
+    end
+end
+
 @testset "A square point, $T" for T in REAL_ELTYPES
     # the section has no column, and a tangent vector no horizontal part
     Y₀ = rand(Xoshiro(3), StiefelManifold{T}, 3, 3)

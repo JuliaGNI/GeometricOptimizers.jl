@@ -235,6 +235,25 @@ function _draw_tangent(x, rng::AbstractRNG)
     zero(_storage(x))
 end
 
+# An internal point at `x`, leaf by leaf. Where a point was made from the first numbers of `rng`, a draw of its
+# section repeats columns of them, which lie in the span of the point. At a point with a drift the section
+# then keeps a part in the span, and the curve along a lift is not tangent to the manifold. Such a section is
+# drawn again. A draw takes at least one column of numbers, so at most `n` draws repeat those of the point.
+function _draw_point(geo, x, rng::AbstractRNG)
+    _leafwise(geo, x) do leaf_geo, a
+        pt = point(leaf_geo, a, rng)
+        for _ in 0:size(a, 2)
+            defect = _section_defect(pt)
+            defect > _geometric_tolerance(typeof(defect)) || break
+            pt = point(leaf_geo, a, rng)
+        end
+        pt
+    end
+end
+
+_section_defect(pt::AbstractArray{T}) where {T} = zero(T)
+_section_defect(pt::GlobalSection) = norm(pt.Y.A' * pt.λ)
+
 _tangency_defect(x::AbstractArray, Z) = zero(eltype(Z))
 _tangency_defect(Y::StiefelManifold, Z) = (YᵀZ = Y.A' * Z; norm(YᵀZ + YᵀZ'))
 _tangency_defect(Y::GrassmannManifold, Z) = norm(Y.A' * Z)
@@ -617,11 +636,11 @@ function check_hvp(
     check_start(prob, x)
     accuracy = _check_rtol(_leaf_eltype(x), rtol)
     geo = geometry(x, representation)
-    pt = point(geo, x, rng)
+    pt = _draw_point(geo, x, rng)
     x₀ = _point_view(geo, pt)
     _check_on_manifold(geo, pt, x₀)
-    dv = _direction(geo, pt, x₀, v, rng)
-    dw = _direction(geo, pt, x₀, w, rng)
+    dv = _tangent_direction(geo, pt, x₀, v, rng)
+    dw = _tangent_direction(geo, pt, x₀, w, rng)
     ξ = _leafwise(_represent, geo, pt, x₀, dv)
 
     Hv, Hw = _nan_gradient(geo, x₀), _nan_gradient(geo, x₀)
@@ -648,6 +667,14 @@ function check_hvp(
     floors = _rounding_floor(geo, Hv, G, dv), _rounding_floor(geo, Hw, G, dw)
     Zv, Zw = _tangent_product(geo, x₀, dv, G, Hv), _tangent_product(geo, x₀, dw, G, Hw)
     HVPCheck(product, _hvp_symmetry(geo, Zv, dv, Zw, dw, floors...))
+end
+
+# A direction for `hvp`. At a point with a drift `_direction` leaves a normal part of the size of the drift,
+# which is not small beside a direction from a draw that was almost normal. The curve of the check does not
+# hold that part, and a second projection takes it from the direction that `hvp` gets.
+function _tangent_direction(geo, pt, x, direction, rng::AbstractRNG)
+    Ξ = _direction(geo, pt, x, direction, rng)
+    _leafwise((_, a, B) -> _project(a, B), geo, x, Ξ)
 end
 
 # The leaves `Ξ` of a direction in the container of the iterate `x`.

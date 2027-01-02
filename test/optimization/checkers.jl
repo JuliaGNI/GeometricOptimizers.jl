@@ -3,7 +3,8 @@
 
 using GeometricOptimizers
 using GeometricOptimizers: Ambient, HVPCheck, Lift, OrderCheck, RetractionCheck, _direction,
-                           _leaf_size, check_gradient, check_hvp, check_retraction,
+                           _draw_point, _leaf_size, check_gradient, check_hvp,
+                           check_retraction,
                            geometry,
                            point, riemannian_norm
 using ADTypes: AutoForwardDiff
@@ -913,6 +914,44 @@ end
             rng = Xoshiro(7))
         @test wrong.symmetry > T(0.01)
     end
+end
+
+@testset "a point drawn with the seed of check_hvp, $T" for T in REAL_ELTYPES
+    # The first draws of the section repeat the numbers of the point and lie in its span, and the drift, half
+    # of the admitted one, leaves a section there. The section of a 5 × 4 point has one column, so its
+    # first four draws do. At a 2 × 1 point a random direction is almost normal for some seeds.
+    function drawn(M, rng, N = 6, n = 3)
+        Y = rand(rng, M{T}, N, n)
+        Y.A .*= 1 + cbrt(eps(T))^2 / (4 * sqrt(T(n)))
+        Y
+    end
+    constant = OptimizationProblem((Y, p) -> sum(abs2, Y.A) / 2;
+        gradient = (g, Y, p) -> (g .= Y.A; nothing),
+        hvp = (Hv, Y, v, p) -> (Hv .= v; nothing))
+    for M in (StiefelManifold, GrassmannManifold), representation in REPRESENTATIONS,
+        (N, n) in ((6, 3), (5, 4), (2, 1)), seed in 1:40
+        Y = drawn(M, Xoshiro(seed), N, n)
+        @test check_hvp(constant, Y; representation, rng = Xoshiro(seed)).passed
+    end
+    # the same where the product is not that of a constant
+    for M in (StiefelManifold, GrassmannManifold), seed in 1:20
+
+        Y, p = drawn(M, Xoshiro(seed)), trace_data(M, T)
+        @test check_hvp(TRACE, Y, p; rng = Xoshiro(seed)).passed
+    end
+    tree = OptimizationProblem((x, p) -> (sum(abs2, x.Y.A) + sum(abs2, x.W.A)) / 2;
+        gradient = (g, x, p) -> (g.Y .= x.Y.A; g.W .= x.W.A; nothing),
+        hvp = (Hv, x, v, p) -> (Hv.Y .= v.Y; Hv.W .= v.W; nothing))
+    for seed in 1:20
+        rng = Xoshiro(seed)
+        x = NetworkParameters((
+            Y = drawn(StiefelManifold, rng), W = drawn(GrassmannManifold, rng)))
+        @test check_hvp(tree, x; rng = Xoshiro(seed)).passed
+    end
+    # a section that is orthogonal to the point is kept
+    Y = drawn(StiefelManifold, Xoshiro(1))
+    geo = geometry(Y, Lift())
+    @test _draw_point(geo, Y, Xoshiro(101)).λ == point(geo, Y, Xoshiro(101)).λ
 end
 
 @testset "evaluations and parameters, $T" for T in REAL_ELTYPES
