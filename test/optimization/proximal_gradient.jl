@@ -11,6 +11,7 @@ using LinearAlgebra: Diagonal, I, Symmetric, diag, dot, eigen, eigvals, norm, qr
 using NeuralNetworkParameters: NetworkParameters
 using Test
 
+include("../helpers/allocations.jl")
 include("../helpers/eltypes.jl")
 
 ## Problems
@@ -429,6 +430,51 @@ GeometricOptimizers.term_value(::NaNTerm, x) = zero(eltype(x))
 GeometricOptimizers.prox!(P, ::NaNTerm, Z, t) = fill!(P, NaN)
 GeometricOptimizers.prox_jacobian!(W, ::NaNTerm, Z, t, D) = copyto!(W, D)
 
+# A bounded term whose proximal map clamps each entry to `[-bound, bound]`, used to test overflow
+# guards in `_solve_subproblem!` and `_solve_tangent_step!`.
+struct ClampedBoxTerm{T <: AbstractFloat} <: ProximalTerm
+    bound::T
+end
+GeometricOptimizers.term_value(::ClampedBoxTerm, x) = zero(eltype(x))
+function GeometricOptimizers.prox!(P, h::ClampedBoxTerm, Z, t)
+    P .= clamp.(Z, -h.bound, h.bound)
+    P
+end
+function GeometricOptimizers.prox_jacobian!(W, h::ClampedBoxTerm, Z, t, D)
+    W .= ifelse.(abs.(Z) .< h.bound, D, zero(eltype(W)))
+    W
+end
+
+@testset "An overflowing subproblem argument is rejected, $T" for T in REAL_ELTYPES
+    scale, t = T === Float32 ? (1.0f18, 8.0f20) : (1e155, 1e155)
+    prob = counted_problem(x -> scale * x[2], (g, x) -> (g[1] = 0; g[2] = scale))
+    for h in (AbsoluteSum(zero(T)), RowNormSum(one(T)))
+        x, status = solve(prob, circle(T), ProximalGradient(h; t))
+        @test status.code === SUCCESS
+        @test status.iterations > 0
+        @test isfinite(status.gnorm)
+        @test x.A ≈ T[0; -1;;] atol=sqrt(eps(T))
+    end
+    # even when `prox!` keeps `P` and the residual `E` finite, an infinite `norm(Z)` is rejected
+    solver = init(prob, circle(T), ProximalGradient(ClampedBoxTerm(T(0.5)); t))
+    ms = solver.state.method_state
+    GeometricOptimizers._tangent_projection!(ms.ws.H, ms.ws.E, solver.state.pt, T[0; scale;;])
+    @test !GeometricOptimizers._solve_subproblem!(
+        ms.V, ms.ws, solver.state.pt, solver.method.h, t)
+    @test isinf(norm(ms.ws.Z)) && isfinite(norm(ms.ws.E))
+end
+
+@testset "An overflowing stationarity measure is rejected, $T" for T in REAL_ELTYPES
+    t = T === Float32 ? 1.0f-40 : 1e-310
+    prob = counted_problem(x -> zero(T), (g, x) -> fill!(g, 0))
+    x, status = solve(prob, circle(T), ProximalGradient(ClampedBoxTerm(T(0.75)); t))
+    @test status.code === LINESEARCH_FAILED
+    @test status.iterations == 0
+    @test isnan(status.gnorm)
+    @test status.linesearch_failures == 1
+    @test x.A == circle(T).A
+end
+
 @testset "A subproblem without a solution, $T" for T in REAL_ELTYPES
     calls = Calls()
     solver = init(counted_problem(x -> x[1]^2 / 2, square_gradient!, calls), circle(T),
@@ -753,9 +799,18 @@ end
         @test value isa T
         @test value ≈ reference(big.(x)) rtol=4eps(T)
     end
-    for N in (5, 0)
-        @test term_value(h, zeros(T, N, 0)) === zero(T)
+    for (N, n) in ((5, 0), (0, 0), (0, 5))
+        @test term_value(h, zeros(T, N, n)) === zero(T)
     end
+end
+
+@testset "The value of a term allocates nothing, $(nameof(term)), $T" for T in REAL_ELTYPES,
+    term in (RowNormSum, AbsoluteSum)
+
+    h = term(one(T))
+    x = T[cos(i * j) for i in 1:200, j in 1:4]
+    @test min_allocated(term_value, h, x) == 0
+    @test min_allocated(collect, x) > 0
 end
 
 @testset "The generalised Jacobian of $(nameof(term)), $T" for T in REAL_ELTYPES,

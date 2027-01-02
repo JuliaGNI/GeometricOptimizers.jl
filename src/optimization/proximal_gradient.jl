@@ -100,10 +100,13 @@ end
 
 is_rotation_invariant(::RowNormSum) = true
 
-# `sum` of an array without `init` is pairwise, so its rounding error stays below the band of the acceptance
-# test for many rows. With `init` it adds the terms one after another, and without it `sum(norm, eachrow(x))`
+# `sum` over `axes(x, 1)` without `init` is pairwise and allocates nothing, so its rounding error stays below
+# the band of the acceptance test for many rows. `sum(norm, eachrow(x))` adds the terms sequentially and
 # throws for a matrix without rows.
-term_value(h::RowNormSum, x::AbstractMatrix) = h.γ * sum([norm(row) for row in eachrow(x)])
+function term_value(h::RowNormSum, x::AbstractMatrix)
+    isempty(axes(x, 1)) && return h.γ * zero(real(float(eltype(x))))
+    h.γ * sum(i -> norm(view(x, i, :)), axes(x, 1))
+end
 term_value(h::AbsoluteSum, x::AbstractMatrix) = h.γ * sum(abs, x)
 
 # The comparison with the threshold `τ` is false for `NaN`, so that a `NaN` stays in the result.
@@ -444,8 +447,10 @@ function _solve_subproblem!(V, ws, x, h, t::T) where {T}
     e = _residual!(V, ws, x, h, t, M)
     cap = 50 + 10 * length(M)
     for step in 0:cap
-        e ≤ 2 * eps(T) * sqrt(T(size(x, 2))) * max(one(T), norm(Z)) && return true
-        isfinite(e) && step < cap || return false
+        z_norm = norm(Z)
+        isfinite(e) && isfinite(z_norm) || return false
+        e ≤ 2 * eps(T) * sqrt(T(size(x, 2))) * max(one(T), z_norm) && return true
+        step < cap || return false
         ψ = _dual_value(ws, h, t, M)
         # the rounding error of `ψ`, which exceeds its decrease close to the solution
         band = 4 * eps(T) * (abs(ψ) + dot(Z, Z))
@@ -480,12 +485,15 @@ function _solve_tangent_step!(state, method, t, t_min)
     _tangent_projection!(ms.ws.H, ms.ws.E, pt, g)
     for _ in 0:60
         if _solve_subproblem!(ms.V, ms.ws, pt, method.h, t)
-            ms.t = t
-            ms.vnorm = norm(ms.V)
+            vnorm = norm(ms.V)
+            if isfinite(vnorm / t)
+                ms.t = t
+                ms.vnorm = vnorm
+            end
             break
         end
         t /= 2
-        t ≥ t_min || break
+        t > zero(t) && t ≥ t_min || break
     end
     state
 end
