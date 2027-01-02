@@ -540,14 +540,17 @@ end
         in_x, in_y = pair(c)
         a = init(in_x, x₀, TR(; radius); g_reltol = 0, preconditioner = P, gradient_norm)
         b = init(in_y, L' * x₀, TR(; radius); g_reltol = 0)
-        for _ in 1:(c == 1 ? 7 : 3)
+        # From radius 3 and 30 the gradient in `Float32` is at its rounding error after step 6, and
+        # rounding then decides whether step 7 is accepted.
+        steps = c == 0.3 ? 3 : gradient_norm === nothing ? 7 : 5
+        # a radius can be a quarter of the length of a step, with the rounding error of the step
+        rtol = gradient_norm === nothing ? 0 : 1024 * eps(T)
+        for _ in 1:steps
             s, t = step!!(a), step!!(b)
             x = L' \ b.state.x
             @test a.state.x isa Vector{T}
             @test norm(a.state.x - x) ≤ 256 * eps(T) * norm(x)
-            # a radius can be a quarter of the length of a step, with the rounding error of the step
-            @test isapprox(a.state.method_state.radius, b.state.method_state.radius;
-                rtol = 1024 * eps(T))
+            @test isapprox(a.state.method_state.radius, b.state.method_state.radius; rtol)
             @test s.hvp_calls == t.hvp_calls && s.f_calls == t.f_calls
             @test s.preconditioner_failures == 0
         end
