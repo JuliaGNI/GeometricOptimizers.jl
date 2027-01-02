@@ -1,7 +1,9 @@
-# The problem of the solve core: the objective, its gradient and its Hessian, and how the core evaluates them.
+# The problem of the solve core: the objective, its gradient, its Hessian and the product with it, and how the
+# core evaluates them.
 
 """
-    OptimizationProblem(f; gradient = nothing, value_and_gradient = nothing, hessian = nothing)
+    OptimizationProblem(f; gradient = nothing, value_and_gradient = nothing, hessian = nothing,
+        hvp = nothing)
 
 The minimisation of `f(x, p)` over `x`, with the parameters `p` given to the solve. The problem holds
 functions and an automatic-differentiation backend, and no array, parameter or counter.
@@ -19,6 +21,11 @@ functions and an automatic-differentiation backend, and no array, parameter or c
   read, so `hessian` writes each entry there, also a zero: `H` holds other values before the call.
   Without `hessian`, `Newton` takes the Hessian of `AutoForwardDiff()`. A backend of `ADTypes` raises an
   `ArgumentError`. A method that needs no Hessian ignores `hessian`.
+- `hvp(Hv, x, v, p)` writes the product of the Hessian at `x` with `v` into `Hv`, for
+  [`RiemannianTrustRegion`](@ref). `Hv` and `v` are arrays like `x`, and `Hv` holds other values before
+  the call. Its return value is not read. Without `hvp`, the method takes differences of the gradient. A
+  backend of `ADTypes` raises an `ArgumentError`. Every other method ignores `hvp`.
+  [`GeometricOptimizers.check_hvp`](@ref) tests such a product.
 
 With neither `gradient` nor `value_and_gradient` the gradient comes from `AutoForwardDiff()`, which
 supports host arrays and host [`StiefelManifold`](@ref)/[`GrassmannManifold`](@ref) starts. A start on a
@@ -26,8 +33,8 @@ device needs a device-compatible gradient, and a
 [`NeuralNetworkParameters.NetworkParameters`](@extref) tree has no automatic gradient and needs
 `gradient` or `value_and_gradient` as a function.
 
-`f`, `gradient`, `value_and_gradient` and `hessian` are functions of their arguments. A solve keeps the
-value and the gradient at its iterate and does not evaluate them again there, so a caller that changes
+`f`, `gradient`, `value_and_gradient`, `hessian` and `hvp` are functions of their arguments. A solve keeps
+the value and the gradient at its iterate and does not evaluate them again there, so a caller that changes
 what the functions read passes `p` to [`GeometricOptimizers.step!!`](@ref).
 
 # Which function a solve calls
@@ -41,6 +48,9 @@ GeometricSolvers, then receives the value at the accepted step twice, once from 
 
 Each step of `Newton` calls `hessian` once, at its iterate and with the parameters of the step. With
 `hessian` and a gradient from functions alone, no dual number reaches `f`.
+
+A trial of `RiemannianTrustRegion` calls `value_and_gradient` where the problem has one, and `f` otherwise.
+A difference of gradients calls `gradient` where the problem has one.
 
 # Examples
 
@@ -76,20 +86,24 @@ julia> status.code
 SUCCESS::ReturnCode = 0x00
 ```
 """
-struct OptimizationProblem{F, G, VG, H}
+struct OptimizationProblem{F, G, VG, H, HV}
     f::F
     gradient::G
     value_and_gradient::VG
     hessian::H
+    hvp::HV
     # the only constructor, so that every problem has a source of its gradient
-    function OptimizationProblem(
-            f; gradient = nothing, value_and_gradient = nothing, hessian = nothing)
+    function OptimizationProblem(f; gradient = nothing, value_and_gradient = nothing,
+            hessian = nothing, hvp = nothing)
         hessian isa AbstractADType && throw(ArgumentError(
             "`hessian` is a function `hessian(H, x, p)` or `nothing`, which takes the Hessian of " *
             "`AutoForwardDiff()`, not the backend $(typeof(hessian))"))
+        hvp isa AbstractADType && throw(ArgumentError(
+            "`hvp` is a callable `hvp(Hv, x, v, p)` or `nothing`, which takes differences of the " *
+            "gradient, not the backend $(typeof(hvp))"))
         source = _gradient_source(gradient, value_and_gradient)
-        new{typeof(f), typeof(source), typeof(value_and_gradient), typeof(hessian)}(
-            f, source, value_and_gradient, hessian)
+        new{typeof(f), typeof(source), typeof(value_and_gradient), typeof(hessian),
+            typeof(hvp)}(f, source, value_and_gradient, hessian, hvp)
     end
 end
 
