@@ -466,11 +466,16 @@ true
 ```
 
 **Convergence.** For a fixed ``P``, [Global convergence](@ref) and [Local convergence](@ref) hold for ``\hat{f}``,
-with the constants of ``\hat{f}``. Where a refresh changes ``P``, the bounds of a step hold in the norm of the
-``P_k`` of that step. The argument of [Global convergence](@ref) then still holds if ``\|P_k\|`` and
-``\|P_k^{-1}\|`` are bounded over all steps, because ``\|L_k^{-1} g\| \geq \|g\| / \sqrt{\|P_k\|}`` and
-``\|\hat{H}_k\| \leq \|H\| \, \|P_k^{-1}\|``. A step that starts again without ``P`` is a step with
-``P_k = \mathbb{I}``.
+with the constants of ``\hat{f}`` and one exception in the local bound. By default the stop above reads
+``\nu = \|g\| = \|L \hat{g}\| \leq \sqrt{\|P\|} \, \|\hat{g}\|``, so that bound has
+``\sqrt{\|P\|} / \|g_0\|`` in place of ``1 / \|\hat{g}_0\|``. With `gradient_norm = g -> norm(L \ g)` it has
+``1 / \|\hat{g}_0\|``. The convergence is quadratic in both cases.
+
+Where a refresh changes ``P``, the bounds of a step hold in the norm of the ``P_k`` of that step. The argument
+of [Global convergence](@ref) then still holds if ``\|P_k\|`` and ``\|P_k^{-1}\|`` are bounded over all
+steps, because ``\|L_k^{-1} g\| \geq \|g\| / \sqrt{\|P_k\|}`` and
+``\|\hat{H}_k\| \leq \|H\| \, \|P_k^{-1}\|``. For a trial that starts again without ``P``, the bounds hold
+with ``\mathbb{I}`` in place of ``P_k``.
 
 ### A singular Hessian
 
