@@ -81,6 +81,7 @@ const TESTS = [
         "Core: known issues           " => "optimization/known_issues.jl",
         "Core: held-out stopping      " => "optimization/heldout.jl",
         "Core: schedules              " => "optimization/schedules.jl",
+        "Core: step-size rules        " => "optimization/step_rules.jl",
         "Core: training loop          " => "optimization/training.jl",
         "Core: training state         " => "optimization/training_state.jl"
     ],

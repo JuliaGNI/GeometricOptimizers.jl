@@ -329,10 +329,11 @@ include("optimization/proximal_gradient.jl")
 include("optimization/heldout.jl")
 include("optimization/least_squares.jl")
 
-# The training loop on the solve core: the schedules of its step size, the step, and the state that a
-# caller saves and restores.
-export LinearDecay
+# The training loop on the solve core: the rules and the schedules of its step size, the step, and the
+# state that a caller saves and restores.
+export LinearDecay, StochasticPolyak, StochasticArmijo
 public export_state, import_state!!
+include("optimization/step_rules.jl")
 include("optimization/schedules.jl")
 include("optimization/training.jl")
 include("optimization/training_state.jl")
