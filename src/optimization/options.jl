@@ -26,7 +26,8 @@ const SUCCESS = GeometricSolvers.SUCCESS
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve that makes no more progress while its gradient
 test fails: `max_stalls` consecutive iterations changed `f` within its rounding error and did not lower
 the smallest measure of stationarity, by default the gradient norm, or the line search found no decrease
-above that error. `gnorm` of the status says how far the gradient test is from holding.
+above that error, or a [`RiemannianTrustRegion`](@ref) refused all trials of a step. `gnorm` of the
+status says how far the gradient test is from holding.
 """
 const STALLED = GeometricSolvers.STALLED
 
@@ -43,8 +44,10 @@ const MAXITERS = GeometricSolvers.MAXITERS
 
 The [`GeometricOptimizers.ReturnCode`](@ref) of a solve whose value, gradient or gradient norm is not
 finite at the start, or whose next step has no finite iterate, value, gradient and gradient norm. With
-[`Newton`](@ref) it is also the code where the Hessian of a step is not finite (a solve whose start meets
-the gradient test takes no step and ends with `SUCCESS`). The iterate is the last finite one.
+[`Newton`](@ref) it is also the code where the Hessian of a step is not finite, and with
+[`RiemannianTrustRegion`](@ref) where a Hessian-vector product of a step is not finite (a solve whose start
+meets the gradient test takes no step and ends with `SUCCESS`), or where the 50 trials of a step are refused
+and the last value is not finite. The iterate is the last finite one.
 """
 const NONFINITE = GeometricSolvers.NONFINITE
 
@@ -133,6 +136,8 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
 - `iterations`: the steps taken. A step that finds no new iterate is not counted.
 - `f_calls`, `g_calls`: the requests for a value of `f` and for a gradient. A call of the combined
   `value_and_gradient` counts once in each, and an automatic gradient counts once in `g_calls`.
+- `hvp_calls`: the products of the Hessian with a vector, which [`RiemannianTrustRegion`](@ref) takes. A
+  product by a difference of gradients also counts its evaluation in `g_calls`.
 - `linesearch_failures`: the line searches that ended with another code than `SUCCESS`. The solve goes
   on where the step of such a search keeps or lowers `f`. [`ProximalGradient`](@ref) counts here
   the steps in which no step size lowers `f` enough. A refused unit step of a
@@ -154,6 +159,7 @@ struct OptimizationStatus{T <: AbstractFloat}
     iterations::Int
     f_calls::Int
     g_calls::Int
+    hvp_calls::Int
     linesearch_failures::Int
     preconditioner_failures::Int
     f::T

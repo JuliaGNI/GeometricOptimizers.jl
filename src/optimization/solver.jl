@@ -107,7 +107,8 @@ end
 
 function _solve_loop!(solver::OptimizationSolver; refresh::Bool)
     (; state, method, options) = solver
-    state.iterations = state.f_calls = state.g_calls = state.linesearch_failures = 0
+    state.iterations = state.f_calls = state.g_calls = state.hvp_calls = 0
+    state.linesearch_failures = 0
     _reset_preconditioner!(state.preconditioner)
     state.stepnorm = zero(state.stepnorm)
     reset_method!!(state, method)
@@ -398,6 +399,6 @@ function current_status(solver::OptimizationSolver, code)
            code !== SUCCESS ? code :
            state.stalls ≥ options.max_stalls ? STALLED : MAXITERS
     OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,
-        state.linesearch_failures, _preconditioner_failures(state.preconditioner), state.f,
-        state.measure, state.stepnorm, d)
+        state.hvp_calls, state.linesearch_failures, _preconditioner_failures(state.preconditioner),
+        state.f, state.measure, state.stepnorm, d)
 end

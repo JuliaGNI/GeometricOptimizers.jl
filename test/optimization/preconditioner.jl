@@ -421,7 +421,9 @@ end
     @test status.gnorm isa T
     @test agrees([status.gnorm], [0.9^7])
     # every method takes it, and the absolute test and the status read it
-    for M in (BFGS, DFP, LBFGS, GradientMethod, MomentumMethod, Adam, Newton)
+    for M in (
+        BFGS, DFP, LBFGS, GradientMethod, MomentumMethod, Adam, Newton,
+        RiemannianTrustRegion)
         x, status = run_solve(f, g, x₀, M(); g_reltol = 0, g_abstol = 20,
             gradient_norm = g -> 3 * maximum(abs, g))
         @test status.gnorm == 3 * maximum(abs, g(x))
@@ -443,6 +445,12 @@ end
     λ = sqrt(H * norm(T[1, 10]))
     @test solver.state.x isa Vector{T}
     @test isapprox(solver.state.x, [1 - 1 / (1 + λ), 1 - 10 / (10 + λ)]; rtol = 64 * eps(T))
+    # `RiemannianTrustRegion` scales its first tCG direction by the Euclidean norm, not `gradient_norm`.
+    tr_base = after(1, f, g, T[1, 1], RiemannianTrustRegion())
+    tr_scaled = after(1, f, g, T[1, 1], RiemannianTrustRegion();
+        gradient_norm = g -> 100 * norm(g))
+    @test tr_scaled.state.x isa Vector{T}
+    @test isapprox(tr_scaled.state.x, tr_base.state.x; rtol = 8 * eps(T))
 end
 
 @testset "A norm that is not finite or negative, $T" for T in REAL_ELTYPES

@@ -41,7 +41,9 @@ with `AutoForwardDiff()` or a [`NeuralNetworkParameters.NetworkParameters`](@ext
 `ADTypes` backend needs a function `gradient` or `value_and_gradient`.
 
 The keyword `hessian` gives [`Newton`](@ref) a Hessian in place of the automatic one, as
-[A Hessian from the caller](@ref) describes. The other methods ignore it.
+[A Hessian from the caller](@ref) describes. The other methods ignore it. The keyword `hvp` gives
+[`RiemannianTrustRegion`](@ref) the product of the Hessian with a vector, as [The Trust Region](@ref)
+describes, and the other methods ignore it too.
 
 ## First-order methods and representations
 
@@ -711,6 +713,14 @@ julia> status.code
 SUCCESS::ReturnCode = 0x00
 ```
 
+## The trust-region method
+
+[`RiemannianTrustRegion`](@ref)`(; radius = 1, max_radius = Inf, inner_iterations = nothing)` minimises a
+quadratic model inside a ball by conjugate gradients, and accepts a step by the ratio of the decrease of `f`
+to that of the model. It takes a plain `AbstractArray` of any shape, also on a device, holds no line search,
+and needs products of the Hessian with a vector in place of the matrix. [The Trust Region](@ref) has its
+options, its limits and its derivation.
+
 ## Manifold drift and periodic re-orthonormalisation
 
 `status.drift` reports the distance of the iterate from its manifold constraint: `0` on vector
@@ -736,9 +746,9 @@ status
 | code | the solve ended because |
 |:--|:--|
 | `SUCCESS` | the gradient test holds |
-| `STALLED` | it makes no more progress, and the gradient test does not hold |
+| `STALLED` | it makes no more progress, and the gradient test does not hold, or [`RiemannianTrustRegion`](@ref) refused the 50 trials of a step and the last value is finite |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value, the gradient or its norm is not finite at the start, or one of them or the iterate is not finite at the next step, or the Hessian of [`Newton`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`) |
+| `NONFINITE` | the value, the gradient or its norm is not finite at the start, or one of them or the iterate is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite |
 | `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or [`ProximalGradient`](@ref) found no step size that lowers it enough, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``

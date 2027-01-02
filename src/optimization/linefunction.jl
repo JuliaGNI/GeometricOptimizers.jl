@@ -82,6 +82,7 @@ mutable struct OptimizationState{T, X, PT, G, V, GEO, D, ST, PPT, MS, PC, GN}
     iterations::Int
     f_calls::Int
     g_calls::Int
+    hvp_calls::Int
     linesearch_failures::Int
     stepnorm::T
     measure::T
@@ -110,7 +111,7 @@ function OptimizationState(geo, pt, ad, method_state = nothing;
         x, pt, nan, g, nan, false, false, ξ, y, y_x, nan, nothing, prev_pt,
         TrialRecord(T, _euclidean_gradient(geo, x)),
         TrialRecord(T, _euclidean_gradient(geo, x)),
-        geo, ad, method_state, pc, gradient_norm, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
+        geo, ad, method_state, pc, gradient_norm, 0, 0, 0, 0, 0, zero(T), nan, nan, nan, 0)
 end
 
 ## Counted evaluations
