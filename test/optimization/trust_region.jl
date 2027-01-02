@@ -261,6 +261,17 @@ end
         @test is_close(solver.state.x, [7 * (top / 8)])
         @test status.f_calls == 2 && status.g_calls == 2 && status.hvp_calls == 2
     end
+    # doubling near `floatmax` keeps the radius finite so a subsequent overflowing trial can shorten it
+    s_top = inv(top / 16)
+    linear_top = OptimizationProblem((x, p) -> (finite_only(x); -s_top * x[1]);
+        gradient = (g, x, p) -> (finite_only(x); g[1] = -s_top; nothing),
+        hvp = (Hv, x, v, p) -> (Hv[1] = 0; nothing))
+    solver, status = steps(linear_top, T[0], TR(; radius = top / 2))
+    @test is_close(solver.state.x, [top / 2])
+    @test solver.state.method_state.radius === top
+    status = step!!(solver)
+    @test is_close(solver.state.x, [3 * (top / 4)])
+    @test status.iterations == 2
     # every trial is refused
     isolated = OptimizationProblem((x, p) -> oftype(x[1], x[1] == 0 ? 1 : NaN);
         gradient = (g, x, p) -> (g[1] = 1; nothing),
@@ -269,6 +280,41 @@ end
     @test status.code === NONFINITE && status.iterations == 0
     @test status.f_calls == 51
     @test solver.state.x isa Vector{T} && solver.state.x == [0]
+    # flat finite value with a non-finite trial gradient under the round-off slope rule
+    flat_nan_grad = OptimizationProblem((x, p) -> one(x[1]);
+        gradient = (g, x, p) -> (g[1] = x[1] == 0 ? one(x[1]) : oftype(x[1], NaN); nothing),
+        hvp = (Hv, x, v, p) -> (Hv[1] = zero(v[1]); nothing))
+    solver, status = steps(flat_nan_grad, T[0], TR())
+    @test status.code === NONFINITE && status.iterations == 0
+    @test status.f_calls == 51 && status.g_calls == 51
+    @test solver.state.x isa Vector{T} && solver.state.x == [0]
+    # repeated refusals that underflow the radius to 0 stop cleanly without jumping across a barrier
+    tiny_r = T === Float32 ? 1.0f-20 : 1e-300
+    underflow_barrier = OptimizationProblem(
+        (x, p) -> (x[1] == 0 || x[1] ≥ T(0.5)) ? -x[1] : oftype(x[1], Inf);
+        gradient = (g, x, p) -> (g[1] = -one(x[1]); nothing),
+        hvp = (Hv, x, v, p) -> (Hv[1] = v[1]; nothing))
+    solver, status = steps(underflow_barrier, T[0], TR(; radius = tiny_r))
+    @test status.code === NONFINITE && status.iterations == 0
+    @test status.f_calls < 51
+    @test solver.state.x isa Vector{T} && solver.state.x == [0]
+    # underflow on an everywhere-finite refused step returns STALLED rather than NONFINITE
+    underflow_linear = OptimizationProblem((x, p) -> x[1];
+        gradient = (g, x, p) -> (g[1] = -one(x[1]); nothing),
+        hvp = (Hv, x, v, p) -> (Hv[1] = zero(v[1]); nothing))
+    solver, status = steps(underflow_linear, T[0], TR(; radius = tiny_r))
+    @test status.code === STALLED && status.iterations == 0
+    @test status.f_calls < 51
+    @test solver.state.x isa Vector{T} && solver.state.x == [0]
+    # subnormal gradient and direction norms normalize without overflowing `inv`
+    s_sub = floatmin(T) / 16
+    subnormal_quad = OptimizationProblem(
+        (x, p) -> s_sub * (x[1]^2 / 2 + 2 * x[2]^2);
+        gradient = (g, x, p) -> (g[1] = s_sub * x[1]; g[2] = 4 * s_sub * x[2]; nothing),
+        hvp = (Hv, x, v, p) -> (Hv[1] = s_sub * v[1]; Hv[2] = 4 * s_sub * v[2]; nothing))
+    x_sub, st_sub = solve(subnormal_quad, T[1, 1], TR(; radius = 10))
+    @test st_sub.code === SUCCESS && st_sub.iterations == 1 && st_sub.hvp_calls == 2
+    @test norm(x_sub) ≤ 16 * eps(T)
     # a product
     solver, status = steps(parabola(NaN), T[1], TR())
     @test status.code === NONFINITE && status.hvp_calls == 1
@@ -309,6 +355,21 @@ end
     x, status = solve(wrong, T[1], TR(), T(1))
     @test status.code === STALLED && status.iterations == 10
     @test x isa Vector{T} && abs(x[1] - 1) ≤ 64 * eps(T)
+    # a non-positive predicted decrease refuses an uphill trial even when actual / predicted > 1/10
+    rng = Xoshiro(1)
+    ω = T === Float32 ? T(500) : T(1e7)
+    for _ in 1:40
+        x₀ = T.(randn(rng, 4))
+        A = T.(randn(rng, 4, 4))
+        osc = OptimizationProblem(
+            (x, p) -> sum(sin, ω .* (A * x)) + sum(abs2, x) / 2;
+            gradient = (g, x, p) -> (g .= A' * (ω .* cos.(ω .* (A * x))) .+ x; nothing))
+        f₀ = osc.f(x₀, nothing)
+        solver, status = steps(osc, x₀, TR())
+        if status.iterations == 1
+            @test status.f ≤ f₀ + 4 * eps(T) * abs(f₀)
+        end
+    end
 end
 
 @testset "An exception after a refused trial, $T" for T in REAL_ELTYPES
@@ -1073,6 +1134,12 @@ end
     end
     @test_throws r"^ArgumentError: `RiemannianTrustRegion` solves an `OptimizationProblem`" Optimizer(
         ones(T, 2), x -> sum(abs2, x); algorithm = TR())
+    for x₀ in (ones(T, 2), NetworkParameters((a = ones(T, 2),)))
+        @test_throws r"^ArgumentError: a training step runs .* not a `RiemannianTrustRegion`" TrainingOptimizer(
+            square, x₀, TR(); step_size = T(0.1))
+    end
+    opt = TrainingOptimizer(square, ones(T, 2), GradientMethod(); step_size = T(0.1))
+    @test step!!(opt, nothing).hvp_calls == 0
     for backend in (AutoForwardDiff(), AutoZygote())
         @test_throws r"^ArgumentError: `hvp` is a callable `hvp\(Hv, x, v, p\)` or `nothing`" OptimizationProblem(
             square.f; hvp = backend)

@@ -211,9 +211,10 @@ gradient fills compares the values of `x` before it is used again.
 A solve ends with `SUCCESS` where the gradient test holds and with `MAXITERS` at the iteration cap. A solve
 whose start meets the gradient test takes no step and no product. A solve ends with `NONFINITE` where the value
 or the gradient at the start, a product of a step, or the gradient at an accepted trial is not finite, and
-where the 50 trials of one step are all refused and the value at the last one is not finite. Where that value
-is finite the code is `STALLED`, as after steps that no longer change the iterate. The iterate is then the
-last accepted one. The method has no line search, so `linesearch_failures` stays 0.
+where all trials of one step are refused (at most 50, or fewer where the radius underflows to 0) and the value
+or evaluated gradient at the last one is not finite. Where they are finite the code is `STALLED`, as after
+steps that no longer change the iterate. The iterate is then the last accepted one. The method has no line
+search, so `linesearch_failures` stays 0.
 
 ## The mathematics of a step
 
@@ -356,8 +357,8 @@ The trial ``x + \eta`` is judged by
 
 The shorter radius is a quarter of the length of the step and not of ``\Delta``, because a step inside the
 ball that is shorter than ``\Delta / 4`` would otherwise be tried again unchanged. After a refused trial the
-same step runs its inner iteration again with the shorter radius, and ends after 50 refused trials. It then
-restores the radius that it began with.
+same step runs its inner iteration again with the shorter radius, and ends after at most 50 refused trials (or
+fewer where the radius underflows to 0). It then restores the radius that it began with.
 
 ### The ratio at the round-off floor
 
