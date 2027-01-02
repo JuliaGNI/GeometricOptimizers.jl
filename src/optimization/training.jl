@@ -358,7 +358,8 @@ function _move!!(state, method, α)
 end
 
 function _training_status(state, code)
+    # a training step has no preconditioner, so its count of failures is 0
     OptimizationStatus(code, state.iterations, state.f_calls, state.g_calls,
-        state.hvp_calls, state.linesearch_failures, state.f, state.gnorm, state.stepnorm,
+        state.hvp_calls, state.linesearch_failures, 0, state.f, state.gnorm, state.stepnorm,
         drift(state.geo, state.pt))
 end

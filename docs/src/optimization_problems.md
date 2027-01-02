@@ -365,9 +365,107 @@ julia> status.code, round(status.f; digits = 8)
 (GeometricSolvers.SUCCESS, -2.0)
 ```
 
+### A preconditioner for LBFGS
+
+The matrix ``Q_0 = \theta{}I`` scales all directions alike. Where the eigenvalues of the Hessian differ by
+many orders of magnitude, a few pairs do not correct that. A symmetric positive definite matrix ``P`` that
+approximates the Hessian, and whose systems are cheap to solve, gives a better one:
+
+```math
+Q_0 = \theta{}P^{-1}, \qquad \theta = \frac{\delta^T\gamma}{\gamma^TP^{-1}\gamma},
+```
+
+with the newest pair ``(\delta, \gamma)``. Without a pair, and with `initial = :bfgs`, ``\theta = 1``. The
+middle of the two loops is then ``z = \theta{}P^{-1}q``.
+
+**The scalar.** It is again the one that is nearest to the secant equation ``Q_0\gamma = \delta``, in the norm
+``\|v\|_P^2 = v^TPv``. The derivative
+
+```math
+\frac{1}{2}\frac{\mathrm{d}}{\mathrm{d}\theta}\|\theta{}P^{-1}\gamma - \delta\|_P^2
+    = (\theta{}P^{-1}\gamma - \delta)^TP\,P^{-1}\gamma
+    = \theta\,\gamma^TP^{-1}\gamma - \delta^T\gamma
+```
+
+vanishes at this ``\theta``, which is a minimum because ``\gamma^TP^{-1}\gamma > 0``. For ``P = I`` it is the
+``\theta`` above. A factor in ``P`` cancels, so the scale of ``P`` has an effect only where
+``\theta = 1``, as in the first step.
+
+**The change of variables.** Write ``P = LL^T`` and ``x = L^{-T}\hat{x}``. In the variable ``\hat{x}`` the pair
+is ``\hat{\delta} = L^T\delta``, ``\hat{\gamma} = L^{-1}\gamma``, so
+
+```math
+\hat{\delta}^T\hat{\gamma} = \delta^T\gamma, \qquad
+\hat{\gamma}^T\hat{\gamma} = \gamma^TP^{-1}\gamma, \qquad
+L^{-T}(\hat{\theta}I)L^{-1} = \theta{}P^{-1}.
+```
+
+The updates transform in the same way, ``Q = L^{-T}\hat{Q}L^{-1}``. So for a fixed step length the
+preconditioned method for ``f(x)`` is the method without a preconditioner for
+``\hat{f}(\hat{x}) = f(L^{-T}\hat{x})``, whose Hessian is ``L^{-1}\nabla^2f\,L^{-T}``. It is near ``I`` where
+``P`` is near ``\nabla^2f``.
+
+**Use.** The keyword `preconditioner` of `solve` and `init` takes any object with a method
+`LinearAlgebra.ldiv!(r, P, q)`, which writes ``P^{-1}q`` into `r`, such as a `Diagonal` or a `Cholesky`
+factorisation. The vectors have the shape of the iterate. It needs the method `LBFGS` and a plain array
+as the start; every other method and start raises an `ArgumentError`. The solver holds `P` itself and no copy.
+A step costs one `ldiv!`, and with `initial = :scaled` two once a pair exists.
+
+```jldoctest quasi-newton
+julia> using LinearAlgebra: Diagonal
+
+julia> d = exp10.(range(0, 6; length = 50));
+
+julia> stiff = OptimizationProblem((x, p) -> sum(d .* x .^ 2) / 2; gradient = (g, x, p) -> (g .= d .* x));
+
+julia> P = Diagonal(d .* (1 .+ sin.(1:50) ./ 2));
+
+julia> _, plain = solve(stiff, ones(50), LBFGS(); g_reltol = 1e-4);
+
+julia> _, status = solve(stiff, ones(50), LBFGS(); g_reltol = 1e-4, preconditioner = P);
+
+julia> status.code, 5 * status.iterations < plain.iterations
+(GeometricSolvers.SUCCESS, true)
+```
+
+**A refresh.** The solver calls [`GeometricOptimizers.refresh!`](@ref)`(P, x, p)` once per step, at the
+iterate `x` and before it builds the direction, and never at a trial point of the line search. It does
+nothing by default. A method for the type of `P` can change `P` there, and decides itself how often. The
+pairs ``(\delta, \gamma)`` are differences of iterates and of gradients and do not depend on ``P``, so the
+memory stays valid, and ``\theta`` is computed at each step with the present ``P``.
+
+```jldoctest quasi-newton
+julia> using LinearAlgebra: LinearAlgebra
+
+julia> struct HessianDiagonal
+           d::Vector{Float64}
+       end
+
+julia> LinearAlgebra.ldiv!(r, P::HessianDiagonal, q) = (r .= q ./ P.d);
+
+julia> GeometricOptimizers.refresh!(P::HessianDiagonal, x, p) = (P.d .= p .+ 3 .* x .^ 2; nothing);
+
+julia> quartic = OptimizationProblem((x, p) -> sum(p .* x .^ 2) / 2 + sum(x .^ 4) / 4);
+
+julia> x, status = solve(quartic, [1.0, 2.0], LBFGS(), [1.0, 1e4];
+           preconditioner = HessianDiagonal(ones(2)));
+
+julia> status.code, status.preconditioner_failures
+(GeometricSolvers.SUCCESS, 0)
+```
+
+**A matrix that is not positive definite.** The solver cannot check an opaque object in full. It tests the
+products that it computes: where ``\gamma^TP^{-1}\gamma``, ``\theta`` or ``q^T(\theta{}P^{-1})q`` is not
+positive and finite, the step goes along ``-\nabla{}f`` and the memory stays.
+`status.preconditioner_failures` counts these steps. A count above 0 says that ``P`` is not positive definite,
+or that the products leave the range of the element type. A count of 0 does not prove that it is. The
+product with ``q = 0`` says nothing about ``P`` and is not tested. The caller checks ``P`` when it builds
+it. An error that `ldiv!` raises ends the solve.
+
 ### The tests and the restarts
 
-The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
+The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory, or ``-P^{-1}\nabla{}f`` with a
+preconditioner ``P``. After that:
 
 - **Curvature test.** A pair is used only where ``\delta^T\gamma > 10^{-8}\|\delta\|\|\gamma\|``. The test
   does not depend on the scale of ``f`` or of ``x``. A pair that fails it leaves the memory and
@@ -389,6 +487,22 @@ The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
   later updates can keep it. A direction that still descends can therefore be replaced. Both sides of
   the bound scale alike with ``f``, so it does not depend on the scale of ``f``. A zero gradient meets
   it, and keeps the memory of all three methods.
+- **First trial.** Before each search, except with `Static`, the three methods evaluate ``f`` at the first
+  trial step ``\alpha = 1``, or at the ceiling of the search or of the manifold where that is smaller. While
+  the value there is `NaN`, `Inf` or `-Inf`, they multiply ``\alpha`` by ``1/10``, at most ten times. So an
+  objective that returns such a value out of its domain, as `x[1] > 0 ? x[1] - log(x[1]) : Inf` does, shortens
+  the step and does not end the solve. An error of the objective, such as the `DomainError` of `log(-1.0)`, ends
+  it. The search starts from the last ``\alpha``. Where that is a shortened one, the search has the ceiling
+  ``5\alpha``, which is half of the last step without a finite value. The search does not repeat the
+  evaluations. With a step that is not shortened, this costs nothing for `StrongWolfe` and `Backtracking`,
+  unless the search raises its first trial to the smallest step whose decrease the rounding error of ``f``
+  does not hide. It then costs one value.
+  `Bisection` reads slopes. At each trial it evaluates the value first, and the gradient only where the value
+  is finite. A trial without a finite value ends the growth of its bracket. So without a `value_and_gradient`
+  it costs one value per trial, and the gradient is not called out of the domain. A `value_and_gradient` is
+  called there, and its value must not be finite. A `Static` step does not change, and evaluates the
+  gradient also where the value is not finite. It then ends the solve with `NONFINITE`, or with the error
+  that the gradient raises there.
 - **Restart.** Where the line search along a direction other than ``-\nabla{}f`` does not return
   `SUCCESS`, the step empties the memory and searches once more, along ``-\nabla{}f``. Each failed
   search adds 1 to `status.linesearch_failures`. A search along ``-\nabla{}f`` that returns `STALLED`
@@ -450,8 +564,10 @@ Hessian. A solve can then need several times the iterations, and in `Float32` it
 `STALLED`. In `LBFGS(; initial = :scaled)` the matrix ``\theta{}I`` takes the place of ``I`` from the
 first pair on, and it has the scale of the inverse Hessian.
 
-There is no claim for `DFP`. No method has one for a scaled ``x``: the first step is ``-\nabla{}f``,
-whose length depends on the units of ``x`` and ``f``.
+There is no claim for `DFP`. No method has one for a scaled ``x``: without a preconditioner the first step
+is ``-\nabla{}f``, whose length depends on the units of ``x`` and ``f``. The preconditioner ``P`` of `LBFGS`
+is tested with its scale multiplied by ``3 \cdot 10^{-8}`` and by ``3 \cdot 10^{8}``, on a quadratic and
+with `initial = :scaled`. With `initial = :bfgs` the scale of ``P`` has an effect at every step.
 
 ## Newton's method
 
@@ -712,7 +828,7 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold, or [`RiemannianTrustRegion`](@ref) refused the 50 trials of a step and the last value is finite |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, or where the norm of the gradient or of the step is not finite |
+| `NONFINITE` | the value, the gradient or its norm is not finite at the start, or one of them or the iterate is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, or where the norm of the gradient or of the step is not finite |
 | `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or [`ProximalGradient`](@ref) found no step size that lowers it enough, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
@@ -725,6 +841,22 @@ gradient norm, in the test and in `status.gnorm`.
 x, status = solve(prob, [-1.2, 1.0], GradientMethod(), [10.0, 1.0]; g_reltol = 1e-4, max_iterations = 500)
 status.code, status.iterations, status.gnorm
 ```
+
+The keyword `gradient_norm` of `solve` and `init` replaces the Euclidean norm of the gradient in this test,
+at the start ``x_0`` and in `status.gnorm`, for every method on a plain array. It is a function of the
+gradient, for example one that weights the entries by their units:
+
+```@example problem
+weights = [1.0, 10.0]
+x, status = solve(prob, [-1.2, 1.0], LBFGS(), [10.0, 1.0];
+    gradient_norm = g -> maximum(abs.(g) ./ weights))
+status.code, status.gnorm
+```
+
+The function returns a number that is not negative, and does not change its argument. A negative value
+raises an `ArgumentError`. Where the value is `NaN` or `Inf`, or the gradient itself is not finite, the
+solve ends with `NONFINITE`. A start on a manifold or a parameter tree raises an `ArgumentError`. The norm
+changes the stop test and no step.
 
 !!! note "A start near the minimiser"
     The gradient at a start near the minimiser is small, which makes the relative gradient test
@@ -785,7 +917,7 @@ of the other methods). The searches differ in what they evaluate at a trial and 
 - `Static` takes a fixed step and evaluates nothing before it. Its step does not adapt to the objective.
 - `Backtracking` evaluates values. Where the decrease along the direction is below the rounding error of
   the objective, as with a large constant offset, a comparison of values does not show it.
-- `Bisection` evaluates slopes, each from a gradient.
+- `Bisection` evaluates a value and, where that is finite, a slope at every trial.
 - `StrongWolfe` evaluates values, and a slope where the value passes. With `approximate = true` it also
   accepts a step by its slope where the change of the value is within its rounding error. With a
   `value_and_gradient` it takes both at every trial.

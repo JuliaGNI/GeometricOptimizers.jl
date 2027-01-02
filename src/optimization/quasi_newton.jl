@@ -21,6 +21,17 @@ function core_method(::Type{T}, method::LBFGS) where {T}
     LBFGS(; memory = method.memory, initial = method.initial, _core_options(T, method)...)
 end
 
+_is_plain_array(x₀) = x₀ isa AbstractArray && !(x₀ isa Manifold)
+
+_check_preconditioner(::Nothing, method, x₀) = nothing
+function _check_preconditioner(_, method, x₀)
+    method isa LBFGS || throw(ArgumentError(
+        "`preconditioner` needs the method `LBFGS`, not `$(nameof(typeof(method)))`"))
+    _is_plain_array(x₀) || throw(ArgumentError(
+        "`preconditioner` needs a plain array start, not a $(nameof(typeof(x₀)))"))
+    nothing
+end
+
 # On these manifolds the inner product is not the dot product of the coordinates, which `BFGS` and `DFP`
 # take for it, and a transport changes the inner products of the pairs that `LBFGS` holds.
 function _check_section_method(method::QuasiNewtonOptimizerMethod, name)
@@ -95,9 +106,43 @@ end
 
 function _search(state, method, prob, p)
     (; geo, pt, ξ, g, f) = state
-    GeometricSolvers.linesearch(method.linesearch, ObjectiveLine(state, prob, p),
-        slope(geo, pt, ξ, zero(f), pt, g), f, one(f), αmax(geo, pt, ξ))
+    (; linesearch) = method
+    line = ObjectiveLine(state, prob, p)
+    d₀ = slope(geo, pt, ξ, zero(f), pt, g)
+    α, ceiling = _first_trial(linesearch, line, d₀, αmax(geo, pt, ξ))
+    GeometricSolvers.linesearch(linesearch, line, d₀, f, α, ceiling)
 end
+
+# The first trial step of the search along `line` with the slope `d₀`, and the ceiling of the search. With
+# `α₀ = 1`, or the smallest ceiling where that is below 1, the step is the first of `α₀`, `α₀/10`, …,
+# `1e-10 α₀` whose value is finite, or the last of them, which the search judges. A shortened step has the
+# ceiling `5α`, half of the last step without a finite value. The state holds the record of the trial, so
+# the search does not evaluate it again.
+_first_trial(::GeometricSolvers.Static, line, d₀, ceiling) = (one(d₀), ceiling)
+function _first_trial(linesearch, line, d₀::T, ceiling) where {T}
+    α = min(one(T), ceiling, _own_ceiling(linesearch, T))
+    # a search refuses any other slope and evaluates nothing
+    isfinite(d₀) && d₀ < 0 || return α, ceiling
+    shortened = false
+    for _ in 1:10
+        isfinite(_first_value(linesearch, line, α)) && break
+        α *= T(0.1)
+        shortened = true
+    end
+    # after a shortening `5α` is at most half of `ceiling`
+    α, shortened ? 5 * α : ceiling
+end
+
+_own_ceiling(_, ::Type{T}) where {T} = T(Inf)
+function _own_ceiling(
+        ls::Union{GeometricSolvers.StrongWolfe, GeometricSolvers.Bisection}, ::Type)
+    ls.αmax
+end
+
+# `Backtracking` reads values alone. The other searches read the slope too, and a combined function
+# gives both in one call.
+_first_value(_, line, α) = first(GeometricSolvers.φφ′(line, α))
+_first_value(::GeometricSolvers.Backtracking, line, α) = GeometricSolvers.φ(line, α)
 
 # A failed search along another direction than `-g` is evidence against the memory, so the step empties
 # it and searches along `-g`.
@@ -254,8 +299,8 @@ end
 Per-solve state of [`LBFGS`](@ref) on the solve core. `S` and `Y` are a ring of `memory + 1` tangent
 vectors each: `npairs` secant pairs that end at the index `newest`, and a free slot for the pair of the
 next step. `ρ` holds the ``1/\\langle{}s_i, y_i\\rangle``, with 0 for a pair without effect at the
-current point, `a` the coefficients of the first loop, and `γ` the scale of the initial matrix.
-`steepest` says whether the current direction is the negative gradient.
+current point, `a` the coefficients of the first loop, and `γ` the scale of the initial matrix of a
+solve without a preconditioner. `steepest` says whether the current direction is the negative gradient.
 """
 mutable struct LimitedMethodState{T <: AbstractFloat, V}
     const S::Vector{V}
@@ -299,10 +344,65 @@ end
 # The index of the pair `i` steps before the newest one.
 _pair_index(ms, i) = mod1(ms.newest - i, length(ms.S))
 
-# The two-loop recursion on the gradient, in `state.ξ`.
-function direction!!(state, ::LBFGS)
+"""
+    refresh!(P, x, p)
+
+Update the preconditioner `P` of a solve in place at the iterate `x`, with the parameters `p` of the
+solve. The default method does nothing. Define a method for the type of `P`:
+
+```julia
+GeometricOptimizers.refresh!(P::MyPreconditioner, x, p) = …
+```
+
+The solver calls it once per step, before it builds the direction, and never at a trial point of the
+line search. The method decides whether it changes `P`. The solver ignores what it returns. `x` is the
+iterate of the solver, so the method reads it and does not change it. [`LBFGS`](@ref) keeps its secant
+pairs after a refresh, because they do not depend on `P`.
+
+`GeometricSolvers.refresh!(P, prob, x, Fx, p)` is another function, for the preconditioners of linear
+solvers. The solver of an [`OptimizationProblem`](@ref) does not call a method of it.
+"""
+refresh!(P, x, p) = nothing
+
+# A preconditioner that is not positive definite, or whose inverse is not finite, fails this.
+_is_positive(a) = a > 0 && isfinite(a)
+
+# Replace the vector `q` in `state.ξ` by `H₀q`, and return whether `H₀` is usable. Without a
+# preconditioner `H₀ = γI`, and with `P` it is `γP⁻¹` with the scale of the newest pair in the metric of
+# `P⁻¹`. The products with `q = 0` say nothing about `P`. Each product has one factor of unit norm, because
+# `yᵀP⁻¹y` and `qᵀH₀q` can underflow to 0 or overflow for a usable `P`.
+function _initial_inverse!!(state, method::LBFGS)
+    (; geo, pt, preconditioner) = state
     ms = state.method_state
-    ms.npairs == 0 && return _steepest_direction!!(state)
+    if preconditioner === nothing
+        state.ξ = scale!!(state.ξ, geo, ms.γ)
+        return true
+    end
+    (; P, z) = preconditioner
+    γ = one(ms.γ)
+    if method.initial === :scaled && ms.npairs > 0
+        s, y = ms.S[ms.newest], ms.Y[ms.newest]
+        ny = riemannian_norm(geo, pt, y)
+        LinearAlgebra.ldiv!(z, P, y)
+        z ./= ny
+        yz = inner(geo, pt, y, z)
+        γ = (inner(geo, pt, s, y) / ny) / yz
+        _is_positive(yz) && _is_positive(γ) || return false
+    end
+    iszero(state.ξ) && return true
+    LinearAlgebra.ldiv!(z, P, state.ξ)
+    z = scale!!(z, geo, γ)
+    state.ξ ./= riemannian_norm(geo, pt, state.ξ)
+    _is_positive(inner(geo, pt, state.ξ, z)) || return false
+    state.ξ = copy!!(state.ξ, geo, z)
+    true
+end
+
+# The two-loop recursion on the gradient, in `state.ξ`.
+function direction!!(state, method::LBFGS)
+    ms = state.method_state
+    ms.npairs == 0 && state.preconditioner === nothing &&
+        return _steepest_direction!!(state)
     (; geo, pt) = state
     (; S, Y, ρ, a, γ) = ms
     state.ξ = gradient_rep!!(state.ξ, geo, pt, state.g)
@@ -311,7 +411,10 @@ function direction!!(state, ::LBFGS)
         a[j] = ρ[j] * inner(geo, pt, S[j], state.ξ)
         state.ξ = axpby!!(state.ξ, geo, -a[j], Y[j], one(γ))
     end
-    state.ξ = scale!!(state.ξ, geo, γ)
+    if !_initial_inverse!!(state, method)
+        state.preconditioner.failures += 1
+        return _steepest_direction!!(state)
+    end
     for i in (ms.npairs - 1):-1:0
         j = _pair_index(ms, i)
         b = ρ[j] * inner(geo, pt, Y[j], state.ξ)

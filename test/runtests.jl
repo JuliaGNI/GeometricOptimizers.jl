@@ -72,6 +72,7 @@ const TESTS = [
         "Core: first-order methods    " => "optimization/first_order.jl",
         "Core: first-order oracles    " => "optimization/first_order_oracles.jl",
         "Core: quasi-Newton methods   " => "optimization/quasi_newton.jl",
+        "Core: preconditioner         " => "optimization/preconditioner.jl",
         "Core: Newton                 " => "optimization/newton.jl",
         "Core: trust region           " => "optimization/trust_region.jl",
         "Core: solver                 " => "optimization/solver.jl",

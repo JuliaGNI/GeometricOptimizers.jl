@@ -309,6 +309,7 @@ export OptimizationProblem, init
 export ParameterLeastSquaresProblem, HeldOutStopping
 export RiemannianTrustRegion
 public OptimizationOptions, OptimizationStatus, OptimizationSolver, step!!
+public refresh!
 public ParameterLeastSquaresSolver, reset!
 public ReturnCode, SUCCESS, STALLED, MAXITERS, NONFINITE, LINESEARCH_FAILED
 # The proximal gradient method, its nonsmooth terms, and the functions that a term of a caller extends.

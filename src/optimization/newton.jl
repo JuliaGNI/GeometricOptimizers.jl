@@ -93,7 +93,9 @@ end
 function _newton_step!!(state, method, modification::GradientRegularization, prob, p)
     (; ξ, g, f) = state
     H = state.method_state.hessian
-    view(H, diagind(H)) .+= sqrt(modification.H * state.gnorm)
+    # the Euclidean norm, which `state.gnorm` is not with a `gradient_norm` of the caller
+    view(H, diagind(H)) .+= sqrt(
+        modification.H * _riemannian_gradient_norm(state.geo, state.pt, g))
     factorization = cholesky!(Symmetric(H); check = false)
     issuccess(factorization) || return _refuse_unit_step!!(state)
     ldiv!(ξ, factorization, g)

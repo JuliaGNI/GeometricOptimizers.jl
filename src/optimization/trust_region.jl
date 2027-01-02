@@ -177,7 +177,7 @@ difference of the values.
 """
 function accept!!(state, method::RiemannianTrustRegion, prob, p)
     # a stationary point, which an empty iterate always is, needs no product
-    iszero(state.gnorm) && return STALLED
+    iszero(_riemannian_gradient_norm(state.geo, state.pt, state.g)) && return STALLED
     ms = state.method_state
     radius = ms.radius
     code = _trust_region_step!!(state, method, prob, p)
@@ -231,7 +231,9 @@ end
 # the one of the textbook divided by its norm `dnorm`, and lengths enter the boundary test divided by the
 # radius, so that no product of two quantities of the scale of `f` or of the radius occurs.
 function _truncated_cg!!(state, method, prob, p)
-    (; geo, pt, ξ, gnorm) = state
+    (; geo, pt, ξ) = state
+    # the Euclidean norm, which `state.gnorm` is not with a `gradient_norm` of the caller
+    gnorm = _riemannian_gradient_norm(geo, pt, state.g)
     (; radius, r, d, Hd) = state.method_state
     target = gnorm * min(one(gnorm) / 10, state.measure / state.reference)
     _zero_tangent!!(ξ, geo)
