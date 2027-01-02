@@ -24,8 +24,9 @@ function _dummy_step(geo::TreeGeometry{<:Any, <:NamedTuple{K}}) where {K}
     _tree_map(_dummy_step, Val(K), geo.leaves)
 end
 
-# The preconditioner `P` of the caller, the buffer `z` for its products, and the number of steps at which
-# `P` was not usable. A solve without a preconditioner holds `nothing` in its place.
+# The preconditioner `P` of the caller, the buffer `z` for its products, and the number of steps, or of
+# trials of a trust region, at which `P` was not usable. A solve without a preconditioner holds `nothing` in
+# its place.
 mutable struct PreconditionerState{P, V}
     const P::P
     const z::V

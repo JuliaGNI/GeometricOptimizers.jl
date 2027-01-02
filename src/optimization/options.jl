@@ -150,7 +150,8 @@ How a solve ended, or where a [`GeometricOptimizers.step!!`](@ref) left it.
   [`GeometricOptimizers.GradientRegularization`](@ref) counts too, and ends the solve.
 - `preconditioner_failures`: the steps of [`LBFGS`](@ref) at which the preconditioner was not positive
   definite or gave a scale or product that is not positive and finite. Such a step goes along the negative
-  gradient.
+  gradient. For [`RiemannianTrustRegion`](@ref) these are the trials that started again without the
+  preconditioner, and one step can hold more than one.
 - `f`: the value at the iterate, with the nonsmooth term for [`ProximalGradient`](@ref).
 - `gnorm`: the measure of stationarity that the gradient test reads, by default the norm of the
   gradient at the iterate, the caller's `gradient_norm` of it, or ``\\|V\\|_F/t`` for

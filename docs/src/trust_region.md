@@ -154,6 +154,63 @@ both give the same iterates up to rounding. `Ambient(; metric = EuclideanMetric(
 Stiefel point, and with it other iterates. The method moves no tangent vector from one point to another, so it
 does not read the `transport` of `Ambient`.
 
+### A preconditioner for the inner iteration
+
+Where the eigenvalues of the Hessian differ by many orders of magnitude, an inner iteration needs many
+products. A symmetric positive definite matrix ``P`` that approximates the Hessian, and whose systems are cheap
+to solve, lowers their number. The keyword `preconditioner` of `solve` and `init` takes any object with a
+method `LinearAlgebra.ldiv!(z, P, r)`, which writes ``P^{-1} r`` into `z`, such as a `Diagonal` or a `Cholesky`
+factorisation. Both arrays have the shape of the iterate. The start is a plain array; a manifold point and a
+parameter tree raise an `ArgumentError`. The solver holds `P` itself and no copy.
+
+```jldoctest trustregion
+julia> d = exp10.(range(0, 6; length = 50));
+
+julia> stiff = OptimizationProblem((x, p) -> sum(d .* x .^ 2) / 2;
+           gradient = (g, x, p) -> (g .= d .* x), hvp = (Hv, x, v, p) -> (Hv .= d .* v));
+
+julia> P = Diagonal(d .* (1 .+ sin.(1:50) ./ 2));
+
+julia> _, plain = solve(stiff, ones(50), RiemannianTrustRegion(; radius = 1e4); g_reltol = 1e-4);
+
+julia> _, status = solve(stiff, ones(50), RiemannianTrustRegion(; radius = 1e4); g_reltol = 1e-4,
+           preconditioner = P);
+
+julia> status.code, 5 * status.hvp_calls < plain.hvp_calls
+(GeometricSolvers.SUCCESS, true)
+```
+
+**The radius is a length in the norm of `P`.** With a preconditioner the trust region is
+``\|\eta\|_P = \sqrt{\eta^T P \eta} \leq \Delta``, and `radius` and `max_radius` are bounds of ``\|\eta\|_P``.
+For a ``P`` near the Hessian, ``\|\eta\|_P^2 / 2`` is near the quadratic part of the model, so a suitable
+radius depends on the scale of `f` and no longer on that of `x`. A factor ``\sigma`` in ``P`` changes no inner
+iterate, but the ball of ``\sigma P`` with the radius ``\Delta`` is the ball of ``P`` with the radius
+``\Delta / \sqrt{\sigma}``. The `stepnorm` of the status stays the Euclidean length of the step.
+
+**A refresh.** The solver calls [`GeometricOptimizers.refresh!`](@ref)`(P, x, p)` once per step, at the iterate
+`x` and before the first product, and never at a trial point. It does nothing by default. A refresh keeps the
+number ``\Delta``, which is then a length in the norm of the new ``P``.
+
+**The cost.** One inner iteration calls `ldiv!` once at its start and once after each product that does not end
+on the boundary.
+
+**A matrix that is not positive definite.** The solver tests the numbers ``r^T P^{-1} r`` that the inner
+iteration computes. Where one is negative or not finite, or the first one is 0, the trial starts again without
+``P``, and the radius is the same number ``\Delta``, in the Euclidean norm. The products before that stay in
+`hvp_calls`. `status.preconditioner_failures` counts these trials, so a step with a refused trial can count
+more than one. A count of 0 does not prove that ``P`` is positive definite. An error that `ldiv!` raises ends
+the solve.
+
+```jldoctest trustregion
+julia> _, status = solve(stiff, ones(50), RiemannianTrustRegion(; radius = 1e4); g_reltol = 1e-4,
+           preconditioner = Diagonal(-d));
+
+julia> status.code, status.preconditioner_failures > 0
+(GeometricSolvers.SUCCESS, true)
+```
+
+[The preconditioned iteration](@ref) has the derivation.
+
 ### The options
 
 | keyword | default | meaning |
@@ -163,13 +220,14 @@ does not read the `transport` of `Ambient`.
 | `inner_iterations` | `nothing` | the largest number of products of one inner iteration, at least 1; with `nothing`, the number of entries of `x`, over all leaves of a tree, which bounds any other value too |
 | `representation` | `nothing` | [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref) for a manifold point; with `nothing`, `Lift()` |
 
-The radius is a length in the space of `x`, and on a manifold the length of a tangent vector in the metric of
-the representation. A solve adapts it, but a default of 1 suits unknowns of the scale 1. Where the unknowns
-have the scale ``10^6``, the radius doubles about twenty times before the steps have that length, and where
-they have the scale ``10^{-6}`` the first trials can be refused. Set `radius` to the distance that the first
-step may go. A problem whose unknowns have different scales needs a change of variables, because the ball has
-the same radius in every direction. With `g_abstol = 0`, the default, a positive factor on the objective
-changes neither the steps nor the tests, up to rounding, unless values overflow or underflow.
+The radius is a length in the space of `x`, on a manifold the length of a tangent vector in the metric of the
+representation, and with a preconditioner ``P`` a length in the norm of ``P``. A solve adapts it, but without a
+``P`` a default of 1 suits unknowns of the scale 1. Where the unknowns have the scale ``10^6``, the radius
+doubles about twenty times before the steps have that length, and where they have the scale ``10^{-6}`` the
+first trials can be refused. Set `radius` to the distance that the first step may go. A problem whose unknowns
+have different scales needs a change of variables or a preconditioner, because the ball has the same radius in
+every direction. With `g_abstol = 0`, the default, a positive factor on the objective changes neither the steps
+nor the tests, up to rounding, unless values overflow or underflow.
 
 ### The cost of a step
 
@@ -202,7 +260,7 @@ gradient fills compares the values of `x` before it is used again.
   `hvp`, or a change of variables that gives the array leaf the scale 1.
 - [`Cayley`](@ref) and `Ambient` need an LU factorisation on the device of the point.
   `Lift(; retraction = Geodesic())` needs none.
-- The inner iteration has no preconditioner.
+- A preconditioner needs a plain array as the start.
 - The method ignores the keyword `hessian` of the problem.
 - A solve ends at a stationary point, which can be a saddle point: a start with ``\nabla f(x_0) = 0``
   takes no step.
@@ -269,6 +327,8 @@ The iteration stops inside the ball at
 where ``g_0`` is the gradient at the start of the solve, or at the iterate where the parameters last changed.
 It also stops after `inner_iterations` products.
 
+[The preconditioned iteration](@ref) replaces these norms by those of ``P`` and ``P^{-1}``.
+
 ### The step to the boundary
 
 Where all curvatures so far are positive, the norms of the iterates increase [steihaug1983conjugate](@cite).
@@ -303,6 +363,119 @@ b = -c + \sqrt{c^2 + 1 - a^2} = \frac{1 - a^2}{c + \sqrt{c^2 + 1 - a^2}} .
 
 The code takes the second one for ``c > 0``, where the first one subtracts two numbers that can be nearly
 equal.
+
+### The preconditioned iteration
+
+Let ``P`` be symmetric positive definite, write ``P = L L^T``, and take the variable ``y = L^T x``. The objective
+``\hat{f}(y) = f(L^{-T} y)`` has the gradient ``\hat{g} = L^{-1} g`` and the Hessian
+``\hat{H} = L^{-1} H L^{-T}``, which is near ``\mathbb{I}`` where ``P`` is near ``H``. A step ``\eta`` in `x` is
+the step ``\hat{\eta} = L^T \eta`` in ``y``. The two steps have the same model value, and
+
+```math
+\hat{g}^T \hat{\eta} + \frac{1}{2} \hat{\eta}^T \hat{H} \hat{\eta} = g^T \eta + \frac{1}{2} \eta^T H \eta ,
+\qquad
+\|\hat{\eta}\|^2 = \eta^T L L^T \eta = \|\eta\|_P^2 .
+```
+
+The preconditioned iteration is the iteration above for ``\hat{f}``, written in the variables of `x`. Its ball is
+therefore ``\|\eta\|_P \leq \Delta``. The residual is ``\hat{r} = \hat{g} + \hat{H} \hat{\eta} = L^{-1} r`` with
+``r = g + H \eta``, and with ``z = P^{-1} r``
+
+```math
+\|\hat{r}\|^2 = r^T L^{-T} L^{-1} r = r^T P^{-1} r = r^T z .
+```
+
+A direction ``\hat{p} = L^T p`` has the curvature ``\hat{p}^T \hat{H} \hat{p} = p^T H p``. The update
+``\hat{p}_{j+1} = -\hat{r}_{j+1} + \beta_j \hat{p}_j``, multiplied by ``L^{-T}``, has the first term
+``L^{-T} L^{-1} r_{j+1} = z_{j+1}``. So neither ``L`` nor a product with ``P`` is needed:
+
+```math
+p_0 = -z_0 , \quad
+\alpha_j = \frac{r_j^T z_j}{p_j^T H p_j} , \quad
+\eta_{j+1} = \eta_j + \alpha_j p_j , \quad
+r_{j+1} = r_j + \alpha_j H p_j , \quad
+\beta_j = \frac{r_{j+1}^T z_{j+1}}{r_j^T z_j} , \quad
+p_{j+1} = -z_{j+1} + \beta_j p_j .
+```
+
+**The norms.** The step to the boundary needs ``\|\eta_j\|_P``, ``\|p_j\|_P`` and ``\eta_j^T P p_j``. They come
+from recurrences [conn2000trust](@cite), and `P` needs no method for a product. The residual is orthogonal to
+the earlier directions, ``r_{j+1}^T p_i = \hat{r}_{j+1}^T \hat{p}_i = 0`` for ``i \leq j``, and so also to
+``\eta_{j+1}``, which is a sum of them. With ``P z_{j+1} = r_{j+1}``,
+
+```math
+\begin{aligned}
+\|p_{j+1}\|_P^2 &= z_{j+1}^T r_{j+1} - 2 \beta_j \, r_{j+1}^T p_j + \beta_j^2 \|p_j\|_P^2
+    = r_{j+1}^T z_{j+1} + \beta_j^2 \|p_j\|_P^2 , \\
+\eta_{j+1}^T P p_{j+1} &= -\eta_{j+1}^T r_{j+1} + \beta_j \, \eta_{j+1}^T P p_j
+    = \beta_j \left(\eta_j^T P p_j + \alpha_j \|p_j\|_P^2\right) , \\
+\|\eta_{j+1}\|_P^2 &= \|\eta_j\|_P^2 + 2 \alpha_j \, \eta_j^T P p_j + \alpha_j^2 \|p_j\|_P^2 ,
+\end{aligned}
+```
+
+from ``\|p_0\|_P^2 = r_0^T z_0`` and ``\eta_0 = 0``. All terms on the right are positive or 0 as long as the
+curvatures are positive, so none of these sums cancels.
+
+The code keeps the direction ``d_j = p_j / \|p_j\|_P``, and the numbers ``\delta_j = \|p_j\|_P``,
+``\gamma_j = \sqrt{r_j^T z_j}``, ``c_j = \eta_j^T P d_j`` and ``\|\eta_j\|_P``. With the length
+``t_j = \alpha_j \delta_j`` of the step along ``d_j`` the recurrences are
+
+```math
+\delta_{j+1} = \sqrt{\gamma_{j+1}^2 + (\beta_j \delta_j)^2} , \qquad
+c_{j+1} = \frac{\beta_j \delta_j}{\delta_{j+1}} (c_j + t_j) , \qquad
+\|\eta_{j+1}\|_P = \sqrt{\|\eta_j\|_P^2 + 2 t_j c_j + t_j^2} .
+```
+
+The point on the sphere is the one of [The step to the boundary](@ref) with ``a = \|\eta_j\|_P / \Delta`` and
+``c = c_j / \Delta``. Without a ``P`` the code computes these norms and the inner product from the vectors.
+
+**The stop.** The iteration stops inside the ball at
+
+```math
+\sqrt{r_j^T P^{-1} r_j} \leq \sqrt{g^T P^{-1} g} \, \min\left(\frac{1}{10}, \frac{\nu}{\nu_0}\right) ,
+```
+
+where ``\nu`` is the number that the gradient test reads, by default ``\|g\|``, and ``\nu_0`` is its value at the
+start of the solve, or at the iterate where the parameters last changed. The predicted decrease
+``-\frac{1}{2} (g + r)^T \eta``, the ratio and the rule of the radius are those without ``P``.
+
+**The change of variables in a solve.** With a fixed ``P``, the iterates for ``f`` with the preconditioner are
+therefore the iterates for ``\hat{f}`` without one, mapped by ``x = L^{-T} y``, as long as the
+factor ``\nu / \nu_0`` changes no inner stop. That number is ``\|g\| / \|g_0\|`` in `x` and
+``\|L^{-1} g\| / \|L^{-1} g_0\|`` in ``y``. With the keyword `gradient_norm = g -> norm(L \ g)` it is the same
+number in both.
+
+```jldoctest trustregion
+julia> A, L = [3.0 1.0 0.0; 1.0 5.0 2.0; 0.0 2.0 9.0], [2.0 0.0 0.0; 1.0 3.0 0.0; -1.0 1.0 1.5];
+
+julia> φ(x) = dot(x, A * x) / 2 + sum(x .^ 4) / 4 - sum(x);
+
+julia> ∇φ(x) = A * x .+ x .^ 3 .- 1;
+
+julia> in_x = OptimizationProblem((x, p) -> φ(x); gradient = (g, x, p) -> (g .= ∇φ(x)));
+
+julia> in_y = OptimizationProblem((y, p) -> φ(L' \ y); gradient = (g, y, p) -> (g .= L \ ∇φ(L' \ y)));
+
+julia> x, _ = solve(in_x, [3.0, -2.0, 2.0], RiemannianTrustRegion(); max_iterations = 3,
+           preconditioner = Cholesky(L, 'L', 0), gradient_norm = g -> norm(L \ g));
+
+julia> y, _ = solve(in_y, L' * [3.0, -2.0, 2.0], RiemannianTrustRegion(); max_iterations = 3);
+
+julia> isapprox(x, L' \ y; rtol = 1e-5)
+true
+```
+
+**Convergence.** For a fixed ``P``, [Global convergence](@ref) and [Local convergence](@ref) hold for ``\hat{f}``,
+with the constants of ``\hat{f}`` and one exception in the local bound. By default the stop above reads
+``\nu = \|g\| = \|L \hat{g}\| \leq \sqrt{\|P\|} \, \|\hat{g}\|``, so that bound has
+``\sqrt{\|P\|} / \|g_0\|`` in place of ``1 / \|\hat{g}_0\|``. With `gradient_norm = g -> norm(L \ g)` it has
+``1 / \|\hat{g}_0\|``. The convergence is quadratic in both cases.
+
+Where a refresh changes ``P``, the bounds of a step hold in the norm of the ``P_k`` of that step. The argument
+of [Global convergence](@ref) then still holds if ``\|P_k\|`` and ``\|P_k^{-1}\|`` are bounded over all
+steps, because ``\|L_k^{-1} g\| \geq \|g\| / \sqrt{\|P_k\|}`` and
+``\|\hat{H}_k\| \leq \|H\| \, \|P_k^{-1}\|``. For a trial that starts again without ``P``, the bounds hold
+with ``\mathbb{I}`` in place of ``P_k``.
 
 ### A singular Hessian
 
@@ -398,6 +571,10 @@ gradient by the order ``\varepsilon \|x\| \|H\|``, and the product by the order
 ``\varepsilon \|x\| \|H\| / h \leq \sqrt{\varepsilon} \, \|H\|``. Where the gradient has no larger error, both
 terms are of the order ``\sqrt{\varepsilon}``. An ``h`` without the factor ``\|x\|`` would vanish in the
 rounding of a large ``x``, and an ``h`` without the 1 would be 0 at ``x = 0``.
+
+The directions of [The preconditioned iteration](@ref) have the norm 1 in ``P`` and another Euclidean norm. The
+code divides ``h`` by ``\|d\|`` there, so that the two points of the difference keep the distance
+``\sqrt{\varepsilon} \, (1 + \|x\|)`` for every scale of ``P``.
 
 ### Global convergence
 
