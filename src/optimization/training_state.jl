@@ -17,8 +17,11 @@ all subsequent steps after it equal those of `opt` bit for bit, on the same mach
   [`MomentumMethod`](@ref), `m₁`, `rms₂` and `t` for [`Adam`](@ref), [`AdamWithEuclideanDecay`](@ref) and
   [`ScalarMomentAdam`](@ref), and `A₁`, `K₁`, `V_W`, `v_K` and `t` for [`FactoredStiefelAdam`](@ref). For
   a [`CompositeMethod`](@ref) it is the tree of these.
+- With a [`StochasticArmijo`](@ref) the state has one more key, `step_size = (; α, linesearch_failures)`:
+  the step at which the next search starts, and the count of the status. A schedule and a
+  [`StochasticPolyak`](@ref) have no state, and the key is absent.
 
-**Not saved:** the method and its coefficients, the schedule, the problem, `rng`, and a
+**Not saved:** the method and its coefficients, the schedule or the rule, the problem, `rng`, and a
 [`HeldOutStopping`](@ref). The caller builds the optimizer for the import with the same ones. `rng`
 matters only after an edit of a leaf in `Lift`.
 
@@ -34,19 +37,21 @@ end
     import_state!!(opt::TrainingSolver, s)
 
 Set `opt` to the state `s` of [`GeometricOptimizers.export_state`](@ref) and return it. `opt` comes from
-the same problem, method, schedule and shapes of the parameters as the exported one; its own iterate and
-`rng` do not matter. `s` keeps its arrays.
+the same problem, method, schedule or rule, and shapes of the parameters as the exported one; its own
+iterate and `rng` do not matter. `s` keeps its arrays.
 
 The entries are paired by key. A missing or an extra key, another size and another element type raise an
-`ArgumentError`, and `opt` stays as it was. This refuses the state of a method with another layout. The
+`ArgumentError`, and `opt` stays as it was. This refuses the state of a method with another layout, and a
+state with the key `step_size` where `opt` has no [`StochasticArmijo`](@ref), or the reverse. The
 state does not name its method, so an import cannot tell two methods with one layout apart:
 [`Adam`](@ref) and [`AdamWithEuclideanDecay`](@ref) each take the state of the other. The caller makes
 sure that the method and its coefficients are the same. The values are not tested: after the import of a
-`NaN` the next step returns `NONFINITE`. The exception is a `NaN` only in the complement `λ` of a leaf in
-`Lift`: the next step takes it for an edit, completes the point with a new `λ` from `rng`, and starts the
-moments of the leaf again. `stepnorm` is reset to zero on import, so any `NONFINITE` batch before the
-next accepted step reports `stepnorm = 0`, while every accepted step and all subsequent steps match bit
-for bit.
+`NaN` the next step returns `NONFINITE`. Two exceptions hold: a `NaN` only in the complement `λ` of a leaf
+in `Lift` (the next step takes it for an edit, completes the point with a new `λ` from `rng`, and starts
+the moments of the leaf again), and a `NaN` in `step_size.α` of a [`StochasticArmijo`](@ref) (the next
+search replaces it with `min(1, ceiling)` and runs from there). `stepnorm` is reset to zero on import, so
+any `NONFINITE` batch before the next accepted step reports `stepnorm = 0`, while every accepted step and
+all subsequent steps match bit for bit.
 """
 function import_state!!(opt::TrainingSolver, s)
     (; state, method) = opt.solver
@@ -55,6 +60,7 @@ function import_state!!(opt::TrainingSolver, s)
     _write_arrays!(_live_point(state.geo, state.pt), saved.x)
     copy_point!!(state.prev_pt, state.geo, state.pt)
     _write_method!(method, state.method_state, saved.method)
+    _write_step_size!(opt, opt.step_size, saved)
     state.iterations = saved.iterations
     state.f_calls = saved.f_calls
     state.g_calls = saved.g_calls
@@ -70,7 +76,15 @@ function _live_state(opt::TrainingSolver)
     (; x = _live_point(state.geo, state.pt),
         method = _live_method(method, state.method_state),
         iterations = state.iterations, epoch = opt.epoch,
-        f_calls = state.f_calls, g_calls = state.g_calls)
+        f_calls = state.f_calls, g_calls = state.g_calls,
+        _live_step_size(opt, opt.step_size)...)
+end
+
+# The state of the step size: none for a schedule and for a rule that reads only its batch.
+_live_step_size(_, _) = (;)
+function _live_step_size(opt, ::StochasticArmijo)
+    (; step_size = (;
+        α = opt.search_start, opt.solver.state.linesearch_failures))
 end
 
 _live_point(::EuclideanGeometry, pt) = pt
@@ -133,6 +147,13 @@ end
 _write_arrays!(live::AbstractArray, saved) = (copyto!(live, saved); nothing)
 function _write_arrays!(live::NamedTuple{K}, saved::NamedTuple{K}) where {K}
     foreach(k -> _write_arrays!(live[k], saved[k]), K)
+end
+
+_write_step_size!(_, _, _) = nothing
+function _write_step_size!(opt, ::StochasticArmijo, saved)
+    opt.search_start = saved.step_size.α
+    opt.solver.state.linesearch_failures = saved.step_size.linesearch_failures
+    nothing
 end
 
 function _write_method!(_, ms, saved::NamedTuple{K}) where {K}

@@ -51,12 +51,12 @@ standard_fixed_step(T) = Static(T(1e-3))
     STANDARD_COLUMNS
 
 The twenty columns of the standard test set, all with the default retraction. The three columns of
-`Newton` and that of `RiemannianTrustRegion` run on the problems on a `Vector` only. The ten `core`
-columns solve an `OptimizationProblem`: `GradientMethod core`, `GradientMethod core Backtracking`,
-`MomentumMethod core Static`, `Adam core Static`, `BFGS core`, `DFP core`, and `LBFGS core` across all
-eleven problems (in the default `Lift()` representation on manifolds and parameter trees), and
-`Newton core`, `Newton core spectral`, with a `SpectralModification`, and `RiemannianTrustRegion core`,
-with the products of the Hessian by differences of gradients, on those on a `Vector`.
+`Newton` run on the problems on a `Vector` only. The ten `core` columns solve an `OptimizationProblem`:
+`GradientMethod core`, `GradientMethod core Backtracking`, `MomentumMethod core Static`,
+`Adam core Static`, `BFGS core`, `DFP core`, `LBFGS core`, and `RiemannianTrustRegion core`, with the
+products of the Hessian by differences of gradients, across all eleven problems (in the default `Lift()`
+representation on manifolds and parameter trees), and `Newton core` and `Newton core spectral`, with a
+`SpectralModification`, on those on a `Vector`.
 `GradientMethod core`, `BFGS core`, `DFP core`, `LBFGS core`, and the two of `Newton` have the default
 line search of their method.
 `LevenbergMarquardt` runs on problems with a residual (`residual_only = true`) through
@@ -98,7 +98,7 @@ const STANDARD_COLUMNS = (
             Float64, Newton(; modification = GeometricOptimizers.SpectralModification())),
         T -> nothing, 200, true),
     StandardColumn(
-        "RiemannianTrustRegion core", RiemannianTrustRegion(), T -> nothing, 200, true),
+        "RiemannianTrustRegion core", RiemannianTrustRegion(), T -> nothing, 200, false),
     StandardColumn("LevenbergMarquardt",
         GeometricSolvers.GaussNewton(;
             globalization = GeometricSolvers.LevenbergMarquardt()),

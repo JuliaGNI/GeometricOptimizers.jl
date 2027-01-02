@@ -2,14 +2,14 @@
 
 `test/verification/standard.jl` runs eleven problems with known minimum values under twenty columns,
 a method with its line search or least-squares solver, in `Float32` and `Float64`. The three columns
-of `Newton` (`Newton default`, `Newton core`, and `Newton core spectral`) and
-`RiemannianTrustRegion core` run on the seven problems on a `Vector` only. The ten `core` columns
-solve an `OptimizationProblem`: `GradientMethod core`, `GradientMethod core Backtracking`,
-`MomentumMethod core Static`, `Adam core Static`, `BFGS core`, `DFP core`, and `LBFGS core` across all
-eleven problems (in the default `Lift()` representation on manifolds and parameter trees), the two of
-`Newton`, and that of `RiemannianTrustRegion`, which has no line search and no `hvp`, so its gradient
-count holds one gradient per Hessian-vector product. `LevenbergMarquardt` runs on problems with a
-residual (`network`) through `ParameterLeastSquaresProblem`, so there are 388 cells. The test compares
+of `Newton` (`Newton default`, `Newton core`, and `Newton core spectral`) run on the seven problems on a
+`Vector` only. The ten `core` columns solve an `OptimizationProblem`: `GradientMethod core`,
+`GradientMethod core Backtracking`, `MomentumMethod core Static`, `Adam core Static`, `BFGS core`,
+`DFP core`, `LBFGS core`, and `RiemannianTrustRegion core` across all eleven problems (in the default
+`Lift()` representation on manifolds and parameter trees), and the two of `Newton`.
+`RiemannianTrustRegion core` has no line search and no `hvp`, so its gradient count holds one gradient
+per Hessian-vector product. `LevenbergMarquardt` runs on problems with a residual (`network`) through
+`ParameterLeastSquaresProblem`, so there are 396 cells. The test compares
 each cell with the reference table `test/verification/standard_reference.csv`. The problems are in
 `test/helpers/standard_problems.jl`, and the columns, the runner and the comparison in
 `test/helpers/standard_cells.jl`.

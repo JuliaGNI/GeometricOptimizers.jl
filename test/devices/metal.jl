@@ -25,6 +25,7 @@ using Test
 
 if Metal.functional()
     include(joinpath(@__DIR__, "..", "helpers", "allocations.jl"))
+    include(joinpath(@__DIR__, "..", "helpers", "curvature_problems.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_products.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_manifolds.jl"))
     include(joinpath(@__DIR__, "..", "..", "scripts", "device_solve.jl"))
@@ -209,6 +210,50 @@ if Metal.functional()
         @test device_status.hvp_calls > 0
         # the smallest curvature is 1, so each error is at most the norm of its gradient
         @test norm(Array(y) - x) ≤ 2 * sqrt(eps(T)) * norm(d .* x₀ .+ x₀ .^ 3 .- 1)
+    end
+
+    @testset "RiemannianTrustRegion on manifolds and a tree runs on Metal, $name" for (name, exact) in (
+        ("with hvp", true), ("without hvp", false))
+        T = Float32
+        allowscalar(false)
+        device(x::AbstractArray) = MtlArray(x)
+        device(Y::StiefelManifold) = StiefelManifold(MtlArray(Y.A))
+        device(Y::GrassmannManifold) = GrassmannManifold(MtlArray(Y.A))
+        device(x::NamedTuple) = map(device, x)
+        device(x::NetworkParameters) = NetworkParameters(
+            (Y = device(x.Y), Z = device(x.Z), v = device(x.v)))
+        storage(Y) = Y.A
+        storage(x::NetworkParameters) = vcat(vec(x.Y.A), vec(x.Z.A), x.v)
+        S, G = trace_data(StiefelManifold, T), trace_data(GrassmannManifold, T)
+        both = OptimizationProblem(
+            (x, p) -> TRACE.f(x.Y, p.S) + TRACE.f(x.Z, p.G) + sum(abs2, x.v) / 2;
+            gradient = (g, x, p) -> (trace_gradient!(g.Y, x.Y, p.S);
+                trace_gradient!(g.Z, x.Z, p.G);
+                g.v .= x.v;
+                nothing),
+            hvp = exact ?
+                  (Hv, x, v, p) -> (trace_product!(Hv.Y, x.Y, v.Y, p.S);
+                trace_product!(Hv.Z, x.Z, v.Z, p.G);
+                Hv.v .= v.v;
+                nothing) : nothing)
+        tree = NetworkParameters((Y = trace_point(StiefelManifold, T),
+            Z = trace_point(GrassmannManifold, T), v = T[1, -2, 3]))
+        single = exact ? TRACE : TRACE_DIFFERENCES
+        # the rounding of the device product enters the difference of two gradients over `√eps(T)`
+        bound = exact ? 1000 * eps(T) : 32 * sqrt(eps(T))
+        for representation in (Lift(), Lift(; retraction = Geodesic()), Ambient()),
+            (prob, x₀, p) in ((single, tree.Y, S), (single, tree.Z, G), (
+                both, tree, (; S, G)))
+
+            method = RiemannianTrustRegion(; representation)
+            x, _ = solve(prob, x₀, method, p; rng = Random.Xoshiro(1), max_iterations = 3)
+            y, status = solve(prob, device(x₀), method, device(p);
+                rng = Random.Xoshiro(1), max_iterations = 3)
+            @test storage(y) isa MtlArray{T}
+            @test status.iterations == 3 && status.hvp_calls > 0
+            @test norm(Array(storage(y)) - storage(x)) ≤ bound
+            @test norm(storage(x) - storage(x₀)) > 0.1
+        end
     end
 
     @testset "ParameterLeastSquaresProblem runs on Metal under allowscalar(false)" begin
@@ -746,16 +791,24 @@ if Metal.functional()
         device(x) = NetworkParameters((; Y = device(x.Y), W = MtlArray(x.W)))
         stored(Y::BiorthogonalManifold) = Array(Y.A)
         stored(x) = vcat(vec(Array(x.Y.A)), vec(Array(x.W)))
-        for method in (GradientMethod(; linesearch, representation),
+        # the quasi-Newton methods start near the target, where the pairs have positive curvature
+        near = T.(Y.A .+ randn(rng, N, n2) ./ 10)
+        fixed = GeometricOptimizers.GeometricSolvers.Static(T(0.25))
+        for (method, target) in (
+                (GradientMethod(; linesearch, representation), C),
             # the default search evaluates the slope at trials
-                GradientMethod(; representation),
-                MomentumMethod(; α = T(0.5), linesearch, representation),
-                Adam(; linesearch, representation),
-                ScalarMomentAdam(; linesearch, representation)),
+                (GradientMethod(; representation), C),
+                (MomentumMethod(; α = T(0.5), linesearch, representation), C),
+                (Adam(; linesearch, representation), C),
+                (ScalarMomentAdam(; linesearch, representation), C),
+                (BFGS(; linesearch = fixed, representation), near),
+                (DFP(; linesearch = fixed, representation), near),
+                (LBFGS(; linesearch = fixed, representation), near),
+                (LBFGS(; initial = :bfgs, linesearch = fixed, representation), near)),
             x in (Y, NetworkParameters((; Y, W)))
 
-            host = init(prob, x, method, C; rng = Random.Xoshiro(75))
-            dev = init(prob, device(x), method, MtlArray(C); rng = Random.Xoshiro(75))
+            host = init(prob, x, method, target; rng = Random.Xoshiro(75))
+            dev = init(prob, device(x), method, MtlArray(target); rng = Random.Xoshiro(75))
             for _ in 1:5
                 a = GeometricOptimizers.step!!(host)
                 b = GeometricOptimizers.step!!(dev)
@@ -864,6 +917,37 @@ if Metal.functional()
         @test on_metal(restored)
         compare(device, host)
         compare(restored, host)
+    end
+
+    # The two sides can count different trials where a trial passes the test within its rounding error,
+    # so the steps are compared and not the counts. A search takes its step from a difference of losses,
+    # which magnifies their rounding. Over 10 steps from six starts, the largest relative difference of a
+    # loss, a step or a leaf is `1.2e-6` with `StochasticArmijo` and `2e-7` with `StochasticPolyak`. The
+    # bound `1e-5` leaves a margin for another device.
+    isdefined(@__MODULE__, :MIXED) ||
+        include(joinpath(@__DIR__, "..", "helpers", "training_fixtures.jl"))
+    @testset "a mixed composite tree trains on Metal with $(nameof(typeof(rule))) and matches the host" for rule in (
+        StochasticPolyak(; α_max = 1e-1), StochasticArmijo(; α_max = 1))
+        T = Float32
+        allowscalar(false)
+        build(place) = TrainingOptimizer(MIXED, mixed_tree(T; place),
+            CompositeMethod(FactoredStiefelAdam(), Adam()), mixed_batch(T, 1; place);
+            step_size = rule, rng = Random.Xoshiro(3))
+        host, device = build(identity), build(MtlArray)
+        start = host_leaves(host.solver.state.x)
+        for k in 1:10
+            s_h = GeometricOptimizers.step!!(host, mixed_batch(T, k))
+            s_d = GeometricOptimizers.step!!(device, mixed_batch(T, k; place = MtlArray))
+            @test s_d.code === s_h.code === GeometricOptimizers.MAXITERS
+            @test s_d.f ≈ s_h.f rtol = 1e-5
+            @test s_d.stepnorm ≈ s_h.stepnorm rtol = 1e-5
+        end
+        d, h = host_leaves(device.solver.state.x), host_leaves(host.solver.state.x)
+        for k in keys(h)
+            @test norm(d[k] - h[k]) ≤ T(1e-5) * max(1, norm(h[k]))
+            @test norm(d[k] - start[k]) > 1e-2
+        end
+        @test all(x -> coordinates(x) isa MtlArray{T}, mixed_leaves(device.solver.state.x))
     end
 else
     @test_skip Metal.functional()

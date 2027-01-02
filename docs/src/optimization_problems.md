@@ -155,11 +155,12 @@ geodesic step on a `StiefelManifold` are:
 
 ## The symplectic Stiefel and the biorthogonal manifold
 
-[`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref) and [`ScalarMomentAdam`](@ref) run
-on a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), as the start and as a
-leaf of a tree, with [`GeometricOptimizers.Lift`](@ref) and either retraction. The symplectic Stiefel
-manifold also takes [`GeometricOptimizers.Ambient`](@ref), which
-[A symplectic step without a section](@ref) describes. Here the loss is half the squared distance to a
+[`GradientMethod`](@ref), [`MomentumMethod`](@ref), [`Adam`](@ref), [`ScalarMomentAdam`](@ref),
+[`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) run on a [`SymplecticStiefelManifold`](@ref) and a
+[`BiorthogonalManifold`](@ref), as the start and as a leaf of a tree, with
+[`GeometricOptimizers.Lift`](@ref) and either retraction. The symplectic Stiefel manifold also takes
+[`GeometricOptimizers.Ambient`](@ref), which [A symplectic step without a section](@ref) describes. Here
+the loss is half the squared distance to a
 point of the manifold:
 
 ```@example problem
@@ -184,20 +185,23 @@ they do not depend on the section.
 | [`MomentumMethod`](@ref) | the gradient in the metric | no |
 | [`ScalarMomentAdam`](@ref) | the gradient in the metric and its norm | no |
 | [`Adam`](@ref) | the derivative with respect to the coordinates | yes for ``n < N``, through its entrywise moments |
+| [`BFGS`](@ref), [`DFP`](@ref) | the derivative, and the inverse ``M^{-1}`` of the metric | only where the test of ``Q`` against round-off acts |
+| [`LBFGS`](@ref) | the derivative, and the inverse ``M^{-1}`` of the metric | no |
 
-"No" holds in exact arithmetic. With `representation = nothing`, [`ScalarMomentAdam`](@ref) takes the
-representation of each leaf from its type: `Ambient(; transport = RotationTransport())` on a Stiefel or a
-Grassmann leaf and `Lift()` on these two. A representation that is given holds for all leaves.
+[Metrics that depend on the point](@ref) gives the formulas of the last three methods. "No" holds in exact
+arithmetic. With `representation = nothing`, [`ScalarMomentAdam`](@ref) takes the representation of each
+leaf from its type: `Ambient(; transport = RotationTransport())` on a Stiefel or a Grassmann leaf and
+`Lift()` on these two. A representation that is given holds for all leaves.
 
 These raise an `ArgumentError` on the two manifolds, also for one leaf of a tree:
 
 - [`AdamWithEuclideanDecay`](@ref) and [`FactoredStiefelAdam`](@ref);
-- the [Quasi-Newton methods](@ref) [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref);
 - [`Newton`](@ref), which takes vectors only and refuses every manifold;
+- [`RiemannianTrustRegion`](@ref), whose curvature term is that of the other two manifolds;
 - `Geodesic(ProjectedSkew())`, whose lift must be skew-symmetric;
 - `Ambient` on a [`BiorthogonalManifold`](@ref), and on a [`SymplecticStiefelManifold`](@ref) with
-  [`EuclideanMetric`](@ref) or with [`Adam`](@ref), whose entrywise moments need the coordinates of a
-  lift;
+  [`EuclideanMetric`](@ref), with [`Adam`](@ref), whose entrywise moments need the coordinates of a
+  lift, or with [`BFGS`](@ref), [`DFP`](@ref) or [`LBFGS`](@ref);
 - `reorthonormalize_every > 0`, because there is no projection onto these manifolds;
 - an element type other than `Float16`, `Float32` and `Float64`;
 - a [`SymplecticStiefelManifold`](@ref) on a device with `Lift`, because its section is computed on the
@@ -284,9 +288,8 @@ gradient and the slope.
 
 [`BFGS`](@ref), [`DFP`](@ref) and [`LBFGS`](@ref) take the direction ``-Q\nabla{}f(x)``, where ``Q``
 approximates the inverse of the Hessian. They build ``Q`` from the gradients of the steps, and a step
-needs no second derivative. They accept the starts of [`GradientMethod`](@ref) that hold no
-[`SymplecticStiefelManifold`](@ref) and no [`BiorthogonalManifold`](@ref), and the keywords `linesearch`
-and `representation` of the first-order methods:
+needs no second derivative. They accept the starts of [`GradientMethod`](@ref), and the keywords
+`linesearch` and `representation` of the first-order methods:
 
 | method | default `linesearch` | `representation` on manifolds | memory for ``d`` intrinsic coordinates |
 |:--|:--|:--|:--|
@@ -314,7 +317,9 @@ For a quadratic ``f`` with the Hessian ``B``, ``\gamma = B\delta``. So the next 
 On a manifold both vectors are tangent vectors at ``x_{k+1}``, and the metric replaces the Euclidean
 inner product. In `Lift` they are coordinates in the moving frame of the section, which do not change
 along the step. In `Ambient` the solve transports ``\xi``, the old gradient and all stored pairs to
-``x_{k+1}``.
+``x_{k+1}``. On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref), ``\gamma`` is
+a difference of derivatives and not a tangent vector, and the matrix ``M^{-1}`` takes the place of ``I``;
+see [Metrics that depend on the point](@ref).
 
 ### The update of BFGS
 
@@ -423,9 +428,110 @@ julia> status.code, round(status.f; digits = 8)
 (GeometricSolvers.SUCCESS, -2.0)
 ```
 
+### A preconditioner for LBFGS
+
+The matrix ``Q_0 = \theta{}I`` scales all directions alike. Where the eigenvalues of the Hessian differ by
+many orders of magnitude, a few pairs do not correct that. A symmetric positive definite matrix ``P`` that
+approximates the Hessian, and whose systems are cheap to solve, gives a better one:
+
+```math
+Q_0 = \theta{}P^{-1}, \qquad \theta = \frac{\delta^T\gamma}{\gamma^TP^{-1}\gamma},
+```
+
+with the newest pair ``(\delta, \gamma)``. Without a pair, and with `initial = :bfgs`, ``\theta = 1``. The
+middle of the two loops is then ``z = \theta{}P^{-1}q``.
+
+**The scalar.** It is again the one that is nearest to the secant equation ``Q_0\gamma = \delta``, in the norm
+``\|v\|_P^2 = v^TPv``. The derivative
+
+```math
+\frac{1}{2}\frac{\mathrm{d}}{\mathrm{d}\theta}\|\theta{}P^{-1}\gamma - \delta\|_P^2
+    = (\theta{}P^{-1}\gamma - \delta)^TP\,P^{-1}\gamma
+    = \theta\,\gamma^TP^{-1}\gamma - \delta^T\gamma
+```
+
+vanishes at this ``\theta``, which is a minimum because ``\gamma^TP^{-1}\gamma > 0``. For ``P = I`` it is the
+``\theta`` above. A factor in ``P`` cancels, so the scale of ``P`` has an effect only where
+``\theta = 1``, as in the first step.
+
+**The change of variables.** Write ``P = LL^T`` and ``x = L^{-T}\hat{x}``. In the variable ``\hat{x}`` the pair
+is ``\hat{\delta} = L^T\delta``, ``\hat{\gamma} = L^{-1}\gamma``, so
+
+```math
+\hat{\delta}^T\hat{\gamma} = \delta^T\gamma, \qquad
+\hat{\gamma}^T\hat{\gamma} = \gamma^TP^{-1}\gamma, \qquad
+L^{-T}(\hat{\theta}I)L^{-1} = \theta{}P^{-1}.
+```
+
+The updates transform in the same way, ``Q = L^{-T}\hat{Q}L^{-1}``. So for a fixed step length the
+preconditioned method for ``f(x)`` is the method without a preconditioner for
+``\hat{f}(\hat{x}) = f(L^{-T}\hat{x})``, whose Hessian is ``L^{-1}\nabla^2f\,L^{-T}``. It is near ``I`` where
+``P`` is near ``\nabla^2f``.
+
+**Use.** The keyword `preconditioner` of `solve` and `init` takes any object with a method
+`LinearAlgebra.ldiv!(r, P, q)`, which writes ``P^{-1}q`` into `r`, such as a `Diagonal` or a `Cholesky`
+factorisation. The vectors have the shape of the iterate. It needs the method `LBFGS` and a plain array
+as the start; every other method and start raises an `ArgumentError`. The solver holds `P` itself and no copy.
+A step costs one `ldiv!`, and with `initial = :scaled` two once a pair exists.
+
+```jldoctest quasi-newton
+julia> using LinearAlgebra: Diagonal
+
+julia> d = exp10.(range(0, 6; length = 50));
+
+julia> stiff = OptimizationProblem((x, p) -> sum(d .* x .^ 2) / 2; gradient = (g, x, p) -> (g .= d .* x));
+
+julia> P = Diagonal(d .* (1 .+ sin.(1:50) ./ 2));
+
+julia> _, plain = solve(stiff, ones(50), LBFGS(); g_reltol = 1e-4);
+
+julia> _, status = solve(stiff, ones(50), LBFGS(); g_reltol = 1e-4, preconditioner = P);
+
+julia> status.code, 5 * status.iterations < plain.iterations
+(GeometricSolvers.SUCCESS, true)
+```
+
+**A refresh.** The solver calls [`GeometricOptimizers.refresh!`](@ref)`(P, x, p)` once per step, at the
+iterate `x` and before it builds the direction, and never at a trial point of the line search. It does
+nothing by default. A method for the type of `P` can change `P` there, and decides itself how often. The
+pairs ``(\delta, \gamma)`` are differences of iterates and of gradients and do not depend on ``P``, so the
+memory stays valid, and ``\theta`` is computed at each step with the present ``P``.
+
+```jldoctest quasi-newton
+julia> using LinearAlgebra: LinearAlgebra
+
+julia> struct HessianDiagonal
+           d::Vector{Float64}
+       end
+
+julia> LinearAlgebra.ldiv!(r, P::HessianDiagonal, q) = (r .= q ./ P.d);
+
+julia> GeometricOptimizers.refresh!(P::HessianDiagonal, x, p) = (P.d .= p .+ 3 .* x .^ 2; nothing);
+
+julia> quartic = OptimizationProblem((x, p) -> sum(p .* x .^ 2) / 2 + sum(x .^ 4) / 4);
+
+julia> x, status = solve(quartic, [1.0, 2.0], LBFGS(), [1.0, 1e4];
+           preconditioner = HessianDiagonal(ones(2)));
+
+julia> status.code, status.preconditioner_failures
+(GeometricSolvers.SUCCESS, 0)
+```
+
+**A matrix that is not positive definite.** The solver cannot check an opaque object in full. It tests the
+products that it computes: where ``\gamma^TP^{-1}\gamma``, ``\theta`` or ``q^T(\theta{}P^{-1})q`` is not
+positive and finite, the step goes along ``-\nabla{}f`` and the memory stays.
+`status.preconditioner_failures` counts these steps. A count above 0 says that ``P`` is not positive definite,
+or that the products leave the range of the element type. A count of 0 does not prove that it is. The
+product with ``q = 0`` says nothing about ``P`` and is not tested. The caller checks ``P`` when it builds
+it. An error that `ldiv!` raises ends the solve.
+
 ### The tests and the restarts
 
-The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
+These rules hold where no leaf is on a [`SymplecticStiefelManifold`](@ref) or a
+[`BiorthogonalManifold`](@ref). [Metrics that depend on the point](@ref) has the changes for such a leaf.
+
+The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory, or ``-P^{-1}\nabla{}f`` with a
+preconditioner ``P``. After that:
 
 - **Curvature test.** A pair is used only where ``\delta^T\gamma > 10^{-8}\|\delta\|\|\gamma\|``. The test
   does not depend on the scale of ``f`` or of ``x``. A pair that fails it leaves the memory and
@@ -447,6 +553,22 @@ The first step is ``-\nabla{}f``, with ``Q = I`` or an empty memory. After that:
   later updates can keep it. A direction that still descends can therefore be replaced. Both sides of
   the bound scale alike with ``f``, so it does not depend on the scale of ``f``. A zero gradient meets
   it, and keeps the memory of all three methods.
+- **First trial.** Before each search, except with `Static`, the three methods evaluate ``f`` at the first
+  trial step ``\alpha = 1``, or at the ceiling of the search or of the manifold where that is smaller. While
+  the value there is `NaN`, `Inf` or `-Inf`, they multiply ``\alpha`` by ``1/10``, at most ten times. So an
+  objective that returns such a value out of its domain, as `x[1] > 0 ? x[1] - log(x[1]) : Inf` does, shortens
+  the step and does not end the solve. An error of the objective, such as the `DomainError` of `log(-1.0)`, ends
+  it. The search starts from the last ``\alpha``. Where that is a shortened one, the search has the ceiling
+  ``5\alpha``, which is half of the last step without a finite value. The search does not repeat the
+  evaluations. With a step that is not shortened, this costs nothing for `StrongWolfe` and `Backtracking`,
+  unless the search raises its first trial to the smallest step whose decrease the rounding error of ``f``
+  does not hide. It then costs one value.
+  `Bisection` reads slopes. At each trial it evaluates the value first, and the gradient only where the value
+  is finite. A trial without a finite value ends the growth of its bracket. So without a `value_and_gradient`
+  it costs one value per trial, and the gradient is not called out of the domain. A `value_and_gradient` is
+  called there, and its value must not be finite. A `Static` step does not change, and evaluates the
+  gradient also where the value is not finite. It then ends the solve with `NONFINITE`, or with the error
+  that the gradient raises there.
 - **Restart.** Where the line search along a direction other than ``-\nabla{}f`` does not return
   `SUCCESS`, the step empties the memory and searches once more, along ``-\nabla{}f``. Each failed
   search adds 1 to `status.linesearch_failures`. A search along ``-\nabla{}f`` that returns `STALLED`
@@ -471,6 +593,85 @@ and two more rules hold for them in `LBFGS`:
   Gallivan on manifolds [huang2018riemannian](@cite). The value of ``\varepsilon`` is a choice of this
   package.
 
+### Metrics that depend on the point
+
+On a [`SymplecticStiefelManifold`](@ref) and a [`BiorthogonalManifold`](@ref) the matrix ``M`` of the
+metric in the coordinates of a lift is not ``I``, and it changes from point to point. A gradient then has
+two forms, the tangent vector ``g`` and the derivative ``d = Mg`` of
+[Derivative and Step Bound of a Lift](@ref). In this subsection ``a^Tb`` is the dot product of the
+coordinates, and ``\|v\|_x = \sqrt{v^TMv}`` is the norm in the metric at ``x``.
+
+**The pair.** The step ``\delta = \alpha\xi`` is a tangent vector, and
+``\gamma = d(x_{k+1}) - d(x_k)`` is a difference of derivatives. So ``\delta^T\gamma`` needs no metric. For
+the change of ``f`` to second order, ``\gamma = B\delta`` with a matrix ``B`` that maps a tangent vector to a
+derivative, and ``Q`` maps a derivative to a tangent vector. The updates of `BFGS` and `DFP` above hold as
+written, and the direction is ``\xi = -Qd``. A change of the section by a matrix ``P`` gives the
+coordinates ``P\delta``, ``P^{-T}\gamma`` and ``PQP^T``, and each term of the updates transforms like
+``Q``. A difference of ``g`` transforms like ``\delta``, so it cannot take the place of ``\gamma``.
+
+**The initial matrix.** A matrix that maps a derivative to a tangent vector and holds no information on
+``f`` is ``M^{-1}``, and ``-M^{-1}d = -g`` is steepest descent. It is ``M^{-1}`` that takes the place of
+``I``. Its closed form is in [Derivative and Step Bound of a Lift](@ref), and no linear system is solved
+for it. `BFGS` and `DFP` form ``M^{-1}`` when the first pair comes into use, at the start of the step of
+that pair. Until then the direction is ``-g`` at the present point.
+
+**The two loops of LBFGS.** The recursion starts from ``q = d``. The first loop subtracts multiples of
+``\gamma_i``, so ``q`` stays a derivative. Then ``z = \theta{}M^{-1}q`` is a tangent vector, and the second
+loop adds multiples of ``\delta_i``. With `initial = :scaled`, ``M`` is the metric at the present point. With
+`initial = :bfgs`, ``\theta = 1`` and ``M`` is the metric at the start of the step that gave the first pair
+after the memory was last empty, also where the memory has dropped that pair. The steps are then those of
+`BFGS` in exact arithmetic, as long as the memory holds every pair. For this metric the solve holds a copy
+of that one point with its section, beside the tangent vectors of the table above.
+
+**The scale.** The tangent vector of ``\gamma`` is ``M^{-1}\gamma``, and ``\theta`` minimises
+``\|\theta{}M^{-1}\gamma - \delta\|_x``. The derivative of the square with respect to ``\theta`` is
+``2(\theta\gamma^TM^{-1}\gamma - \delta^T\gamma)``, which vanishes for
+
+```math
+\theta = \frac{\delta^T\gamma}{\gamma^TM^{-1}\gamma}.
+```
+
+`LBFGS(; initial = :scaled)` takes this ``\theta`` from its newest pair, with ``M`` at the new point of that
+pair. `BFGS` and `DFP` take it after the test ``d^TQd \geq \epsilon\|Q\|_F\|d\|^2`` replaced ``Q``, with
+``M`` at the start of the step of the next pair. Their update then starts from ``\theta{}M^{-1}``. Where
+that pair fails a test below, the first pair in use after it updates ``M^{-1}``.
+
+**Both tests hold for every pair of the three methods**, also in a tree with one such leaf:
+
+- the curvature test ``\delta^T\gamma > 10^{-8}\|\delta\|_{x_{k+1}}\sqrt{\gamma^TM^{-1}\gamma}``, with ``M`` at
+  ``x_{k+1}``. By the Cauchy–Schwarz inequality the left side is at most the product of the two norms;
+- the cautious guard ``\delta^T\gamma \geq 10^{-4}\|\mathrm{grad} f(x_k)\|_{x_k}\|\delta\|^2_{x_{k+1}}``.
+
+`BFGS` and `DFP` also require a finite ``\gamma^TM^{-1}\gamma > 0`` with the ``M^{-1}`` that they form for the
+first pair, at ``x_k``. Only overflow and the round-off of an ill-conditioned point violate it.
+
+**A pair that fails a test empties the memory**, and the next step is along ``-g``. Elsewhere such a pair
+leaves the memory as it is.
+
+With `Cayley`, a step that meets the Wolfe conditions can fail the tests. The pair has
+``\delta^T\gamma = \alpha\left(d(x_{k+1})^T\xi - d(x_k)^T\xi\right)``, and the slope of the search at ``\alpha`` is
+``d(x_{k+1})^TW(\alpha)`` with the velocity ``W(\alpha)`` of [Derivative and Step Bound of a Lift](@ref),
+which in general is not ``\xi``. So ``\delta^T\gamma`` is not ``\alpha`` times the change of the slope, and
+the curvature condition does not imply ``\delta^T\gamma > 0``. With `Geodesic`, ``W(\alpha) = \xi`` and it
+does, but the cautious guard can still reject the pair.
+
+**Where the path depends on the section.** Every scalar above is the same for all sections, except
+``\|Q\|_F`` and ``\|d\|`` in the test ``d^TQd \geq \epsilon\|Q\|_F\|d\|^2`` of `BFGS` and `DFP`. This test
+reads the stored entries, because it is about their round-off. Where it replaces ``Q`` for one section and
+not for another, the two paths differ. This occurs in `Float32` for two sections that differ by a group
+element of condition number 32. The path of `LBFGS` does not depend on the section in exact arithmetic.
+
+```jldoctest quasi-newton
+julia> distance = OptimizationProblem((U, C) -> sum(abs2, U .- C) / 2);
+
+julia> U₀ = SymplecticStiefelManifold([1.0 2.0; 0.0 1.0]);
+
+julia> U, status = solve(distance, U₀, LBFGS(), [2.0 2.0; 0.0 1.0]);
+
+julia> status.code, round(status.f; digits = 4), status.drift < 1e-12
+(GeometricSolvers.SUCCESS, 0.0578, true)
+```
+
 ### When the methods converge
 
 Each statement is about exact arithmetic on ``\mathbb{R}^n``, and about step lengths that meet the Wolfe
@@ -491,16 +692,26 @@ conditions.
 - **Functions that are not convex.** None of these statements holds there. Li and Fukushima show
   ``\liminf \|\nabla{}f(x_k)\| = 0`` for BFGS *with the cautious test*, where the level set of ``x_0`` is
   bounded and the gradient is Lipschitz continuous on it [li2001global](@cite). Huang, Absil and
-  Gallivan give a Riemannian form, for a compact level set and an isometric transport
-  [huang2018riemannian](@cite). The solve uses the cautious test only for a transport that is not
-  isometric, so neither result covers it.
+  Gallivan give a Riemannian form, for an isometric transport, a compact level set of ``x_0``, and an
+  ``f`` that is Lipschitz continuously differentiable with respect to that transport on the level set
+  [huang2018riemannian; Theorem 4.2](@cite). The solve uses the cautious test only for a transport that is
+  not isometric, so neither result covers it.
+- **The symplectic Stiefel and the biorthogonal manifold.** No statement of this list covers them. The
+  result of Li and Fukushima is for vector spaces, where one inner product holds at all points. That of
+  Huang, Absil and Gallivan assumes an isometric transport, a compact level set of ``x_0``, and an ``f``
+  that is Lipschitz continuously differentiable with respect to that transport on the level set. The
+  transport of a solve here keeps the coordinates of a lift, while the metric changes with the point, so
+  it does not keep the inner product. The manifolds are not compact either, so the level set of ``x_0``
+  need not be compact.
 
 ### The range of the objective
 
-The tests solve eleven problems, on vectors, manifolds and a parameter tree, in `Float32` and
-`Float64`. `LBFGS` is tested on all of them with the objective multiplied by ``3 \cdot 10^{-8}`` and by
-``3 \cdot 10^{8}``. `BFGS` is tested on all of them at ``3 \cdot 10^{8}``, and at
-``3 \cdot 10^{-8}`` on the Rosenbrock function.
+The tests solve the eleven problems of the standard test set, on vectors, the Stiefel and the Grassmann
+manifold and a parameter tree, in `Float32` and `Float64`. `LBFGS` is tested on all of them with the
+objective multiplied by ``3 \cdot 10^{-8}`` and by ``3 \cdot 10^{8}``. `BFGS` is tested on all of them at
+``3 \cdot 10^{8}``, and at ``3 \cdot 10^{-8}`` on the Rosenbrock function. On the symplectic Stiefel and
+the biorthogonal manifold, the tests solve one problem each, with `LBFGS` at both scales and with `BFGS`
+at ``3 \cdot 10^{8}``.
 
 `BFGS` has a limit at a small scale. The inverse Hessian of ``\sigma{}f`` is that of ``f`` divided by
 ``\sigma``, so for a small ``\sigma`` the first matrix ``Q_0 = I`` is much smaller than the inverse
@@ -508,8 +719,10 @@ Hessian. A solve can then need several times the iterations, and in `Float32` it
 `STALLED`. In `LBFGS(; initial = :scaled)` the matrix ``\theta{}I`` takes the place of ``I`` from the
 first pair on, and it has the scale of the inverse Hessian.
 
-There is no claim for `DFP`. No method has one for a scaled ``x``: the first step is ``-\nabla{}f``,
-whose length depends on the units of ``x`` and ``f``.
+There is no claim for `DFP`. No method has one for a scaled ``x``: without a preconditioner the first step
+is ``-\nabla{}f``, whose length depends on the units of ``x`` and ``f``. The preconditioner ``P`` of `LBFGS`
+is tested with its scale multiplied by ``3 \cdot 10^{-8}`` and by ``3 \cdot 10^{8}``, on a quadratic and
+with `initial = :scaled`. With `initial = :bfgs` the scale of ``P`` has an effect at every step.
 
 ## Newton's method
 
@@ -735,11 +948,12 @@ SUCCESS::ReturnCode = 0x00
 
 ## The trust-region method
 
-[`RiemannianTrustRegion`](@ref)`(; radius = 1, max_radius = Inf, inner_iterations = nothing)` minimises a
-quadratic model inside a ball by conjugate gradients, and accepts a step by the ratio of the decrease of `f`
-to that of the model. It takes a plain `AbstractArray` of any shape, also on a device, holds no line search,
-and needs products of the Hessian with a vector in place of the matrix. [The Trust Region](@ref) has its
-options, its limits and its derivation.
+[`RiemannianTrustRegion`](@ref) minimises a quadratic model inside a ball by conjugate gradients, and accepts
+a step by the ratio of the decrease of `f` to that of the model. It takes a plain `AbstractArray` of any
+shape, a [`StiefelManifold`](@ref), a [`GrassmannManifold`](@ref) and a
+[`NeuralNetworkParameters.NetworkParameters`](@extref) tree of them, also on a device. It holds no line
+search, and needs products of the Hessian with a vector in place of the matrix. [The Trust Region](@ref) has
+its options, its limits and its derivation.
 
 ## Manifold drift and periodic re-orthonormalisation
 
@@ -770,7 +984,7 @@ status
 | `SUCCESS` | the gradient test holds |
 | `STALLED` | it makes no more progress, and the gradient test does not hold, or [`RiemannianTrustRegion`](@ref) refused the 50 trials of a step and the last value is finite |
 | `MAXITERS` | it reached `max_iterations` |
-| `NONFINITE` | the value or the gradient is not finite at the start, or the iterate, the value or the gradient is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, or where the norm of the gradient or of the step is not finite |
+| `NONFINITE` | the value, the gradient or its norm is not finite at the start, or one of them or the iterate is not finite at the next step, or the Hessian of [`Newton`](@ref) or a product of [`RiemannianTrustRegion`](@ref) is not finite at a step (a solve whose start meets the gradient test takes no step and ends with `SUCCESS`), or the latter refused the 50 trials of a step and the last value is not finite; on the symplectic Stiefel and the biorthogonal manifold also where the next iterate has a drift of 1 or more, or where the norm of the gradient or of the step is not finite |
 | `LINESEARCH_FAILED` | the line search found no step that keeps or lowers the objective, or [`ProximalGradient`](@ref) found no step size that lowers it enough, or a [`GeometricOptimizers.GradientRegularization`](@ref) refused its unit step |
 
 The gradient test is ``\|\nabla f(x)\| \leq \max(g_\mathrm{abstol}, g_\mathrm{reltol} \|\nabla f(x_0)\|)``
@@ -783,6 +997,22 @@ gradient norm, in the test and in `status.gnorm`.
 x, status = solve(prob, [-1.2, 1.0], GradientMethod(), [10.0, 1.0]; g_reltol = 1e-4, max_iterations = 500)
 status.code, status.iterations, status.gnorm
 ```
+
+The keyword `gradient_norm` of `solve` and `init` replaces the Euclidean norm of the gradient in this test,
+at the start ``x_0`` and in `status.gnorm`, for every method on a plain array. It is a function of the
+gradient, for example one that weights the entries by their units:
+
+```@example problem
+weights = [1.0, 10.0]
+x, status = solve(prob, [-1.2, 1.0], LBFGS(), [10.0, 1.0];
+    gradient_norm = g -> maximum(abs.(g) ./ weights))
+status.code, status.gnorm
+```
+
+The function returns a number that is not negative, and does not change its argument. A negative value
+raises an `ArgumentError`. Where the value is `NaN` or `Inf`, or the gradient itself is not finite, the
+solve ends with `NONFINITE`. A start on a manifold or a parameter tree raises an `ArgumentError`. The norm
+changes the stop test and no step.
 
 !!! note "A start near the minimiser"
     The gradient at a start near the minimiser is small, which makes the relative gradient test
@@ -843,7 +1073,7 @@ of the other methods). The searches differ in what they evaluate at a trial and 
 - `Static` takes a fixed step and evaluates nothing before it. Its step does not adapt to the objective.
 - `Backtracking` evaluates values. Where the decrease along the direction is below the rounding error of
   the objective, as with a large constant offset, a comparison of values does not show it.
-- `Bisection` evaluates slopes, each from a gradient.
+- `Bisection` evaluates a value and, where that is finite, a slope at every trial.
 - `StrongWolfe` evaluates values, and a slope where the value passes. With `approximate = true` it also
   accepts a step by its slope where the change of the value is within its rounding error. With a
   `value_and_gradient` it takes both at every trial.

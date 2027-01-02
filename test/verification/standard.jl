@@ -433,7 +433,7 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         ("LBFGS core", 200, false, false),
         ("Newton core", 200, true, false),
         ("Newton core spectral", 200, true, false),
-        ("RiemannianTrustRegion core", 200, true, false),
+        ("RiemannianTrustRegion core", 200, false, false),
         ("LevenbergMarquardt", 200, false, true)]
     for T in REAL_ELTYPES
         for name in ("GradientMethod", "BFGS", "DFP", "LBFGS")
@@ -445,9 +445,15 @@ const REFERENCE = read_table(STANDARD_REFERENCE)
         end
     end
     for cells in (CELLS, REFERENCE)
-        @test length(cells) == (11 * 15 + 7 * 4 + 1) * 2 == 388
+        @test length(cells) == (11 * 16 + 7 * 3 + 1) * 2 == 396
         core = filter(c -> occursin(" core", c.column), cells)
-        @test length(core) == (11 * 7 + 7 * 3) * 2 == 196
+        @test length(core) == (11 * 8 + 7 * 2) * 2 == 204
+        trust = filter(c -> c.column == "RiemannianTrustRegion core", cells)
+        @test length(trust) == 11 * 2
+        # on the manifolds and the parameter trees
+        @test count(c -> c.code == "G" && c.solved,
+            filter(c -> !(standard_problem(c.problem).x₀(Float64) isa Vector), trust)) ==
+              4 * 2
         @test all(c -> c.f_repeated == 0, core)
         # a success away from the minimum value says that the gradient test holds there
         @test all(core) do c
