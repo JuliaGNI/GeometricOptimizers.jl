@@ -247,7 +247,7 @@ function add_curvature!!(
     D
 end
 
-# The Frobenius norm and the number of entries of the iterate, over all leaves.
+# The Frobenius norm and the number of entries of a point or of a tree of arrays, over all leaves.
 _frobenius_norm(geo, x) = _geo_eltype(geo)(norm(_storage(x)))
 function _frobenius_norm(geo::TreeGeometry{T, <:NamedTuple{K}}, x) where {T, K}
     _tree_fold((a, b) -> T(hypot(a, b)), zero(T), _frobenius_norm, Val(K), geo.leaves,

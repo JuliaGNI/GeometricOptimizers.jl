@@ -140,7 +140,8 @@ end
 _reduce_leaves(op, r) = r
 _reduce_leaves(op, r::NamedTuple) = mapreduce(v -> _reduce_leaves(op, v), op, values(r))
 
-_storage(x::AbstractArray) = x
+# A broadcast over 0-dimensional leaves gives a number, which is its own storage.
+_storage(x::Union{AbstractArray, Number}) = x
 _storage(x::Manifold) = x.A
 
 function _storage_dot(geo, x, y)
@@ -597,7 +598,8 @@ has an `hvp`, it raises an `ArgumentError`.
   matrices. Their lengths do not matter. By default they are random. `product` reads the product with `v`,
   and `symmetry` is ``|⟨Hv, w⟩ - ⟨v, Hw⟩| / (‖Hv‖ ‖w‖ + ‖v‖ ‖Hw‖)``, and 0 where the denominator is 0. On a
   manifold `Hv` and `Hw` stand there for the tangent parts of the products with the curvature term, the
-  form that [`RiemannianTrustRegion`](@ref) reads.
+  form that [`RiemannianTrustRegion`](@ref) reads. Where the product and that term cancel, a lower bound
+  that stands for their rounding error replaces ``‖Hv‖`` or ``‖Hw‖``.
 - `representation`: [`GeometricOptimizers.Lift`](@ref) or [`GeometricOptimizers.Ambient`](@ref), which
   sets the curve through a manifold point and the metric of the curvature term.
 - `rng`: the source of the random numbers.
@@ -628,7 +630,7 @@ function check_hvp(
         "`hvp` is not callable as `hvp(Hv, x, v, p)` for an `x` of the type $(typeof(x₀))"))
     hvp(Hv, x₀, tv, p)
     hvp(Hw, x₀, tw, p)
-    normHv = _leaves_norm(geo, Hv)
+    normHv = _frobenius_norm(geo, Hv)
     ad = prepare_gradient(prob, x₀, p)
     trial = _alloc_point_like(geo, pt)
     function ∇f(α)
@@ -638,21 +640,30 @@ function check_hvp(
     product = _order_check(accuracy, 2) do h
         G₊, G₋ = ∇f(h), ∇f(-h)
         residual = _leafwise((_, a, b, c) -> (a .- b) ./ (2 * h) .- c, geo, G₊, G₋, Hv)
-        size = max(_leaves_norm(geo, G₊), _leaves_norm(geo, G₋), normHv)
-        _leaves_norm(geo, residual), size, h * normHv
+        size = max(_frobenius_norm(geo, G₊), _frobenius_norm(geo, G₋), normHv)
+        _frobenius_norm(geo, residual), size, h * normHv
     end
     _has_manifold(geo) || return HVPCheck(product, _hvp_symmetry(geo, Hv, dv, Hw, dw))
     G = _checked_gradient!!(_nan_gradient(geo, x₀), prob, x₀, p, ad)
+    floors = _rounding_floor(geo, Hv, G, dv), _rounding_floor(geo, Hw, G, dw)
     Zv, Zw = _tangent_product(geo, x₀, dv, G, Hv), _tangent_product(geo, x₀, dw, G, Hw)
-    HVPCheck(product, _hvp_symmetry(geo, Zv, dv, Zw, dw))
+    HVPCheck(product, _hvp_symmetry(geo, Zv, dv, Zw, dw, floors...))
 end
 
 # The leaves `Ξ` of a direction in the container of the iterate `x`.
 _as_iterate(::NetworkParameters, Ξ) = NetworkParameters(Ξ)
 _as_iterate(x, Ξ) = Ξ
 
-# The Frobenius norm over all leaves.
-_leaves_norm(geo, Z) = _reduce_leaves(hypot, _leafwise((_, A) -> norm(A), geo, Z))
+# The size of the terms that `_tangent_product` adds at a leaf. An array leaf has no curvature term.
+_terms_size(geo::EuclideanGeometry, Hv, G, Ξ) = zero(_geo_eltype(geo))
+_terms_size(geo, Hv, G, Ξ) = norm(Hv) + norm(G) * norm(Ξ)
+
+# The terms of a tangent product can cancel. Below this norm the product has an asymmetry of rounding error
+# that can exceed `√eps` relative to the product itself. As in `_order_check`, 16 is the margin.
+function _rounding_floor(geo, Hv, G, Ξ)
+    size = _reduce_leaves(hypot, _leafwise(_terms_size, geo, Hv, G, Ξ))
+    16 * sqrt(eps(typeof(size))) * size
+end
 
 # The tangent part of the product `Hv` with the curvature term. Its Euclidean product with a tangent matrix
 # is the Riemannian Hessian.
@@ -662,10 +673,12 @@ function _tangent_product(geo, x, Ξ, G, Hv)
 end
 
 # Relative asymmetry `|⟨Hv, dw⟩ - ⟨dv, Hw⟩| / (‖Hv‖ ‖dw‖ + ‖dv‖ ‖Hw‖)`, scaled so extreme vector norms
-# do not overflow or underflow.
-function _hvp_symmetry(geo, Hv, dv, Hw, dw)
-    normHv, nHw = _leaves_norm(geo, Hv), _leaves_norm(geo, Hw)
-    ndv, ndw = _leaves_norm(geo, dv), _leaves_norm(geo, dw)
+# do not overflow or underflow. The norms of the products count as at least `floorv` and `floorw`.
+function _hvp_symmetry(
+        geo, Hv, dv, Hw, dw, floorv = zero(_geo_eltype(geo)), floorw = floorv)
+    normHv = max(_frobenius_norm(geo, Hv), floorv)
+    nHw = max(_frobenius_norm(geo, Hw), floorw)
+    ndv, ndw = _frobenius_norm(geo, dv), _frobenius_norm(geo, dw)
     sH, sd = max(normHv, nHw), max(ndv, ndw)
     T = typeof(sH)
     if !(isfinite(sH) && isfinite(sd))

@@ -864,6 +864,57 @@ end
     end
 end
 
+@testset "the symmetry of products that cancel, $T" for T in REAL_ELTYPES
+    euclidean = Ambient(; metric = EuclideanMetric())
+    identity!(Hv, Y, v, p) = (Hv .= v; nothing)
+    # `‖Y‖²/2` is constant on both manifolds, so the curvature term cancels the product
+    constant = OptimizationProblem((Y, p) -> sum(abs2, Y.A) / 2;
+        gradient = (g, Y, p) -> (g .= Y.A; nothing), hvp = identity!)
+    # the shift of `A` adds such a constant, whose product is 10⁶ times that of the rest
+    A = trace_matrix(T) + T(1e6) * I
+    shifted = OptimizationProblem((Y, p) -> sum((A * Y.A) .* Y.A) / 2;
+        gradient = (g, Y, p) -> (g .= A * Y.A; nothing),
+        hvp = (Hv, Y, v, p) -> (Hv .= A * v; nothing))
+    L = T[i < j for i in 1:6, j in 1:6]
+    for (M, representations) in ((StiefelManifold, (REPRESENTATIONS..., euclidean)),
+            (GrassmannManifold, REPRESENTATIONS)),
+        representation in representations
+
+        for prob in (constant, shifted), seed in 1:20
+
+            Y = rand(Xoshiro(seed), M{T}, 6, 3)
+            @test check_hvp(prob, Y; representation, rng = Xoshiro(100 + seed)).passed
+        end
+        # an asymmetry of the relative size `√eps(T)` is above the rounding error of the two terms, which
+        # are `v` and `−v`, and the symmetry is relative to `16 √eps(T)` times their sizes
+        t, Y = sqrt(eps(T)), trace_point(M, T)
+        a, b = (tangent_part(Y, T.(randn(Xoshiro(seed), 6, 3))) for seed in 3:4)
+        skewed(Hv, Y, v, p) = (Hv .= v .+ t .* (L * v); nothing)
+        check = check_hvp(constant, Y; hvp = skewed, representation, v = a, w = b)
+        size(v) = 16 * t * (norm(v + t * (L * v)) + norm(Y.A) * norm(v))
+        expected = t * abs(dot(L * a, b) - dot(a, L * b)) /
+                   (size(a) * norm(b) + norm(a) * size(b))
+        @test check.symmetry≈expected rtol=64*t
+        @test check.symmetry > sqrt(eps(T)) && check.passed === false
+    end
+
+    # in a tree the sizes are those of the manifold leaves: the large gradient of `u` has no term there
+    x = NetworkParameters((Y = trace_point(StiefelManifold, T), u = ones(T, 2)))
+    tree = OptimizationProblem((x, c) -> sum(abs2, x.Y.A) / 2 + c * sum(x.u);
+        gradient = (g, x, c) -> (g.Y .= x.Y.A; g.u .= c; nothing),
+        hvp = (Hv, x, v, c) -> (Hv.Y .= v.Y; Hv.u .= 0; nothing))
+    skewed_leaf(Hv, x, v, c) = (Hv.Y .= v.Y .+ L * v.Y; Hv.u .= 0; nothing)
+    for representation in (REPRESENTATIONS..., euclidean)
+        @test count(
+            seed -> check_hvp(
+                tree, x, one(T); representation, rng = Xoshiro(seed)).passed,
+            1:20) == 20
+        wrong = check_hvp(tree, x, inv(eps(T)); hvp = skewed_leaf, representation,
+            rng = Xoshiro(7))
+        @test wrong.symmetry > T(0.01)
+    end
+end
+
 @testset "evaluations and parameters, $T" for T in REAL_ELTYPES
     n = NSTEPS[T]
     f_calls, g_calls, h_calls, both_calls = Ref(0), Ref(0), Ref(0), Ref(0)

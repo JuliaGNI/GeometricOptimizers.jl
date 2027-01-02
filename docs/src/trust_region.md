@@ -198,6 +198,9 @@ gradient fills compares the values of `x` before it is used again.
   `max_radius`, as [Global convergence](@ref) says.
 - `Ambient(; metric = EuclideanMetric())` has a retraction of first order.
   [The order of the retraction](@ref) says what follows for the model.
+- Without `hvp`, the step ``h`` of the difference grows with the norm over all leaves of a tree. A large array
+  leaf makes it too long for a manifold leaf, and the products there lose their accuracy. Such a tree needs an
+  `hvp`, or a change of variables that gives the array leaf the scale 1.
 - [`Cayley`](@ref) and `Ambient` need an LU factorisation on the device of the point.
   `Lift(; retraction = Geodesic())` needs none.
 - The inner iteration has no preconditioner.
@@ -626,12 +629,14 @@ canonical metric and the Cayley transform, `Ambient` computes the same matrices 
 
 ### Convergence on a manifold
 
-[Global convergence](@ref) carries over with a bound ``\beta`` on the second derivative of ``f \circ R_Y`` in
-the ball of radius ``\Delta_{\max}`` of every tangent space. The Stiefel manifold and the Grassmann manifold
-are compact, so for a twice continuously differentiable ``f`` a finite `max_radius` gives such a bound. In a
-tree with array leaves those leaves also need the condition on the sublevel set. The theorems of Absil, Baker
-and Gallivan [absil2007trust](@cite) are stated on a Riemannian manifold and assume a finite bound of the
-radius too. The default `max_radius = Inf` does not meet this condition.
+[Global convergence](@ref) carries over with a bound ``\beta`` on the Riemannian Hessian and on the second
+derivative of ``f \circ R_Y`` in the ball of radius ``\Delta_{\max}`` of every tangent space. Both are needed
+with `Ambient(; metric = EuclideanMetric())`, where the two can differ at ``\Xi = 0``. The Stiefel manifold
+and the Grassmann manifold are compact, so for a twice continuously differentiable ``f`` a finite
+`max_radius` gives such a bound. In a tree with array leaves those leaves also need the condition on the
+sublevel set. The theorems of Absil, Baker and Gallivan [absil2007trust](@cite) are stated on a Riemannian
+manifold and assume a finite bound of the radius too. The default `max_radius = Inf` does not meet this
+condition.
 
 ## Reference
 

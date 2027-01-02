@@ -349,6 +349,22 @@ On a manifold the test takes for ``Hv`` the tangent part of the matrix ``Z`` tha
 [From the Euclidean to the Riemannian Hessian](@ref) derives. Its product ``\langle Z, w \rangle`` with a
 tangent matrix ``w`` is the Riemannian Hessian, whose symmetry [`RiemannianTrustRegion`](@ref) needs.
 
+The matrix ``Z`` is the sum of the product ``D`` that `hvp` writes and of a curvature term, and the two can
+cancel. For ``f(Y) = \|Y\|^2/2``, which is constant on the manifold, ``D = \Xi`` and ``Z`` holds rounding
+error alone. Relative to ``\|Z\|`` the asymmetry of this rounding error is not small. Let ``s`` be the size of
+the terms,
+
+```math
+s = \Big( \sum_l \left( \|D_l\| + \|G_l\| \|\Xi_l\| \right)^2 \Big)^{1/2} ,
+```
+
+with the Euclidean gradient ``G`` and the sum over the manifold leaves ``l``, because an array leaf has no
+curvature term. The rounding error of ``\langle Z, w \rangle`` from these terms is a small multiple of
+``\epsilon\, s \|w\|``. The test therefore takes ``\max(\|Z\|, 16 \sqrt{\epsilon}\, s)`` in place of
+``\|Z\|``, with the margin 16 of the order test. Where both products are below their bound, the test passes
+an asymmetry up to ``16\, \epsilon`` times the sizes of the terms and the directions. Where both are above it,
+the bound changes nothing.
+
 ## Reference
 
 ```@autodocs
