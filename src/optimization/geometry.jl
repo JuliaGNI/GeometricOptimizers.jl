@@ -968,7 +968,8 @@ input.
 
 On a [`SymplecticStiefelManifold`](@ref) with its default metric, the norm is also `NaN` where the
 Cholesky factorisation of ``U^T U`` fails, and where ``\\langle\\xi, \\xi\\rangle_x`` of a nonzero `ξ`
-is not positive after rounding. Both happen at points whose condition number is near `1/√eps(T)` or larger. A solve ends with
+is not positive after rounding. Both happen at points whose condition number is near `1/√eps(T)` or
+larger. A solve ends with
 [`GeometricOptimizers.NONFINITE`](@ref) at such a norm of the gradient or of the step. This holds in
 [`GeometricOptimizers.Lift`](@ref) and in [`GeometricOptimizers.Ambient`](@ref). The norm in a
 [`CanonicalLikeMetric`](@ref) needs no factorisation. The gradient in it does, and is `NaN` where that
