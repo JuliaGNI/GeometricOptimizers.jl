@@ -149,6 +149,69 @@ end
     end
 end
 
+@testset "`_derivative_norm` scales without intermediate overflow or underflow" begin
+    for (T, scales) in (
+        (Float16, (Float16(100), Float16(1e-3))),
+        (Float32, (1.0f20, 1.0f-25)),
+        (Float64, (1e160, 1e-200)))
+        for Y in (first(symplectic_fixture(T)), first(biorthogonal_fixture(T)))
+            geo = GeometricOptimizers.geometry(Y)
+            pt = point(geo, Y, Xoshiro(1))
+            c = zero_vector(geo, pt)
+            @test iszero(GeometricOptimizers._derivative_norm(geo, pt, c))
+            c.v .= one(T)
+            unit = GeometricOptimizers._derivative_norm(geo, pt, c)
+            @test unit isa T && isfinite(unit) && unit > 0
+            for s in scales
+                c.v .= s
+                got = GeometricOptimizers._derivative_norm(geo, pt, c)
+                @test got isa T && isfinite(got)
+                @test isapprox(got, s * unit; rtol = 8 * eps(T))
+            end
+            c.v .= T(Inf)
+            @test isinf(GeometricOptimizers._derivative_norm(geo, pt, c))
+            c.v .= T(NaN)
+            @test isnan(GeometricOptimizers._derivative_norm(geo, pt, c))
+        end
+    end
+    # A tree combines leaves with `hypot` and handles a zero or empty section leaf.
+    for T in REAL_ELTYPES
+        scale = T === Float32 ? 1.0f-25 : 1e-200
+        x, p = section_tree(T)
+        s = prepared(TREE, x, BFGS(), p)
+        (; geo, pt) = s.state
+        v = zero_vector(geo, pt)
+        d = GeometricOptimizers._tangent_length(v)
+        GeometricOptimizers._unpack!(v, ones(T, d), 0)
+        unit = GeometricOptimizers._derivative_norm(geo, pt, v)
+        GeometricOptimizers._unpack!(v, fill(scale, d), 0)
+        got = GeometricOptimizers._derivative_norm(geo, pt, v)
+        @test got isa T && isfinite(got) && isapprox(got, scale * unit; rtol = 16 * eps(T))
+        # Empty section leaf beside a dense leaf gives the dense leaf's norm.
+        xe = NetworkParameters((;
+            Sp = SymplecticStiefelManifold(zeros(T, 0, 0)), W = ones(T, 2)))
+        pe = (; Sp = zeros(T, 0, 0), W = zeros(T, 2))
+        se = prepared(
+            OptimizationProblem((x, p) -> sum(abs2, x.W) / 2;
+                gradient = (g, x, p) -> (g.Sp .= 0; g.W .= x.W; nothing)),
+            xe, BFGS(), pe)
+        ve = zero_vector(se.state.geo, se.state.pt)
+        ve.W .= T[3, 4]
+        @test isapprox(GeometricOptimizers._derivative_norm(se.state.geo, se.state.pt, ve),
+            T(5); rtol = 8 * eps(T))
+    end
+    # `LBFGS` accepts a positive-curvature pair even when `‖y‖²` would underflow or overflow.
+    prob = OptimizationProblem((Y, σ) -> σ * (Y.A[1] - Y.A[2]);
+        gradient = (g, Y, σ) -> (g[1] = σ; g[2] = -σ; nothing))
+    for σ in (1.0f-25, 1.0f20), method in (scaled, unscaled),
+        (φ, used) in ((1.2604f0, false), (1.261f0, true))
+        s = init(prob, BiorthogonalManifold(Float32[φ 1/φ]),
+            method(; linesearch = Static(1 / (2 * Float64(σ))), representation = GEODESIC), σ)
+        step!!(s)
+        @test is_empty(s.state.method_state) != used
+    end
+end
+
 @testset "A direction that round-off can decide, $T" for T in REAL_ELTYPES
     for (method, f) in ((BFGS, 0.576442186), (DFP, 0.578024464))
         s = init(

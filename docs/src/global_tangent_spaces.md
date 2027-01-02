@@ -406,7 +406,7 @@ On the biorthogonal manifold, take
 G_\Phi = \Psi{}c_A + \tilde{K}c_B, \qquad G_\Psi = -Kc_C^T.
 ```
 
-With ``\Psi^T\Phi = \mathbb{I}``, ``\tilde{K}^TK = \mathbb{I}``, ``\Psi^TK = \mathbb{O}`` and ``\tilde{K}^T\Phi = \mathbb{O}``, the three factors are ``\Phi^TG_\Phi - G_\Psi^T\Psi = c_A``, ``K^TG_\Phi = c_B`` and ``-G_\Psi^T\tilde{K} = c_C``. No linear system with ``M`` is solved on either manifold, but the Riemannian gradient on the symplectic Stiefel manifold solves one with ``U^TU``.
+With ``\Psi^T\Phi = \mathbb{I}``, ``\tilde{K}^TK = \mathbb{I}``, ``\Psi^TK = \mathbb{O}`` and ``\tilde{K}^T\Phi = \mathbb{O}``, the three factors are ``\Phi^TG_\Phi - G_\Psi^T\Psi = c_A``, ``K^TG_\Phi = c_B`` and ``-G_\Psi^T\tilde{K} = c_C``. No linear system with ``M`` is solved on either manifold; the Riemannian gradient on the symplectic Stiefel manifold multiplies by ``U^TU`` without a solve, and that on the biorthogonal manifold solves an ``n\times{}n`` Sylvester equation in ``\Psi^T\Psi`` and ``\Phi^T\Phi``.
 
 **The slope of a step.** Along a lift ``\xi``, the trial point of the step ``\alpha`` is ``y(\alpha) = \lambda(Y)R(\alpha\xi)E`` with the section ``\lambda(Y)R(\alpha\xi)``. Its velocity is the tangent vector of ``R(\alpha\xi)^{-1}\frac{\mathrm{d}}{\mathrm{d}\alpha}R(\alpha\xi)`` at that section, of which only the horizontal part ``W(\alpha)`` acts on ``E``. For ``R = \exp``, ``W(\alpha) = \xi``. For the Cayley transform ``R(X) = (\mathbb{I} - \frac{1}{2}X)^{-1}(\mathbb{I} + \frac{1}{2}X)``,
 

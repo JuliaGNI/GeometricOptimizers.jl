@@ -84,10 +84,22 @@ function _pairing(geo::TreeGeometry{T, <:NamedTuple{K}}, pt, y, v) where {T, K}
 end
 
 # The norm `√⟨y, M⁻¹y⟩` of a derivative `y` at `pt`, or `NaN` where its square is not positive.
-function _derivative_norm(geo, pt, y)
-    _has_section_leaf(geo) || return riemannian_norm(geo, pt, y)
-    square = _pairing(geo, pt, y, _metric_inverse!!(geo, pt, y))
-    square > 0 ? sqrt(square) : oftype(square, NaN)
+# On a `SectionGeometry`, `y` is scaled by an exact power of two first so that intermediate squaring
+# neither overflows nor underflows while keeping every normal mantissa bit unchanged.
+_derivative_norm(geo, pt, y) = riemannian_norm(geo, pt, y)
+function _derivative_norm(
+        geo::SectionGeometry{MT, T}, pt::GlobalSection, y::LiftVector) where {MT, T}
+    isempty(y.v) && return zero(T)
+    m = T(maximum(abs, y.v))
+    (iszero(m) || !isfinite(m)) && return m
+    e = clamp(exponent(m), exponent(floatmin(T)), -exponent(floatmin(T)))
+    geo.scaled.v .= y.v .* ldexp(one(T), -e)
+    square = _pairing(geo, pt, geo.scaled, _metric_inverse!!(geo, pt, geo.scaled))
+    square > 0 ? T(ldexp(sqrt(square), e)) : T(NaN)
+end
+function _derivative_norm(geo::TreeGeometry{T, <:NamedTuple{K}}, pt, y) where {T, K}
+    _tree_fold((acc, r) -> T(hypot(acc, r)), zero(T), _derivative_norm, Val(K),
+        geo.leaves, _check_tree_container(Val(K), pt), y)
 end
 
 # Write the matrix `M⁻¹` at `pt` into `Q`. It has one block per leaf, and only that of a
@@ -304,11 +316,16 @@ function _update_section_method!!(state, method, α, sy, prev_pt, prev_g)
         _set_metric_inverse!(Q, geo, prev_pt)
         yQy = dot(y, mul!(Qy, Q, y))
         isfinite(yQy) && yQy > 0 || return reset_method!!(state, method)
-        ms.scale_due && (Q .*= sy / yQy)
+        if ms.scale_due
+            θ = sy / yQy
+            Q .*= θ
+            Qy .*= θ
+        end
         ms.scale_due = false
         ms.fresh = false
+    else
+        mul!(Qy, Q, y)
     end
-    mul!(Qy, Q, y)
     _update_inverse!(method, Q, s, y, Qy, sy)
     state
 end

@@ -286,6 +286,7 @@ end
     prob = OptimizationProblem((U, p) -> sum(abs2, U.A) / 2; gradient = (
         G, U, p) -> copyto!(G, U.A))
     for method in (BFGS(), DFP(), LBFGS())
-        @test_throws r"`SymplecticStiefelManifold` is computed on the host" init(prob, U, method)
+        @test_throws r"^ArgumentError: the section of `SymplecticStiefelManifold` is computed on the host" init(
+            prob, U, method)
     end
 end
