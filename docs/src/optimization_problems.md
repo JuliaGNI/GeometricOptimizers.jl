@@ -396,9 +396,9 @@ Three consequences for a caller:
 
 ### When the gradient converges to zero
 
-The following statement is about the default search in exact arithmetic on ``\mathbb{R}^n``, continued with
-`step!!(solver)` or within one solve. Let ``f`` be bounded from below, and let its gradient be Lipschitz
-continuous with the constant ``L``. Then ``\nabla{}f(x_k) \to 0``.
+The following statement is about the default search in exact arithmetic on ``\mathbb{R}^n``, without the limit
+on its number of trials, continued with `step!!(solver)` or within one solve. Let ``f`` be bounded from below,
+and let its gradient be Lipschitz continuous with the constant ``L``. Then ``\nabla{}f(x_k) \to 0``.
 
 The reason is that the clamp and the average each give one bound. With ``g = \nabla{}f(x_k)`` and
 ``\xi = -\lambda{}g``, the Lipschitz condition gives

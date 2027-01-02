@@ -88,8 +88,8 @@ struct Ambient{
     end
 end
 
-# What `ScalarMomentAdam` with `representation = nothing` runs on: each leaf takes `Ambient` where its
-# manifold has one, and `Lift` otherwise.
+# What `ScalarMomentAdam` and `BarzilaiBorwein` with `representation = nothing` run on: each leaf takes
+# `Ambient` where its manifold has one, and `Lift` otherwise.
 struct RepresentationPerLeaf <: Representation end
 
 # The keyword constructors, which the printed form of a method holds. Printing the type itself
