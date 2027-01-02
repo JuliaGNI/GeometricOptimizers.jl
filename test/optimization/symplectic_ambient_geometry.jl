@@ -417,15 +417,28 @@ end
 end
 
 @testset "Empty points and points of the group, $T" for T in REAL_ELTYPES
-    for R in RETRACTIONS, method in methods_with(Ambient(; retraction = R), T)
-
+    for R in RETRACTIONS
         for dims in ((4, 0), (0, 0))
             E = zeros(T, dims...)
-            x, status = solve(DISTANCE, SymplecticStiefelManifold(E), method, E)
-            @test status.code === SUCCESS && status.iterations == 0
-            @test x.A isa Matrix{T} && size(x.A) == dims
-            s = init(DISTANCE, SymplecticStiefelManifold(E), method, E)
-            @test step!!(s).f == 0
+            U = SymplecticStiefelManifold(E)
+            geo = geometry(U, Ambient(; retraction = R))
+            pt = point(geo, U)
+            ξ = zero_vector(geo, pt)
+            @test slope(geo, pt, ξ, zero(T), pt, E) === zero(T)
+            for α in T.((Inf, -Inf, NaN))
+                sl = slope(geo, pt, ξ, α, pt, E)
+                @test sl isa T && isnan(sl)
+            end
+        end
+        for method in methods_with(Ambient(; retraction = R), T)
+            for dims in ((4, 0), (0, 0))
+                E = zeros(T, dims...)
+                x, status = solve(DISTANCE, SymplecticStiefelManifold(E), method, E)
+                @test status.code === SUCCESS && status.iterations == 0
+                @test x.A isa Matrix{T} && size(x.A) == dims
+                s = init(DISTANCE, SymplecticStiefelManifold(E), method, E)
+                @test step!!(s).f == 0
+            end
         end
     end
 end
